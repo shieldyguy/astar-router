@@ -17,9 +17,11 @@ pub struct Costs {
     pub neck_in: u32,
     /// the nodes in the copper of a pad that has a front and a back (field index -> the headings, as
     /// bits, in which a track of the pad's net may cross the pad's edge there), and what crossing it
-    /// any other way costs (`passes::exits`)
-    pub exits: HashMap<u32, u8>,
+    /// any other way costs (`passes::exits`); in the high byte the headings that leave the pad over a
+    /// side that is open, and what that costs
+    pub exits: HashMap<u32, u16>,
     pub exit_price: u32,
+    pub exit_side: u32,
     /// one straight step on the cheapest layer (the heuristic's unit)
     pub h_orth: u64,
     pub h_diag: u64,
@@ -80,7 +82,7 @@ pub const SEVERAL_NETS: u16 = 0xffff;
 
 impl Costs {
     pub fn new(step: Vec<[u32; 2]>, turn: [u32; 4], neck_mul: u32, h_orth: u64, h_diag: u64, nodes: usize) -> Costs {
-        Costs { step, turn, neck_mul, neck_in: 0, exits: HashMap::new(), exit_price: 0, h_orth, h_diag, terms: Vec::new(), classes: vec![Price::default()], several: HashMap::new(), via_net: vec![0; nodes], via_several: HashMap::new(), via_term: vec![0; nodes] }
+        Costs { step, turn, neck_mul, neck_in: 0, exits: HashMap::new(), exit_price: 0, exit_side: 0, h_orth, h_diag, terms: Vec::new(), classes: vec![Price::default()], several: HashMap::new(), via_net: vec![0; nodes], via_several: HashMap::new(), via_term: vec![0; nodes] }
     }
 
     /// A cost term by name: made the first time it is asked for.

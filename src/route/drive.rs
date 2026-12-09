@@ -30,8 +30,9 @@ fn on(cfg: &Cfg, i: usize) -> bool {
 /// How a pad is left, which layer a pour is crossed on and whether a pair runs side by side are matters
 /// of style, and style does not cost a net: a board that stays open with the style rules on
 /// (`passes::exits`, `passes::cross`, `passes::pairs`) is routed
-/// once more without them, in what is left of the time, and that board is kept when fewer of its nets
-/// are open (`Router::sides` then says how many the rules had left open).
+/// once more with every pad left by its end (an open side priced as any other), and then once more
+/// without the style rules, in what is left of the time; each is kept when fewer of its nets are open
+/// (`Router::sides` then says how many the rules had left open).
 /// Only when a net is open for want of room among the others: a net the board itself walls in
 /// (`Job::walled`) is open either way, and a board with none but such nets is routed once. Nor is a
 /// board whose time ran out routed again.
@@ -49,12 +50,32 @@ fn board(sc: Scene, cfg: &Cfg, poured: Vec<(u16, usize)>, limit: Option<Arc<Atom
             eprintln!("  open for want of room: {} {} ({} pads open, {} of them walled in; {} loose pieces, {} walled in)", job.kind.name, r.sc.nets[job.net as usize].name, job.open.len(), job.walled.len(), job.loose.len(), job.walled_loose);
         }
     }
+    // (0 would mean no limit)
+    let left = |c: &mut Cfg| {
+        if cfg.budget_s > 0.0 {
+            c.budget_s = (cfg.budget_s - t.elapsed().as_secs_f64()).max(0.01);
+        }
+    };
+    // first with every pad left by its end, an open side as dear as any: the ends keep the room beside
+    // a part free, and that can be the room a net wanted
+    let (mut r, mut open) = (r, open);
+    if on(cfg, PASSES.iter().position(|p| p.name == "exits").unwrap()) && cfg.exit_side_mm < cfg.exit_mm {
+        let mut ends = cfg.clone();
+        ends.exit_side_mm = cfg.exit_mm;
+        left(&mut ends);
+        let mut other = board_once(sc.clone(), &ends, poured.clone(), limit.clone(), progress.clone())?;
+        if other.open_nets().len() < open {
+            other.by_ends = Some(open);
+            open = other.open_nets().len();
+            r = other;
+            if open == 0 || r.abandoned || r.out_of_time() || !r.open_for_room() {
+                return Ok(r);
+            }
+        }
+    }
     let mut free = cfg.clone();
     free.skip.extend(STYLE.iter().map(|p| p.to_string()));
-    if cfg.budget_s > 0.0 {
-        // (0 would mean no limit)
-        free.budget_s = (cfg.budget_s - t.elapsed().as_secs_f64()).max(0.01);
-    }
+    left(&mut free);
     let mut other = board_once(sc, &free, poured, limit, progress)?;
     if other.open_nets().len() < open {
         other.sides = Some(open);
@@ -253,6 +274,10 @@ pub fn route(mut sc: Scene, cfg: &Cfg) -> Result<Routed, Error> {
     let mut out = routed(sc, cfg)?;
     if let Some(open) = out.router.sides {
         let how = format!("the style rules are left out (a pad left by its end, a pour not crossed for nothing, a pair side by side): with them {} nets stayed open", open);
+        out.note = if out.note.is_empty() { how } else { format!("{}; {}", out.note, how) };
+    }
+    if let Some(open) = out.router.by_ends {
+        let how = format!("every long pad is left by an end, an open side priced as any other: with it cheap {} nets stayed open", open);
         out.note = if out.note.is_empty() { how } else { format!("{}; {}", out.note, how) };
     }
     let r = &mut out.router;
