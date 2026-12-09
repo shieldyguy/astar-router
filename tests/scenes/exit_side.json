@@ -3,7 +3,7 @@
  "units": "mm",
  "source": {
   "board": "style",
-  "note": "two six-pin parts one above the other: an end pin whose net is the end pin straight below it, and a middle pin whose net lies off its end"
+  "note": "two six-pin parts one above the other: a pin whose net is the pin straight below it on the other part, two neighbouring pins of one net, and a middle pin whose net lies off its end"
  },
  "stack": {
   "copper": [
@@ -81,16 +81,13 @@
    "name": "N1"
   },
   {
-   "name": "N2"
-  },
-  {
-   "name": "N3"
-  },
-  {
    "name": "N5"
   },
   {
    "name": "N6"
+  },
+  {
+   "name": "PAIR"
   }
  ],
  "pads": [
@@ -170,7 +167,7 @@
     ],
     "r": 0
    },
-   "net": "N2"
+   "net": "PAIR"
   },
   {
    "ref": "QA",
@@ -209,7 +206,7 @@
     ],
     "r": 0
    },
-   "net": "N3"
+   "net": "PAIR"
   },
   {
    "ref": "QA",

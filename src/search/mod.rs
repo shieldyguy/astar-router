@@ -420,9 +420,7 @@ impl Search {
                         // over the edge of a pad that has a front and a back: by one of them, or at a price
                         if let Some(&m) = c.exits.get(&((if here_own { hi } else { ci }) as u32)) {
                             if m & (1 << nd) == 0 {
-                                // by a side nothing of its part stands beside: for little
-                                let out = if here_own { nd } else { (nd + 4) & 7 };
-                                cost += if m & (0x100 << out) != 0 { c.exit_side } else { c.exit_price };
+                                cost += c.exit_price;
                             }
                         }
                     }

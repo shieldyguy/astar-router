@@ -24,10 +24,11 @@ pub struct Cfg {
     /// step of it is: a net is drawn narrower than it asks only where the way round is dearer than this
     pub neck_mm: f64,
     pub neck_mul: u32,
-    /// what leaving a pad by its side costs, in mm of track (`passes::exits`)
+    /// what leaving a long pad by its side costs, in mm of track (`passes::exits`): a preference for the
+    /// end, less than any way round
     pub exit_mm: f64,
-    /// and by a side that no pad of its part stands beside
-    pub exit_side_mm: f64,
+    /// and what it costs on a board that stayed open, routed once more to keep the room beside its parts
+    pub exit_firm_mm: f64,
     /// what a step across another net's pour costs, in steps on top of its own (`passes::cross`); 0: nothing
     pub cross_mul: f64,
     /// the layers given to nets outright (`--plane 'GND=In1.Cu,+3V3=In2.Cu'`): an inner layer is the net's
@@ -91,8 +92,8 @@ impl Default for Cfg {
             inner_mul: 2.0,
             neck_mm: 4.0,
             neck_mul: 4,
-            exit_mm: 2.0,
-            exit_side_mm: 0.3,
+            exit_mm: 0.3,
+            exit_firm_mm: 2.0,
             cross_mul: 2.0,
             planes: Vec::new(),
             ground_tracks: false,

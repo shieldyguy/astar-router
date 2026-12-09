@@ -105,8 +105,8 @@ pub struct Router {
     pub(crate) exit_box: HashMap<usize, (i32, i32, i32, i32)>,
     /// the board is routed with the exit rule left out, because with it this many nets stayed open (`drive`)
     pub(crate) sides: Option<usize>,
-    /// Some(n): this board was routed with an open side priced as any other, after n nets stayed open
-    /// with it cheap (`drive::board`)
+    /// Some(n): this board was routed with a pad's side dear to cross (`Cfg::exit_firm_mm`), after n
+    /// nets stayed open with it cheap (`drive::board`)
     pub(crate) by_ends: Option<usize>,
     /// the tracks and vias the board came with, in islands (`old`)
     pub(crate) old: old::Old,
@@ -652,7 +652,6 @@ impl Router {
         let mut costs = Costs::new(step, [0, t45, t45 * 4, t45 * 40], cfg.neck_mul.max(1), orth as u64, diag as u64, f.w * f.h);
         costs.neck_in = (cfg.neck_mm * 1000.0) as u32;
         costs.exit_price = (cfg.exit_mm * 1000.0) as u32;
-        costs.exit_side = (cfg.exit_side_mm * 1000.0) as u32;
         let bshift = ((orth / 2.0).log2().floor().max(0.0)) as u32;
         let search = Search::new(&f, bshift);
         let nn = sc.nets.len();

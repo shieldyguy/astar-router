@@ -64,13 +64,11 @@ every run.
    foreign via may sit in its mouth.
 3. **Exits** (`src/passes/exits.rs`). A long pad is left, and reached, along its length and down its
    middle: toward the inside of its part or away from it. A track that crosses such a pad's side pays
-   2 mm of track for it, so it does that only where the ends are shut or far out of its way. A side with
-   no pad of the part beside it (the outer side of a row's last pin, a pin that stands alone) is open:
-   over its middle a track pays 0.3 mm, so a net that lies straight off that side goes straight to it
-   and not out of the pad's end and back. Square pads,
+   0.3 mm of track for it: the end is taken where it is as good a way, and a net that lies straight off
+   the side goes straight to it, between the part's pins too, not out of the pad's end and back. Square pads,
    tabs that lie across their part and the two pads of a wide capacitor have no front to prefer. Style
    does not cost a net: a board that stays open with the style rules on (this one, and the price of
-   crossing a pour in 10) is routed once more with an open side priced as any other, then once more
+   crossing a pour in 10) is routed once more with a pad's side dear to cross (2 mm), then once more
    without them, and each board is kept when fewer of its nets are open (the plan's note says so). Only where that can help: when a net is open for want of
    room among the others, and the run has time left. A board whose open pads are all shut in by the
    board itself (8, below) is routed once.
