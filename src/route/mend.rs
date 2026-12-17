@@ -261,7 +261,7 @@ mod tests {
     #[test]
     fn what_is_put_back_is_the_board_as_it_was() {
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/every_field.json")).unwrap();
-        let mut r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg { two_ways: false, ..Cfg::default() }).unwrap().router;
+        let mut r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg::default()).unwrap().router;
         let sum = |r: &crate::route::Router| {
             let copper: Vec<(usize, usize, usize, usize)> = r.jobs.iter().map(|j| (j.objs.len(), j.tracks.len(), j.vias.len(), j.open.len())).collect();
             let alive = r.f.objs.iter().filter(|o| o.alive).count();

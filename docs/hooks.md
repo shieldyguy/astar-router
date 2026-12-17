@@ -38,10 +38,10 @@ A pass is one file with a `pub const PASS: Pass` and one entry in `PASSES` (`src
 T0: ask for your line). The stage is the kind of `Step`; a run goes through the stages in the order
 above, and within a stage in the order of `PASSES`.
 
-- **Board**: before the field is built. May change the scene the router is given, and returns the planes
-  it gave to nets as `(net, layer)`; those go to the plan's `planes`. (A net joined off the board,
-  `--drops`, is in the plan's `planes` too, with `"host": true`: the writer draws no zone for it.) When a board pass changed the board
-  it is routed both ways at once, changed and plain, and one is kept (below). `pour` is the one today.
+- **Board** (`Step::Draw`): before the field is built. Draws on the scene what its designer left to the
+  router, and returns what it gave to nets as `(net, layer)`; those go to the plan's `planes`. (A net joined off the board,
+  `--drops`, is in the plan's `planes` too, with `"host": true`: the writer draws no zone for it.) What a
+  board pass draws is the board: one board is routed, with it. `ground`, `pour`.
 - **Plan**: the field stands, nothing is routed. Add fixed copper (`Router::statics.add` and
   `Field::stamp_static`, both), cost terms, jobs (`Router::add_job`). `fences`, `exits`, `cross`, `drops`.
 - **Route**: lays and lifts copper. `route` makes one job a net and runs the negotiation.
@@ -58,10 +58,9 @@ the negotiation, a path pulled tight) is on its own pass's clock, and the outer 
 the seconds add up to the run's. They are in the plan's `timing_s.passes` and, with `-v`, on stderr.
 `field` is the entry for what no pass owns.
 
-**Both ways.** The changed board and the plain one are routed on two threads. Which is kept depends on
-their open nets and their search work (`Router::totals().2`, nodes expanded) alone, never on which
-thread was done first: the changed one is kept when its work is at most the plain one's plus a quarter
-plus a million, and it is whole or has fewer nets open. `--one-way` routes the changed board only.
+**One board.** A board pass's drawing is not tried against the board without it: on a board with inner
+layers a rail is a pour (`passes::pour`, README 5), and no version with the rail as track is routed. A
+drawing the router cannot take (`route::check`) is left out; for a rail the run says so in a `rail` note.
 
 ## 2. Job kind
 
@@ -185,7 +184,9 @@ Kinds today, all written at the end of a run by `route::route` (`Router::close_r
 | `ground` | a ground of three pads or more joined by track: the board has no pour and no plane for it | nobody yet |
 | `drops` | a net joined off this board (`--drops`): how many pads go down by how many vias, which nothing joins here | nobody yet |
 | `pair` | a differential pair: `laid as a pair on F.Cu: 8.8 mm side by side, 0.2 mm wide and 0.18 mm apart, from U1 to U3; USB_DM is 0.60 mm the longer there`, or `routed as two nets: ...` with why | stderr, always (`astar: pair:`) |
-| `choice` | what the run chose between two boards (the pour) | the plan's `summary.note` |
+| `choice` | the style rules the run left out to join more nets (`drive::board`) | the plan's `summary.note` |
+| `rail` | the rails routed as track and why: no inner layer free for them (every inner layer and what is on it), a board of two layers, `--pour 0`; the first eight by name | stderr, always (`astar: rail:`) |
+| `planned` | copper the router drew for a net: the ground's, a rail's pour (`a rail is a pour, never track`), what `--plane` named | stderr, always (`astar: planned:`) |
 | `unused` | something the scene carries that the router does not use yet | stderr, always |
 
 A track adds its own kinds (a finding, a rule it could not keep). Three rules:

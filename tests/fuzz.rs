@@ -250,7 +250,7 @@ fn take(text: &str, seed: u64, t: &mut Tally) {
     t.scenes += 1;
     // most at the pitch the router is tuned for, some coarser and finer; a small grid, a short leash
     let pitch = [0.1, 0.1, 0.1, 0.1, 0.2, 0.05, 0.5, 1.0][(seed % 8) as usize];
-    let cfg = Cfg { pitch, max_cells: 2_000_000, budget_s: 3.0, two_ways: seed % 3 != 0, ..Cfg::default() };
+    let cfg = Cfg { pitch, max_cells: 2_000_000, budget_s: 3.0, ..Cfg::default() };
     match route(sc, &cfg) {
         Ok(out) => {
             t.routed += 1;

@@ -26,13 +26,9 @@ pub struct Pass {
 #[derive(Clone, Copy)]
 pub enum Step {
     /// Before anything else: draws on the board what its designer left to the router (the ground's
-    /// copper, the planes the run names). It returns what it gave to nets, as (net, layer): a plane on an
+    /// copper, the planes the run names, the rails' planes). It returns what it gave to nets, as (net, layer): a plane on an
     /// inner layer, a pour on an outer one; they are written to the plan. The board is routed with it.
     Draw(fn(&mut Scene, &Cfg) -> Vec<(u16, usize)>),
-    /// Before the field is built: may change the board the router is given. It returns the planes it
-    /// gave to nets, as (net, layer); they are written to the plan. A board that a board pass changed is
-    /// routed both ways, with the change and without (`route::drive`).
-    Board(fn(&mut Scene, &Cfg) -> Vec<(u16, usize)>),
     /// The field stands and nothing is routed yet: fixed copper, cost terms, jobs.
     Plan(fn(&mut Router)),
     /// Lays and lifts copper.
@@ -48,7 +44,6 @@ impl Step {
     pub fn stage(&self) -> &'static str {
         match self {
             Step::Draw(_) => "board",
-            Step::Board(_) => "board",
             Step::Plan(_) => "plan",
             Step::Route(_) => "route",
             Step::Path(_) => "path",

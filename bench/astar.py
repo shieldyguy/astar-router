@@ -2,7 +2,7 @@
 
 Kind: scene -> plan.  One call: `astar route SCENE PLAN --seconds BUDGET`.  It builds a clearance field from the
 scene, fences the fine-pitch pads, drops every surface pad of a plane net into its plane by a short track and a
-via, pours the busiest rail on the free inner layer when the board still routes whole with it, routes the rest
+via, pours the rails on the free inner layers (a rail is a pour, never track), routes the rest
 by weighted A* and negotiates the clashes away.  The plan carries its own timing; `seconds` is the router's
 whole run (read, build, route, write).  BENCH_ASTAR names the binary; BENCH_ASTAR_ARGS adds arguments.
 """

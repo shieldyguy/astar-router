@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use super::Router;
 use crate::field::{ddist, TICK};
 use crate::passes::{self, Pass, Step};
-use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 pub const PASS: Pass = Pass {
@@ -20,19 +19,8 @@ fn route(r: &mut Router) {
 }
 
 impl Router {
-    /// Has the search done more work than the caller allows it?
-    pub(crate) fn over_limit(&self) -> bool {
-        match &self.limit {
-            Some(l) => self.search.pops > l.load(std::sync::atomic::Ordering::Relaxed),
-            None => false,
-        }
-    }
-
     pub(crate) fn out_of_time(&self) -> bool {
-        if let Some(p) = &self.progress {
-            p.store(self.search.pops, Ordering::Relaxed);
-        }
-        self.over_limit() || (self.cfg.budget_s > 0.0 && self.t0.elapsed().as_secs_f64() > self.cfg.budget_s)
+        self.cfg.budget_s > 0.0 && self.t0.elapsed().as_secs_f64() > self.cfg.budget_s
     }
 
     pub(crate) fn route_job(&mut self, j: usize) {
@@ -159,13 +147,6 @@ impl Router {
             }
         }
         self.stats.rounds = round;
-        if self.over_limit() {
-            // the caller has a board already and this one took too long: it is given up as it stands,
-            // clashes and all, and must not be used
-            self.abandoned = true;
-            self.stats.route_s = t.elapsed().as_secs_f64();
-            return;
-        }
         // no clash may stay: of what still clashes, the smaller nets first, each routed again touching
         // nothing; a net that then finds no way is left open and said so
         self.strict = true;
@@ -362,7 +343,7 @@ mod tests {
 
     fn routed() -> crate::route::Router {
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/every_field.json")).unwrap();
-        route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg { two_ways: false, ..Cfg::default() }).unwrap().router
+        route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg::default()).unwrap().router
     }
 
     #[test]

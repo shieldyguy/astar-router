@@ -22,6 +22,7 @@ mod wall;
 
 pub use access::Access;
 pub use cfg::Cfg;
+pub(crate) use drive::drawn;
 pub use drive::{route, Routed};
 pub use job::{Job, JobKind, Piece, Track};
 pub use negotiate::PASS;
@@ -124,19 +125,14 @@ pub struct Router {
     /// copper layers that carry tracks
     pub(crate) routable: Vec<usize>,
     pub(crate) via_steps: u8,
-    /// rails this router chose to pour: (net, layer)
+    /// the copper the board passes drew for nets (the ground's, the rails' planes, what the run named): (net, layer)
     pub poured: Vec<(u16, usize)>,
-    /// stop when the search has expanded more nodes than this (set by a caller running two routers)
-    pub limit: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
-    /// where the search's work so far is put for a caller to read
-    pub progress: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     /// the path passes that are on: (clock entry, the pass's function)
     pub(crate) shapers: Vec<(usize, fn(&Router, u16, &[Node]) -> Vec<Node>)>,
     /// seconds per pass
     pub clock: Clock,
     /// the report's entries (`Router::note`)
     pub notes: Vec<crate::report::Note>,
-    /// the limit was passed: the copper is unfinished and not to be used
     /// per net: the clearance it keeps and how much more than the board's that is (`Tight`)
     pub(crate) clr_tab: Vec<f64>,
     pub(crate) more_tab: Vec<f64>,
@@ -146,7 +142,6 @@ pub struct Router {
     pub(crate) keeps: HashMap<u16, crate::search::Keep>,
     pub(crate) tried: Vec<u16>,
     pub(crate) shun: Vec<u16>,
-    pub abandoned: bool,
     /// the rounds and the mending are over: the nets have their ways, and what is drawn now is drawn for good
     pub(crate) settled: bool,
     /// the last connection asked and not found (`solve`): the board itself leaves it no way
@@ -703,8 +698,6 @@ impl Router {
             routable,
             via_steps: (via_gap.ceil() as u8).saturating_add(2),
             poured,
-            limit: None,
-            progress: None,
             shapers: Vec::new(),
             clock: Clock::new(),
             notes: Vec::new(),
@@ -713,7 +706,6 @@ impl Router {
             keeps: HashMap::new(),
             tried: Vec::new(),
             shun: Vec::new(),
-            abandoned: false,
             settled: false,
             no_way: false,
             stubs: Vec::new(),

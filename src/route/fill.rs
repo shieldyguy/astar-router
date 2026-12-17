@@ -737,7 +737,7 @@ mod tests {
                 "copper": {{"zones": [{{"net": "GND", "layer": "F.Cu", "outline": [[0, 0], [20, 0], [20, 10], [0, 10]], "pads": "solid", "min_width": 0.25}}]}}}}"#,
             pads.join(", ")
         );
-        route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg { two_ways: false, ..Cfg::default() }).unwrap().router
+        route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg::default()).unwrap().router
     }
 
     #[test]

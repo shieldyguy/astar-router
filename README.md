@@ -78,11 +78,27 @@ every run.
    Ending on a via or a pad the net already has costs as much as a new via (`--share`, 1.5 mm of track),
    so a pad shares one only where that is nearer than the room for its own. An exposed pad (a big pad
    inside its part's ring of pins) takes its via inside itself, on a plane net and on any other.
-5. **Rail pour** (krt-better's rail_pours). The busiest rail is poured on the free inner layer (the next
-   one after the ground's, where the router planned that: 10). The board is
-   routed both ways at once, with the pour and without. The poured one is kept when it is whole and took
-   at most a quarter more search than the plain one (and four million nodes); past that it is given up.
-   The choice depends on the two boards' search work alone, never on which was done first.
+5. **Rail pour** (`src/passes/pour.rs`). On a board with inner layers a rail is a pour, never track,
+   and the board is routed that way only: no version of it with the rail as track is routed, tried
+   or kept. The rule, the same on every board:
+   - a rail is a net the board marks as one (a net class whose track is wider than the Default's; a
+     scene's `"role": "rail"`) that is to be routed, has 5 pads or more (`--pour N`) and no plane or
+     pour of its own yet. A rail with fewer pads is a wide track from one part to the next;
+   - an inner layer is free for a rail when nothing is on it (no plane, no pour, no track the board
+     came with) and the board keeps its signal layers: of N inner layers N/2 + 1 may carry a plane
+     or a pour (2 of 2, 3 of 4, 4 of 6), counting those the board and the ground already have;
+   - the free layers go to the rails, the one with the most pads first, a layer each, as a pour
+     over the whole board: every pad of the rail goes down to it, the layer stays open to tracks,
+     and a track crosses the pour only where the way round is dearer (10, crossing). A net left
+     open on the poured board is open: that is a matter for the placement;
+   - a rail no layer is free for is routed as track at its class's width, and the run says so:
+     `astar: rail: 2 rails are routed as track at the class's width: no inner layer is free for
+     them: In1.Cu GND's plane, In2.Cu +3V3's pour (2 of 2 inner layers carry a plane or a pour, the
+     most the board may have). Left as track: +5V (12 pads), VBUS (6 pads)`. A board of two layers
+     has no layer for a rail, and the run says that the same way. The plan carries the line as a
+     `rail` note; a rail that was poured is in the plan's `planes` and in a `planned` note.
+   `--plane NET=LAYER` says a rail's layer outright (a plane, closed to tracks); a pour drawn on the
+   board for a rail is used as drawn; `--pour 0` wires every rail as a net, and the run says so.
 6. **Search.** Weighted A* over (layer, node): eight compass steps and a via, a price for turns, a bucket
    queue. One search per pad, from the pad to the net's tree.
    A net lays its class's via (its own, where the net says one; the board's, where neither does;
@@ -253,7 +269,9 @@ every run.
 
 The plan to close these, and the rest of the distance to KRT, is in `plan/` (start at `plan/README.md`).
 
-- The ground and one rail get a plane or a pour; the other rails are track.
+- A rail gets a whole inner layer or none: two rails do not share a layer as two pours side by side, so
+  a rail past the layers the board has for them is track (the run names it). On a board of two layers
+  every rail is track; nothing pour-like is drawn for one there.
 - Vias are not shared by plan: every pad of a plane net gets a via of its own, though the ground's outer
   pours would let far fewer do (`--share` only prices a drop that ends on a via already there). A way
   to say which pads share one is not there.

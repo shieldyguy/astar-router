@@ -183,8 +183,8 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
         read_s,
         r.stats.build_s,
         r.stats.route_s,
-        // the time that went on boards that were not kept (the other way of a pour, a run with the style
-        // rules on): said, so that the parts add up to the whole
+        // the time that went on boards that were not kept (a run with the style rules on that left a
+        // net open): said, so that the parts add up to the whole
         {
             let rest = total_s - read_s - r.stats.build_s.max(0.0) - r.stats.route_s;
             if rest > 0.2 && rest > total_s * 0.1 {
@@ -226,6 +226,9 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
     }
     for n in r.notes.iter().filter(|n| n.kind == "thin") {
         out.push(format!("astar: thin: {}", n.detail));
+    }
+    for n in r.notes.iter().filter(|n| n.kind == "rail") {
+        out.push(format!("astar: rail: {}", n.detail));
     }
     for n in r.notes.iter().filter(|n| n.kind == "planned") {
         out.push(format!("astar: planned: {}: {}", r.sc.nets[n.net as usize].name, n.detail));

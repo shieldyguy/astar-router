@@ -97,7 +97,7 @@ mod tests {
         // (the fab's narrowest track is half the nets' own: there is something to narrow to, and the run
         // does not)
         sc.rules.floors.track = Some(0.1);
-        let mut r = route(sc, &Cfg { two_ways: false, radius_mm: 0.0, ..Cfg::default() }).unwrap().router;
+        let mut r = route(sc, &Cfg { radius_mm: 0.0, ..Cfg::default() }).unwrap().router;
         let j = (0..r.jobs.len()).find(|&j| r.sc.nets[r.jobs[j].net as usize].name == "C").unwrap();
         let drawn = |r: &crate::route::Router| -> Vec<(f64, Vec<(f64, f64)>)> { r.jobs[j].tracks.iter().map(|t| (t.width, t.pts.clone())).collect() };
         let before = drawn(&r);
@@ -129,7 +129,7 @@ mod tests {
     fn a_drawing_that_would_not_be_clear_is_not_taken() {
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/true_ends.json")).unwrap();
         let sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
-        let mut r = route(sc, &Cfg { two_ways: false, radius_mm: 0.0, ..Cfg::default() }).unwrap().router;
+        let mut r = route(sc, &Cfg { radius_mm: 0.0, ..Cfg::default() }).unwrap().router;
         // a straight piece that runs beside its path's nodes, not on them: (job, its ends, how far the
         // nodes are off it and to which side)
         let mut found = None;

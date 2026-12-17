@@ -63,7 +63,7 @@ pub struct Cfg {
     pub mouth_mm: f64,
     /// a pad at least this big both ways may take a via of its own net when it cannot get out otherwise, mm
     pub vip_mm: f64,
-    /// pour the rail with the most pads over a free inner layer when it has at least this many (0: never)
+    /// a rail with at least this many pads is poured on a free inner layer, never routed as track (`passes::pour`; 0: rails are wired as nets)
     pub pour_pads: usize,
     /// how many rounds of routing clashing nets again, and how much dearer a clash gets each round
     pub rounds: u32,
@@ -72,8 +72,6 @@ pub struct Cfg {
     pub budget_s: f64,
     /// the radius of the arcs the corners are turned into at the end, mm (0: corners stay sharp)
     pub radius_mm: f64,
-    /// route the board with every board pass's change and without, and keep the better (false: only with)
-    pub two_ways: bool,
     /// passes left out, by name (`passes::PASSES`)
     pub skip: Vec<String>,
     /// the largest grid the router will build: nodes times layers (12 bytes each, and as much again for the search)
@@ -116,7 +114,6 @@ impl Default for Cfg {
             pressure: 1.4,
             budget_s: 0.0,
             radius_mm: 1.0,
-            two_ways: true,
             skip: Vec::new(),
             max_cells: 120_000_000,
             verbose: false,

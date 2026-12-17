@@ -26,7 +26,7 @@ pub struct Stats {
 /// A report entry (docs/hooks.md, "Report entry"): something the run has to say about a net or a place.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
-    /// what it is about: "open", "pinch", "stub", "choice", "unused", or a track's own
+    /// what it is about: "open", "pinch", "stub", "rail", "choice", "unused", or a track's own
     pub kind: &'static str,
     /// the net it is about; 0: none
     pub net: u16,
@@ -170,6 +170,8 @@ impl Router {
             };
             if self.cfg.planes.iter().any(|(name, _)| *name == net.name) {
                 self.note("planned", n, None, format!("{}, as --plane says", what));
+            } else if net.class == crate::scene::Class::Rail {
+                self.note("planned", n, None, format!("{}: on a board with inner layers a rail is a pour, never track (--plane says its layer outright; --pour 0 wires rails as nets)", what));
             } else if net.class == crate::scene::Class::Ground {
                 self.note("planned", n, None, format!("{}; the board draws none of its ground there (--ground tracks wires it as a net; --plane says its layers outright)", what));
             }
