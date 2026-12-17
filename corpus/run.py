@@ -45,6 +45,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import judge as J
+import ground
 
 MANIFEST = os.path.join(HERE, "manifest.json")
 BOARDS = os.path.join(HERE, "boards")
@@ -152,6 +153,12 @@ def run_one(entry, astar, budget, rev, mem_gb, with_krt=False):
     os.makedirs(out)
     plan = os.path.join(out, "plan.json")
     row["nets"] = entry.get("nets")
+    # astar draws no pour: a ground the board draws none for gets the house's from the harness (corpus/ground.py)
+    sc = json.load(open(scene))
+    drew = ground.draw(sc)
+    if drew:
+        scene = os.path.join(out, "scene.json")
+        json.dump(sc, open(scene, "w"))
     status, why, wall = route(astar, scene, plan, os.path.join(out, "astar.log"), budget, mem_gb)
     row["wall_s"] = round(wall, 1)
     if status:
@@ -160,6 +167,8 @@ def run_one(entry, astar, budget, rev, mem_gb, with_krt=False):
         p = json.load(open(plan))
     except ValueError as e:
         return dict(row, status="crash", why=f"the plan is not JSON: {e}")
+    if drew:
+        json.dump(ground.given(p, drew), open(plan, "w"))
     row["astar"] = {"left_out": len(p.get("left_out", [])), "note": (p.get("summary") or {}).get("note", ""),
                     "rounds": (p.get("summary") or {}).get("rounds"), "poured": [f"{q['net']}@{q['layer']}" for q in p.get("planes", [])]}
     if entry.get("pads_not_in_scene"):

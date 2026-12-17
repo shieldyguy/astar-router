@@ -1,5 +1,5 @@
-//! A run: the board through the passes, in order. One board is routed: what the board passes draw on
-//! it (the ground's copper, the planes the run names) is the board.
+//! A run: the board through the passes, in order. One board is routed, with the pours it draws and no
+//! other: astar draws none.
 
 use super::{Cfg, Router};
 use crate::passes::{Step, FIELD, PASSES};
@@ -34,10 +34,10 @@ fn on(cfg: &Cfg, i: usize) -> bool {
 /// Only when a net is open for want of room among the others: a net the board itself walls in
 /// (`Job::walled`) is open either way, and a board with none but such nets is routed once. Nor is a
 /// board whose time ran out routed again.
-fn board(sc: Scene, cfg: &Cfg, poured: Vec<(u16, usize)>) -> Result<Router, String> {
+fn board(sc: Scene, cfg: &Cfg) -> Result<Router, String> {
     const STYLE: [&str; 3] = ["exits", "cross", "pairs"];
     let t = Instant::now();
-    let r = board_once(sc.clone(), cfg, poured.clone())?;
+    let r = board_once(sc.clone(), cfg)?;
     let open = r.open_nets().len();
     if open == 0 || r.out_of_time() || !r.open_for_room() || STYLE.iter().all(|p| cfg.skip.iter().any(|s| s == p)) {
         return Ok(r);
@@ -61,7 +61,7 @@ fn board(sc: Scene, cfg: &Cfg, poured: Vec<(u16, usize)>) -> Result<Router, Stri
         let mut ends = cfg.clone();
         ends.exit_mm = cfg.exit_firm_mm;
         left(&mut ends);
-        let mut other = board_once(sc.clone(), &ends, poured.clone())?;
+        let mut other = board_once(sc.clone(), &ends)?;
         if other.open_nets().len() < open {
             other.by_ends = Some(open);
             open = other.open_nets().len();
@@ -74,7 +74,7 @@ fn board(sc: Scene, cfg: &Cfg, poured: Vec<(u16, usize)>) -> Result<Router, Stri
     let mut free = cfg.clone();
     free.skip.extend(STYLE.iter().map(|p| p.to_string()));
     left(&mut free);
-    let mut other = board_once(sc, &free, poured)?;
+    let mut other = board_once(sc, &free)?;
     if other.open_nets().len() < open {
         other.sides = Some(open);
         return Ok(other);
@@ -82,9 +82,9 @@ fn board(sc: Scene, cfg: &Cfg, poured: Vec<(u16, usize)>) -> Result<Router, Stri
     Ok(r)
 }
 
-fn board_once(sc: Scene, cfg: &Cfg, poured: Vec<(u16, usize)>) -> Result<Router, String> {
+fn board_once(sc: Scene, cfg: &Cfg) -> Result<Router, String> {
     let t = Instant::now();
-    let mut r = Router::new(sc, cfg.clone(), poured)?;
+    let mut r = Router::new(sc, cfg.clone())?;
     r.clock.add(FIELD, t.elapsed().as_secs_f64());
     r.clock.enter(FIELD);
     for (i, p) in PASSES.iter().enumerate() {
@@ -147,35 +147,37 @@ impl Routed {
     }
 }
 
-/// The board as it is routed: what the board passes draw on it is the board from here on (the ground's
-/// copper, the planes the run names), with what was given to nets as (net, layer). A drawing the router
-/// cannot take (`check`) is left out, and the board routed as it came.
-pub(crate) fn drawn(sc: Scene, cfg: &Cfg) -> (Scene, Vec<(u16, usize)>) {
-    let (mut sc, mut drawn) = (sc, Vec::new());
-    for (i, p) in PASSES.iter().enumerate() {
-        if let (Step::Draw(f), true) = (p.step, on(cfg, i)) {
-            let mut next = sc.clone();
-            let got = f(&mut next, cfg);
-            if !got.is_empty() && super::check(&next, cfg).is_ok() {
-                sc = next;
-                drawn.extend(got);
-            }
+/// A ground the board draws no pour for is not routed: astar draws no pour and picks no layer for one,
+/// and wires a ground as a net only when the run says so (`--tracks`). The refusal names what draws it.
+/// A ground of fewer than three pads, one not asked for, and one joined off this board (`--drops`) are
+/// let through.
+pub fn unpoured(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
+    for (g, net) in sc.nets.iter().enumerate().skip(1) {
+        if net.class != crate::scene::Class::Ground || !net.wanted() || net.pads.len() < 3 || net.plane.is_some() {
+            continue;
         }
+        let n = &net.name;
+        if cfg.drops.contains(n) || cfg.tracks.contains(n) || sc.copper.zones.iter().any(|z| z.net as usize == g && z.outline.len() >= 3) {
+            continue;
+        }
+        return Err(format!(
+            "{n} has no pour on this board, and astar draws none: pcb pour BOARD --add {n} LAYER draws it (a plane; --rect X,Y,W,H a region), then pcb via BOARD {n} drops a via beside each pad. --tracks {n} wires it as a net; --drops {n} is for a block whose pour is its host's"
+        ));
     }
-    (sc, drawn)
+    Ok(())
 }
 
 fn routed(sc: Scene, cfg: &Cfg) -> Result<Routed, Error> {
-    let (sc, drawn) = drawn(sc, cfg);
-    Ok(Routed::of(board(sc, cfg, drawn).map_err(Error::BadInput)?, String::new()))
+    Ok(Routed::of(board(sc, cfg).map_err(Error::BadInput)?, String::new()))
 }
 
-/// Route a scene: the board passes, the field, the plan passes, the route, the finish. An error is a
+/// Route a scene: the field, the plan passes, the route, the finish. An error is a
 /// scene or settings the router cannot take; nets left open are not an error (`Routed::exit_code`).
 pub fn route(mut sc: Scene, cfg: &Cfg) -> Result<Routed, Error> {
     let t0 = Instant::now();
     super::check(&sc, cfg).map_err(Error::BadInput)?;
     super::ask(&mut sc, cfg);
+    unpoured(&sc, cfg).map_err(Error::BadInput)?;
     let mut out = routed(sc, cfg)?;
     if let Some(open) = out.router.sides {
         let how = format!("the style rules are left out (a pad left by its end, a pour not crossed for nothing, a pair side by side): with them {} nets stayed open", open);

@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn the_board_says_whether_it_leaves_a_pad_a_way() {
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/walled.json")).unwrap();
-        let mut r = Router::new(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), Cfg::default(), Vec::new()).unwrap();
+        let mut r = Router::new(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), Cfg::default()).unwrap();
         r.find_via_sites();
         let pad = |r: &Router, name: &str| r.sc.pads.iter().position(|p| p.ref_ == name).unwrap();
         let (a1, a2, b1, b2) = (pad(&r, "A1"), pad(&r, "A2"), pad(&r, "B1"), pad(&r, "B2"));

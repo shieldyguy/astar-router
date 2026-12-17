@@ -16,7 +16,7 @@ run, `examples/route.rs` is a program that uses it, and the command (`src/main.r
 `astar check`, `astar egress`; `explain` is not built) is a command line round it and nothing more. A
 track's command is a function in the library and one arm in `main.rs`.
 
-How a run goes (`route::drive`): the board passes; the field, the exact index and the pads' access
+How a run goes (`route::drive`): the field, the exact index and the pads' access
 nodes (`Router::new`); the plan passes; where a via may stand (`Router::find_via_sites`); the route
 passes, which call the path passes for every path; the finish passes on the board that is kept.
 
@@ -32,16 +32,14 @@ passes, which call the path passes for every path; the finish passes on the boar
         Finish(fn(&mut Router)),
     }
 
-    pub const PASSES: &[Pass] = &[pour::PASS, fences::PASS, exits::PASS, cross::PASS, drops::PASS, route::PASS, tight::PASS, arcs::PASS];
+    pub const PASSES: &[Pass] = &[fences::PASS, exits::PASS, cross::PASS, drops::PASS, pairs::PASS, route::PASS, tight::PASS, arcs::PASS];
 
 A pass is one file with a `pub const PASS: Pass` and one entry in `PASSES` (`src/passes/mod.rs`, kept by
 T0: ask for your line). The stage is the kind of `Step`; a run goes through the stages in the order
 above, and within a stage in the order of `PASSES`.
 
-- **Board** (`Step::Draw`): before the field is built. Draws on the scene what its designer left to the
-  router, and returns what it gave to nets as `(net, layer)`; those go to the plan's `planes`. (A net joined off the board,
-  `--drops`, is in the plan's `planes` too, with `"host": true`: the writer draws no zone for it.) What a
-  board pass draws is the board: one board is routed, with it. `ground`.
+- No pass draws on the board: it is routed with the pours it has. (A net joined off the board,
+  `--drops`, is in the plan's `planes`, with `"host": true`: the writer draws no zone for it.)
 - **Plan**: the field stands, nothing is routed. Add fixed copper (`Router::statics.add` and
   `Field::stamp_static`, both), cost terms, jobs (`Router::add_job`). `fences`, `exits`, `cross`, `drops`.
 - **Route**: lays and lifts copper. `route` makes one job a net and runs the negotiation.
@@ -58,9 +56,7 @@ the negotiation, a path pulled tight) is on its own pass's clock, and the outer 
 the seconds add up to the run's. They are in the plan's `timing_s.passes` and, with `-v`, on stderr.
 `field` is the entry for what no pass owns.
 
-**One board.** A board pass's drawing is not tried against the board without it. A drawing the router
-cannot take (`route::check`) is left out. Rails and their pours are the design's to declare (README 5):
-no pass draws one.
+**One board.** The board is routed with the pours it draws (README 5): no pass draws one.
 
 ## 2. Job kind
 
@@ -181,12 +177,10 @@ Kinds today, all written at the end of a run by `route::route` (`Router::close_r
 | `route on` | a net whose tracks are kept to layers (`--route-on`, the net's `route_on`): how much of it runs there, and how much on other layers from its pads to their vias | the plan's `route_on`, which `astar check` holds the copper to |
 | `not asked` | the nets the run was not asked to route (`--nets`, `--except`, the scene's `scope`): how many, the first eight by name | the plan's `not_asked`; the summary line |
 | `loose` | a piece of old copper no pad stands on that could not be joined to the rest of its net, with where | the net counts as open: exit 1 |
-| `ground` | a ground of three pads or more joined by track: the board has no pour and no plane for it | nobody yet |
+| `ground` | a ground of three pads or more joined by track, as `--tracks` says: the board has no pour for it | nobody yet |
 | `drops` | a net joined off this board (`--drops`): how many pads go down by how many vias, which nothing joins here | nobody yet |
 | `pair` | a differential pair: `laid as a pair on F.Cu: 8.8 mm side by side, 0.2 mm wide and 0.18 mm apart, from U1 to U3; USB_DM is 0.60 mm the longer there`, or `routed as two nets: ...` with why | stderr, always (`astar: pair:`) |
 | `choice` | the style rules the run left out to join more nets (`drive::board`) | the plan's `summary.note` |
-| `rail` | that the design declares no rails, or the declared rails with no pour declared, routed as track, by name (`Router::rails`) | stderr, always (`astar: rail:`) |
-| `planned` | copper the router drew for a net: the ground's, what `--plane` named | stderr, always (`astar: planned:`) |
 | `unused` | something the scene carries that the router does not use yet | stderr, always |
 
 A track adds its own kinds (a finding, a rule it could not keep). Three rules:

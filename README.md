@@ -78,16 +78,13 @@ every run.
    Ending on a via or a pad the net already has costs as much as a new via (`--share`, 1.5 mm of track),
    so a pad shares one only where that is nearer than the room for its own. An exposed pad (a big pad
    inside its part's ring of pins) takes its via inside itself, on a plane net and on any other.
-5. **Rails** (`Router::rails`). A rail is a net the design declares one: `--rails NET[,NET]` (the
-   circuit file's `power` line, ground aside, as `pcb astar` passes it) or a scene's `"role": "rail"`.
-   Nothing else makes a net a rail: not its width, its class, its pads or its name. A board that
-   declares none has none, and the run says so (`astar: rail: the design declares no rails`).
-   A rail's pour is declared too, by the design's plan: a zone drawn on the board, on any layer and
-   over any region, several rails on one layer where the plan says so; or `--plane NET=LAYER`. astar
-   routes into and across what is declared (10) and decides none of it: it gives no rail a layer,
-   holds no layer to one net and draws no rail pour of its own. A declared rail with no pour
-   declared is routed as track, and the run names it: `astar: rail: no pour is declared for +5V,
-   VBUS: routed as track`. One board is routed; there is no second version of it to fall back on.
+5. **Pours.** A net's pour is a zone drawn on the board: on any layer, over the whole board or a
+   region, several nets on one layer. `pcb pour BOARD --add NET LAYER [--rect X,Y,W,H]` draws one and
+   `pcb via BOARD NET` drops a via to it beside each pad. astar reads the zones, routes into and
+   across them (10) and wires nothing a pour joins. It draws no pour, gives no net a layer and holds
+   no layer to one net; no width, class, pad count or name gives a net a pour. A net with no zone is
+   wired as a net. A ground of three pads or more with no zone is refused before anything is routed
+   (exit 2; the line names `pcb pour BOARD --add NET LAYER`); `--tracks NET` wires it as a net.
 6. **Search.** Weighted A* over (layer, node): eight compass steps and a via, a price for turns, a bucket
    queue. One search per pad, from the pad to the net's tree.
    A net lays its class's via (its own, where the net says one; the board's, where neither does;
@@ -189,77 +186,18 @@ every run.
    signals, a wide path for a current. A step across another net's pour costs twice a step beside it
    (`--cross`), so a track cuts a pour where the way round is dearer and no further than it must. Where
    every layer is poured nothing is charged: there no layer is the better one to cross on.
-   **The board is the declaration, and what it leaves unsaid the router plans** (`src/passes/ground.rs`).
-   What a net's copper should be is read off the board first: a zone drawn for a net is its pour, a layer
-   given to a net is its plane. What the board leaves undrawn of its ground is drawn the house way:
-   the first free inner layer as its plane (where the board gives it no inner layer) and, over a
-   plane, a pour on each outer layer (where the board pours the ground on neither); on a board with
-   no inner layer, one pour on the side with fewer parts. Each is drawn over the whole board and
-   relieved at its pads by 10 mil spokes over a 10 mil gap. The board is then routed as if that had
-   been drawn: under a plane every ground pad goes a via down, and the outer pours fill what the
-   tracks leave (they are not priced to cross: the plane is what lies under the signals, and a pad
-   they leave fewer than two spokes gets a short track into them, 9). The plan says so (`planned`),
-   and each plane or pour is written to the board as a zone. A plane meets its net's through-hole pins by the same reliefs (a plane the
-   board draws, by its own zone's): where other nets' pins or vias leave such a pin fewer than two
-   spokes, it gets short tracks of its own on the plane's layer, as a pad in a pour does (9). `--plane 'GND=In1.Cu,+3V3=In2.Cu'` gives any net its layers outright (an inner layer is a
-   plane, an outer one gets a pour; `--plane 'GND=In1.Cu+B.Cu'` is both). `--ground tracks` wires the
-   ground as any net is, and the notes say so (`ground`).
-   On the 29 house and fixture boards whose ground has nothing drawn, the planned pour cut the track by
-   a fifth (5,859 mm to 4,589 mm) with the same nets joined, and KiCad's verdict after a refill was the
-   same on every one: no error and no open net that the wired board did not have. The outer pours over
-   a plane change no track and no via, and KiCad's verdict on the 41 boards stays as it was.
-   **Pairs** (`src/route/duo.rs`). A differential pair is two nets that run side by side between the two
-   parts both have a pad on (the connector or its ESD array, the chip). Between them the pair is one
-   thing in the negotiation: a centre line, searched as a net of its own that keeps half the pair's
-   breadth more from everything than a plain net does, and the two tracks drawn off it, one to each
-   side, at the pair's width and gap (the pair's own, else its class's; the gap never under the
-   clearance). The line pays for what it runs through like any path, so the pair and its neighbours
-   settle who gives way by price; lifting either net lifts both. Each net's pads are then joined to
-   the nearer end of its track like any net's. A pair stays on its pads' layer. One that cannot be
-   laid so (its pads lie the other way round at one end, the only way is the long way round, its
-   pads are on both sides) is routed as two plain nets, and the plan says which and why (`pair`,
-   `astar: pair: ...` on stderr); a laid pair's note gives its length side by side and how much
-   longer one half is. The two halves are not made the same length. `--skip pairs` routes every
-   pair as two nets. A pair the board already carries track of is not laid again. A pair is style, as a pad left by its end is: a board that stays open with its
-   pairs side by side is routed once more with every pair as two nets, and that board is kept when
-   fewer of its nets are open. Of the 13 pairs on the house, fixture and bench boards 7 are laid side by
-   side, with the same nets joined and the same verdict from KiCad as before.
-   **Some nets only** (`--nets`, `--except`, the scene's `scope`). The nets asked for are routed; the
-   others get no copper and are not counted as open. They are still on the board: their pads and their
-   copper are fixed copper to the nets that are routed, and their fine-pitch pins keep their fences and
-   lanes, so the way out of them is still there for whoever routes them next. The plan names them
-   (`not_asked`).
-   **The layers a net is routed on** (`--route-on 'CLK*=B.Cu'`, a net's `route_on` in the scene). Its
-   tracks run on the layers named and nowhere else, in every search and in the redrawing. Its vias are
-   not part of it: a through via goes through every layer, as always. A pad of the net on another
-   layer is left by a stub to a via: off its layers the net may stand only within `--stub` (2.5 mm)
-   of the copper of a pad of its own on that layer, and a step there costs three, so the stub is as
-   short as there is room for. A rule that cannot be kept leaves the net open, and the run says the
-   rule is what shuts the pad in. The plan records the rule (`route_on`) and its notes say how much of
-   the net runs where; astar's own check holds the plan's copper to it (`layer`).
-   Where 2.5 mm comes from: every signal net of the 38 boards in `corpus/boards`, 426 of them, was
-   kept to the bottom layer by itself. All 426 were joined at 2.5 mm, and at 4 and 6 mm too; with room
-   to spare the longest stub ran to 5.9 mm, and the shorter limit gave less track off the layer in all.
-   **Drops** (`--drops NET`). A block laid out alone has no pour of its own: its ground is the pour of
-   the board it will be set into. Such a net's pads go down by vias (a pad may share one, and old copper that reaches a via counts) and nothing else, the vias
-   are joined by nothing here (the notes say so, `drops`), no zone is drawn for it, and the layer the
-   vias go down to stays open to tracks, at the crossing price.
-11. **Pull tight.** Each path is redrawn as the fewest straight runs and 45° elbows the field allows, never
-   with more of it too tight for the full width than it had, never through more of another pin's lane
-   than it had (the search paid to keep out of it), and never across the side of a pad that the search
-   left by an end. At a pad the track runs straight on and the bend goes to the far end of the
-   stretch: out of a pin, straight for as far as it can go. This pass decides the look.
-12. **Round** (krt-better's round_corners). Every corner becomes an arc of one radius (`--radius`, 1 mm; 0
-   keeps them sharp), checked with exact geometry against all other copper. The biggest radius is tried on
-   every corner first, so tracks that turn together keep their spacing through the bend. About nine
-   corners in ten round; the rest are at pads, vias and branches, or have no room.
+   **The board is the declaration.** A zone drawn for a net is its pour; a zone over half an inner
+   layer or more makes that layer the net's plane, closed to tracks, and every pad of the net goes a
+   via down. A pour on an outer layer, or over a region of an inner one, leaves the layer open to
+   tracks and the net leans on the fill. A plane meets its net's through-hole pins by its zone's
+   reliefs: where other nets' pins or vias leave such a pin fewer than two spokes, it gets short
+   tracks of its own on the plane's layer, as a pad in a pour does (9). `--tracks GND` wires a ground
+   the board draws no pour for as any net is, and the notes say so (`ground`).
 
 ## What it does not do yet
 
 The plan to close these, and the rest of the distance to KRT, is in `plan/` (start at `plan/README.md`).
 
-- `astar scene` writes no rail roles: a scene made from a board carries its rails only when routed with `--rails`.
-- `--plane` gives a net a whole layer, so it takes one net a layer; a layer shared by several rails is drawn on the board as zones.
 - Vias are not shared by plan: every pad of a plane net gets a via of its own, though the ground's outer
   pours would let far fewer do (`--share` only prices a drop that ends on a via already there). A way
   to say which pads share one is not there.
@@ -287,7 +225,7 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
     src/lib.rs       the library: astar::route(scene,                   negotiation, laying and lifting
                      &cfg), Scene, Cfg, Routed, Error                   copper, old copper, the exact index
     src/scene/       the scene: types, the readers of    src/passes/    the pass hook and one file a planning
-                     1.1 and 2, the validator                           pass: pour, fences, exits, cross, drops
+                     1.1 and 2, the validator                           pass: fences, exits, cross, drops
     src/geom.rs      shapes and distances                src/finish/    pull tight; corners into arcs
     src/field/       the clearance field, copper kinds   src/report/    notes, counts, open nets, the plan
     src/search/      the A*, its queue, the cost hook    examples/      a scene routed through the library

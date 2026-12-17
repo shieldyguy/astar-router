@@ -32,11 +32,9 @@ pub struct Cfg {
     pub exit_firm_mm: f64,
     /// what a step across another net's pour costs, in steps on top of its own (`passes::cross`); 0: nothing
     pub cross_mul: f64,
-    /// the layers given to nets outright (`--plane 'GND=In1.Cu,+3V3=In2.Cu'`): an inner layer is the net's
-    /// plane, an outer one gets a pour of the net over the whole board
-    pub planes: Vec<(String, Vec<String>)>,
-    /// leave a ground the board draws no copper for to be wired as a net (`--ground tracks`)
-    pub ground_tracks: bool,
+    /// nets wired as nets though the board draws them no pour (`--tracks`): the ground, where the board
+    /// has no pour of it
+    pub tracks: Vec<String>,
     /// nets that are joined off this board: each of their pads gets a via and nothing else (`--drops`)
     pub drops: Vec<String>,
     /// the nets to route, by name, `*` for any run of letters (`--nets`); empty: every net the scene asks for
@@ -63,8 +61,6 @@ pub struct Cfg {
     pub mouth_mm: f64,
     /// a pad at least this big both ways may take a via of its own net when it cannot get out otherwise, mm
     pub vip_mm: f64,
-    /// the nets the design declares rails (`--rails`; `Router::rails`)
-    pub rails: Vec<String>,
     /// how many rounds of routing clashing nets again, and how much dearer a clash gets each round
     pub rounds: u32,
     pub pressure: f64,
@@ -95,8 +91,7 @@ impl Default for Cfg {
             exit_mm: 0.3,
             exit_firm_mm: 2.0,
             cross_mul: 2.0,
-            planes: Vec::new(),
-            ground_tracks: false,
+            tracks: Vec::new(),
             drops: Vec::new(),
             nets: Vec::new(),
             except: Vec::new(),
@@ -109,7 +104,6 @@ impl Default for Cfg {
             lane_toll: 15.0,
             mouth_mm: 6.0,
             vip_mm: 1.5,
-            rails: Vec::new(),
             rounds: 40,
             pressure: 1.4,
             budget_s: 0.0,

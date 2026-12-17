@@ -197,7 +197,7 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
         let c = &pro.classes[class_ix[i]];
         let name = &all[i];
         let mut kv = vec![("name", s(name))];
-        // (a net in a wider class: for the order below only. A rail is a net the design declares one)
+        // (a net in a wider class: for the order below only)
         let wide = *name != ground && c.track.map_or(false, |t| t > dflt_track);
         if *name == ground {
             kv.push(("role", s("ground")));

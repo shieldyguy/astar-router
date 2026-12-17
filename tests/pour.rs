@@ -1,5 +1,5 @@
-//! How a pour is used: copper to go down into, crossed only where the way round is dearer; and what a
-//! ground gets when the board draws none for it.
+//! How a pour is used: copper to go down into, crossed only where the way round is dearer; and what
+//! is said of a ground the board draws no pour for.
 //!
 //! The scenes are one 20 x 10 mm board of two layers: a wall down the middle of the front that SIG can
 //! pass only on the back, and GND's four pads in the corners of the front.
@@ -45,7 +45,7 @@ fn a_pour_is_gone_down_into_and_crossed_no_further_than_it_must_be() {
 }
 
 fn wired() -> Cfg {
-    Cfg { ground_tracks: true, ..Cfg::default() }
+    Cfg { tracks: vec!["GND".into()], ..Cfg::default() }
 }
 
 #[test]
@@ -58,31 +58,34 @@ fn a_board_poured_on_every_layer_is_priced_as_one_with_no_pour() {
     }
 }
 
+fn refusal(sc: Scene, cfg: &Cfg) -> String {
+    match route(sc, cfg) {
+        Err(astar::Error::BadInput(said)) => said,
+        _ => panic!("routed"),
+    }
+}
+
 #[test]
-fn a_ground_the_board_draws_nothing_for_gets_a_pour_on_a_board_of_two_layers() {
-    // the parts are on the front: the pour goes on the back, and the board is routed as the one whose
-    // designer drew that pour
-    let (p, drawn) = (plan("pour_none.json", &Cfg::default()), plan("pour_bottom.json", &Cfg::default()));
-    let planes = p.get("planes").arr();
-    assert_eq!(planes.len(), 1);
-    assert_eq!((planes[0].get("net").s(), planes[0].get("layer").s(), planes[0].get("pour").b(), planes[0].get("pads").s()), (Some("GND"), Some("B.Cu"), true, Some("thermal")));
-    let (front, vias) = copper(&p, "GND", "F.Cu");
-    assert_eq!(vias, 4);
-    assert!(front < 4.0 && copper(&p, "GND", "B.Cu").0 == 0.0, "{} mm on the front", front);
-    assert!(copper(&p, "SIG", "B.Cu").0 < 2.5 && copper(&drawn, "SIG", "B.Cu").0 < 2.5);
-    let n = note(&p, "planned").expect("the planned note");
-    assert_eq!(n.get("net").s(), Some("GND"));
-    assert!(note(&p, "ground").is_none());
-    // astar's own check takes the pour as the board's
-    let scene = Scene::load(&format!("{}/tests/scenes/pour_none.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
-    let report = astar::check::check(&scene, &astar::check::plan::Plan::from_json(&p).unwrap(), &[]);
-    assert!(report.findings.is_empty(), "{:?}", report.findings.iter().map(|f| (f.kind, f.net.clone())).collect::<Vec<_>>());
+fn a_ground_the_board_draws_no_pour_for_is_refused_and_the_refusal_names_the_verb() {
+    // two layers and four: no pour is drawn and no layer picked, on either
+    let two = Scene::load(&format!("{}/tests/scenes/pour_none.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    for sc in [two, four_layers_no_ground()] {
+        let said = refusal(sc, &Cfg::default());
+        assert!(said.starts_with("GND has no pour on this board, and astar draws none: pcb pour BOARD --add GND LAYER draws it"), "{}", said);
+        assert!(said.contains("pcb via BOARD GND") && said.contains("--tracks GND") && said.contains("--drops GND"), "{}", said);
+    }
+    // the same board with the pour drawn is routed, and the plan draws nothing
+    let p = plan("pour_bottom.json", &Cfg::default());
+    assert!(p.get("planes").arr().is_empty());
+    // a net the board does not have cannot be wired
+    let two = Scene::load(&format!("{}/tests/scenes/pour_none.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    assert!(refusal(two, &Cfg { tracks: vec!["NOPE".into()], ..Cfg::default() }).starts_with("--tracks NOPE"));
 }
 
 #[test]
 fn a_ground_can_be_wired_as_a_net_and_that_is_said() {
     let p = plan("pour_none.json", &wired());
-    assert!(p.get("planes").arr().is_empty() && note(&p, "planned").is_none());
+    assert!(p.get("planes").arr().is_empty());
     let n = note(&p, "ground").expect("the ground note");
     assert_eq!(n.get("net").s(), Some("GND"));
     assert!(copper(&p, "GND", "F.Cu").0 + copper(&p, "GND", "B.Cu").0 > 20.0);
@@ -103,27 +106,10 @@ fn four_layers_no_ground() -> Scene {
 }
 
 #[test]
-fn a_ground_the_board_draws_nothing_for_gets_the_first_free_inner_layer_and_both_sides() {
-    let planes_of = |cfg: &Cfg| -> Vec<(String, String, bool)> {
-        let routed = route(four_layers_no_ground(), cfg).unwrap();
-        let p = astar::json::parse(&routed.plan()).unwrap();
-        p.get("planes").arr().iter().map(|q| (q.get("net").s().unwrap().to_string(), q.get("layer").s().unwrap().to_string(), q.get("pour").b())).collect()
-    };
-    let one = |n: &str, l: &str, pour: bool| (n.to_string(), l.to_string(), pour);
-    let auto = planes_of(&Cfg::default());
-    // the ground's plane and a pour over it on each side; nothing is drawn for the rail
-    assert_eq!(auto, vec![one("GND", "In1.Cu", false), one("GND", "F.Cu", true), one("GND", "B.Cu", true)]);
-    // said outright: the ground on the other inner layer and a pour of it on the back besides
-    let said = planes_of(&Cfg { planes: vec![("GND".into(), vec!["In2.Cu".into(), "B.Cu".into()])], ..Cfg::default() });
-    assert_eq!(said, vec![one("GND", "In2.Cu", false), one("GND", "B.Cu", true)]);
-    // wired: nothing is drawn
-    let wired = planes_of(&wired());
-    assert!(wired.is_empty());
-    // what cannot be: a net the board does not have, a layer it does not have, two nets on one layer
-    for bad in [vec![("NOPE", "In1.Cu")], vec![("GND", "In7.Cu")], vec![("GND", "In1.Cu"), ("VCC", "In1.Cu")]] {
-        let cfg = Cfg { planes: bad.iter().map(|(n, l)| (n.to_string(), vec![l.to_string()])).collect(), ..Cfg::default() };
-        assert!(route(four_layers_no_ground(), &cfg).is_err(), "{:?}", bad);
-    }
+fn a_wired_ground_on_four_layers_gets_no_layer() {
+    let routed = route(four_layers_no_ground(), &wired()).unwrap();
+    let p = astar::json::parse(&routed.plan()).unwrap();
+    assert!(p.get("planes").arr().is_empty());
 }
 
 #[test]

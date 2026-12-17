@@ -55,25 +55,9 @@ pub fn plan_json(r: &Router, note: &str, read_s: f64, total_s: f64) -> String {
         o.push_str("]}");
     }
     o.push_str("],\n \"planes\": [");
-    for (k, &(n, l)) in r.poured.iter().enumerate() {
-        if k > 0 {
-            o.push_str(", ");
-        }
-        let _ = write!(o, "{{\"net\": {}, \"layer\": {}", quote(&r.sc.nets[n as usize].name), quote(&r.sc.layers[l]));
-        // (a pour: on a layer that stays open to tracks)
-        if r.sc.nets[n as usize].plane != Some(l) {
-            o.push_str(", \"pour\": true");
-        }
-        // how a zone the router drew is to be filled: as `Scene::draw_pour` has it, reliefs at its pads
-        if r.sc.copper.zones.iter().any(|z| z.net == n && z.layer == l) {
-            use crate::scene::{POUR_CLEARANCE, POUR_GAP, POUR_MIN_WIDTH, POUR_SPOKE};
-            let _ = write!(o, ", \"pads\": \"thermal\", \"clearance\": {}, \"min_width\": {}, \"thermal_gap\": {}, \"spoke_width\": {}", num(POUR_CLEARANCE), num(POUR_MIN_WIDTH), num(POUR_GAP), num(POUR_SPOKE));
-        }
-        o.push('}');
-    }
     // a net joined off this board: its pads' vias reach a pour that is its host's (no copper is laid for it)
     for (k, &n) in r.hosted.iter().enumerate() {
-        if k > 0 || !r.poured.is_empty() {
+        if k > 0 {
             o.push_str(", ");
         }
         let l = r.sc.nets[n as usize].plane.unwrap_or(0);
@@ -226,12 +210,6 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
     }
     for n in r.notes.iter().filter(|n| n.kind == "thin") {
         out.push(format!("astar: thin: {}", n.detail));
-    }
-    for n in r.notes.iter().filter(|n| n.kind == "rail") {
-        out.push(format!("astar: rail: {}", n.detail));
-    }
-    for n in r.notes.iter().filter(|n| n.kind == "planned") {
-        out.push(format!("astar: planned: {}: {}", r.sc.nets[n.net as usize].name, n.detail));
     }
     // what KiCad will find and astar could not help
     for n in r.notes.iter().filter(|n| n.kind == "short") {

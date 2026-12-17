@@ -209,7 +209,7 @@ mod tests {
     /// The tiny board: one net, a pad at (2, 3) and one at (8, 4), two layers.
     fn tiny() -> Router {
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/tiny11.json")).unwrap();
-        let mut r = Router::new(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), Cfg::default(), Vec::new()).unwrap();
+        let mut r = Router::new(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), Cfg::default()).unwrap();
         r.find_via_sites();
         // no price for bends: what a way costs is then the sum of what its nodes cost, and the search
         // (at weight 1) finds the cheapest

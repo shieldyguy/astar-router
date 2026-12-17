@@ -176,7 +176,7 @@ def make_scene(seed, k):
                     planes.append({"net": "GND", "layer": L})
     if rng.random() < 0.4 and len(free) >= 4:
         take("+5V", rng.randint(2, 4))
-        nets.append({"name": "+5V", "class": "rail", "width": r4(max(rules["track"], rng.choice([0.3, 0.4, 0.5])))})
+        nets.append({"name": "+5V", "width": r4(max(rules["track"], rng.choice([0.3, 0.4, 0.5])))})
         if rng.random() < 0.25:                # a rail's zone, on any layer, beside whatever ground has
             planes.append({"net": "+5V", "layer": rng.choice(layers)})
     k_net = 0
@@ -215,7 +215,11 @@ def run(astar, scene_path, plan_path, seconds):
     """(plan or None, what went wrong or "")"""
     if os.path.exists(plan_path):
         os.remove(plan_path)
-    p = subprocess.Popen(["nice", astar, "route", scene_path, plan_path, "--seconds", str(seconds)], stdout=subprocess.PIPE,
+    # a ground the scene draws no pour for is wired: astar draws none, and refuses the scene otherwise
+    sc = json.load(open(scene_path))
+    poured = {q.get("net") for q in sc.get("stack", {}).get("planes", [])} | {z.get("net") for z in sc.get("copper", {}).get("zones", [])}
+    wired = [n["name"] for n in sc.get("nets", []) if (n.get("class") or n.get("role")) == "ground" and n["name"] not in poured]
+    p = subprocess.Popen(["nice", astar, "route", scene_path, plan_path, "--seconds", str(seconds), *(["--tracks", ",".join(wired)] if wired else [])], stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, start_new_session=True)
     try:
         out, _ = p.communicate(timeout=seconds + 30)

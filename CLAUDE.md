@@ -29,8 +29,8 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   what width fits there and how much room is missing, and the plan's `pinches` carries the same. Move parts.
 - The folder OUT goes in must exist already (exit 2 says so). Write OUT somewhere new, not over IN.
 - `astar` with no arguments is the usage; `astar --passes` the passes in order.
-- **Refill and judge before you believe it.** astar does not fill zones: a plane it pours has no fill in
-  OUT, and a zone that came filled keeps its old fill. Always:
+- **Refill and judge before you believe it.** astar does not fill zones: a zone that came unfilled has
+  no fill in OUT, and one that came filled keeps its old fill. Always:
 
       kicad-cli pcb drc --refill-zones --all-track-errors --severity-all --format json -o drc.json OUT.kicad_pcb
 
@@ -51,30 +51,30 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   KiCad's DRC knows nothing of this rule.
 - A net left open says what is in its way: `astar: open: NET: ...` names the pad or keep-out that shuts
   a pad in, or the nets whose copper the nearest way runs through, with the place.
-- Ground and planes. A pour or plane drawn on the board is used as drawn. A ground with nothing drawn
-  gets copper from astar (`astar: planned: ...` says what): the first free inner layer as its plane and
-  a pour on each outer layer over it (the house way), or on a two-layer board a pour on the side with
-  fewer parts, written to OUT as zones. A rail is a net the design
-  declares one and nothing else: `--rails '+3V3,+5V'` (the circuit file's `power` line, ground aside;
-  `pcb astar` passes it) or a scene's `"role": "rail"`. No width, class, pad count or name makes one.
-  Its pour is declared too: a zone drawn on the board (any layer, any region, several rails on a
-  layer) or `--plane`. astar draws no rail pour and picks no layer for one; a declared rail with no
-  pour is track and `astar: rail: ...` names it, and a board with no rails declared gets one line
-  saying so. Say it yourself
-  with `--plane 'GND=In1.Cu,+3V3=In2.Cu'` (inner layer: plane; outer layer: pour; `GND=In1.Cu+B.Cu` both).
-  A plane or pour astar draws meets pads by reliefs (10 mil spokes over a 10 mil gap); a through-hole
-  pin of a plane left with fewer than two spokes gets a short track on the plane's layer.
-  `--ground tracks` wires the ground as a net instead. Every pad of a plane net gets a via of its own
-  beside it (`--share MM`: what sharing another pad's via costs; 0 shares freely).
+- **Pours are drawn on the board before the route.** A net's pour is a zone on the board: any layer, the
+  whole board or a region, several nets on one layer.
+
+      pcb pour BOARD --add GND In1.Cu                      a plane
+      pcb pour BOARD --add +5V In2.Cu --rect X,Y,W,H       a region
+      pcb via BOARD GND +5V                                a via to its pour beside each pad
+
+  astar reads the zones, routes into and across them, and wires nothing a pour joins. It draws no
+  pour and gives no net a layer. A zone over half an inner layer or more is a plane: the layer is
+  closed to tracks and every pad of the net gets a via of its own beside it (`--share MM`: what
+  sharing another pad's via costs; 0 shares freely); a through-hole pin of a plane left with fewer
+  than two spokes gets a short track on the plane's layer. A net with no zone is wired as a net. A
+  ground of three pads or more with no zone is refused, exit 2:
+  `astar: GND has no pour on this board, and astar draws none: pcb pour BOARD --add GND LAYER draws it ...`.
+  `--tracks GND` wires it as a net.
 - A block laid out alone whose ground is its host's pour: `--drops GND` (vias only, no pour drawn).
 
 ## What it does not do yet (an outside review, 2026-11-19)
 
 Read its notes on stderr: it says what it ignored, but the exit code does not change for these.
 
-- **Width is the board's to say.** A net is as wide as its class and nothing more: give rails a net class
-  with a track width. A net that is power by name and at signal width is named (`astar: thin: ...`), not
-  widened. A net lays its class's via (size and drill), the board's where its class says none. An
+- **Width is the board's to say.** A net is as wide as its class and nothing more: give a net that carries current a
+  net class with a track width. A net wired by `--tracks` at signal width is named (`astar: thin: ...`),
+  not widened. A net lays its class's via (size and drill), the board's where its class says none. An
   exposed pad gets one via in itself, with no paste window over it.
 - **A differential pair runs side by side on its pads' layer** between the two parts both nets have a
   pad on, at the pair's width and gap. One that cannot is routed as two plain nets and named

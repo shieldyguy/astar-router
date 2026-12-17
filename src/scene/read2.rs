@@ -273,9 +273,8 @@ impl Scene {
             }
             let role = match o.s_opt("role")?.unwrap_or("signal") {
                 "signal" => Class::Signal,
-                "rail" => Class::Rail,
                 "ground" => Class::Ground,
-                t => return Err(format!("{}: role {} is not signal, rail or ground", at, quote(t))),
+                t => return Err(format!("{}: role {} is not signal or ground", at, quote(t))),
             };
             if names.nets.insert(name, nets.len() as u16).is_some() {
                 return Err(format!("{}: net {} twice", at, quote(name)));

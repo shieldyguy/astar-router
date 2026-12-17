@@ -77,13 +77,13 @@ def board_of(name, into):
     return os.path.join(into, "board.kicad_pcb")
 
 
-def routed(board, tmp, tag):
+def routed(board, tmp, tag, *flags):
     """The board's scene and plan, astar's exit code and what it said."""
     scene, plan = os.path.join(tmp, tag + ".scene.json"), os.path.join(tmp, tag + ".plan.json")
     r = run("scene", board, "-o", scene)
     if r.returncode != 0:
         return scene, plan, r.returncode, r.stderr
-    r = run("route", scene, plan)
+    r = run("route", scene, plan, *flags)
     return scene, plan, r.returncode, r.stderr
 
 
@@ -142,7 +142,7 @@ def main():
                     was, old, new = length(t for n in p["nets"] for t in n["tracks"]), length(t for n in kept for t in n["tracks"]), length(t for n in json.load(open(plan2))["nets"] for t in n["tracks"])
                     say(old > 20 and old + new <= was * 1.1, "old copper is built on", f"{old:.0f} mm kept, {new:.0f} mm added, {was:.0f} mm from nothing")
         # a pour, and the same board without one
-        for what, pour in (("a pour (Lakehouse, ground poured on the back)", True), ("fine pitch (Lakehouse on two layers)", False)):
+        for what, pour in (("a pour (Lakehouse, ground poured on the back)", True), ("fine pitch (Lakehouse on two layers, ground wired)", False)):
             d = os.path.join(tmp, "pour" if pour else "fine")
             os.makedirs(d)
             board = board_of("fix_lakehouse.placed", d)
@@ -156,7 +156,8 @@ def main():
                 zone = ZONE % (box[0], box[1], box[2], box[1], box[2], box[3], box[0], box[3])
                 k = text.rstrip().rfind(")")
                 open(board, "w").write(text[:k] + zone + ")\n")
-            scene, plan, code, err = routed(board, d, "it")
+            # (the board draws no pour of its ground: wired, as the run says)
+            scene, plan, code, err = routed(board, d, "it", *([] if pour else ["--tracks", "GND"]))
             row = judged(what, board, scene, plan, code, err, d)
             if row and pour:
                 gnd = [n for n in json.load(open(plan))["nets"] if n["name"] == "GND"]

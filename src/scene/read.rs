@@ -86,7 +86,6 @@ impl Scene {
                 continue;
             }
             let class = match n.get("class").s().unwrap_or("signal") {
-                "rail" => Class::Rail,
                 "ground" => Class::Ground,
                 _ => Class::Signal,
             };

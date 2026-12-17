@@ -18,7 +18,7 @@
   {"a": "Power", "b": "Default", "clearance": 0.2}],
  "nets": [
   {"name": "GND", "role": "ground"},
-  {"name": "VCC", "role": "rail", "class": "Power", "width": 0.4},
+  {"name": "VCC", "class": "Power", "width": 0.4},
   {"name": "SIG", "role": "signal"},
   {"name": "AUX", "clearance": 0.2, "via": 0.6, "drill": 0.3, "impedance": {"ohms": 50, "coplanar_gap": 0.2}},
   {"name": "SIG_P", "class": "Pair90"},

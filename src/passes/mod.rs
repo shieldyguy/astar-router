@@ -6,11 +6,9 @@ pub mod drops;
 pub mod egress;
 pub mod exits;
 pub mod fences;
-pub mod ground;
 pub mod pairs;
 
-use crate::route::{Cfg, Node, Router};
-use crate::scene::Scene;
+use crate::route::{Node, Router};
 use std::time::Instant;
 
 pub struct Pass {
@@ -24,10 +22,6 @@ pub struct Pass {
 /// the passes run in the order of `PASSES`.
 #[derive(Clone, Copy)]
 pub enum Step {
-    /// Before anything else: draws on the board what its designer left to the router (the ground's
-    /// copper, the planes the run names). It returns what it gave to nets, as (net, layer): a plane on an
-    /// inner layer, a pour on an outer one; they are written to the plan. The board is routed with it.
-    Draw(fn(&mut Scene, &Cfg) -> Vec<(u16, usize)>),
     /// The field stands and nothing is routed yet: fixed copper, cost terms, jobs.
     Plan(fn(&mut Router)),
     /// Lays and lifts copper.
@@ -42,7 +36,6 @@ pub enum Step {
 impl Step {
     pub fn stage(&self) -> &'static str {
         match self {
-            Step::Draw(_) => "board",
             Step::Plan(_) => "plan",
             Step::Route(_) => "route",
             Step::Path(_) => "path",
@@ -52,7 +45,7 @@ impl Step {
 }
 
 /// Every pass, in the order they run.
-pub const PASSES: &[Pass] = &[ground::PASS, fences::PASS, exits::PASS, cross::PASS, drops::PASS, pairs::PASS, crate::route::PASS, crate::finish::tight::PASS, crate::finish::arcs::PASS];
+pub const PASSES: &[Pass] = &[fences::PASS, exits::PASS, cross::PASS, drops::PASS, pairs::PASS, crate::route::PASS, crate::finish::tight::PASS, crate::finish::arcs::PASS];
 
 /// The clock entry for what no pass owns: the field, the exact index, the pads' access nodes.
 pub const FIELD: usize = PASSES.len();

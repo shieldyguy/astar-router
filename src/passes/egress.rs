@@ -60,9 +60,9 @@ pub struct Deficit {
 /// the field, the plan passes before this one, the via sites.
 pub fn prepare(sc: Scene, cfg: &Cfg) -> Result<Router, Error> {
     crate::route::check(&sc, cfg).map_err(Error::BadInput)?;
+    crate::route::unpoured(&sc, cfg).map_err(Error::BadInput)?;
     let on = |i: usize| !cfg.skip.iter().any(|s| s == PASSES[i].name);
-    let (sc, poured) = crate::route::drawn(sc, cfg);
-    let mut r = Router::new(sc, cfg.clone(), poured).map_err(Error::BadInput)?;
+    let mut r = Router::new(sc, cfg.clone()).map_err(Error::BadInput)?;
     for (i, p) in PASSES.iter().enumerate() {
         if let (Step::Plan(f), true) = (p.step, on(i)) {
             if p.name != "egress" {
@@ -420,7 +420,7 @@ pub fn command(args: &[String]) -> i32 {
     let t1 = Instant::now();
     let eg = analyse(&mut r);
     let took = t1.elapsed().as_secs_f64();
-    let mut out = vec![format!("egress: {}: grid {} by {} at {} mm, {} layers{}", file, r.f.w, r.f.h, crate::json::num(r.f.pitch), r.f.nl, r.poured.iter().map(|&(n, l)| format!("; {} poured on {}", r.sc.nets[n as usize].name, r.sc.layers[l])).collect::<String>())];
+    let mut out = vec![format!("egress: {}: grid {} by {} at {} mm, {} layers", file, r.f.w, r.f.h, crate::json::num(r.f.pitch), r.f.nl)];
     out.extend(eg.lines(&r, only.as_deref(), verbose));
     out.push(format!("the plan took {:.3} s (the board read and its field built: {:.3} s)", took, built));
     // (a reader that stops reading early is not an error)

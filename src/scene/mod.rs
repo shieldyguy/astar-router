@@ -121,14 +121,13 @@ pub struct Pad {
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Class {
     Signal,
-    Rail,
     Ground,
 }
 
 #[derive(Clone)]
 pub struct Net {
     pub name: String,
-    /// what the net is for: signal, rail or ground (1.1's `class`, scene 2's `role`)
+    /// what the net is for: signal or ground (1.1's `class`, scene 2's `role`)
     pub class: Class,
     /// Track width in mm (the Default class's unless the net has its own).
     pub width: f64,
@@ -324,7 +323,7 @@ pub struct Scene {
     pub groups: Vec<Group>,
 }
 
-/// A pour the router draws itself (`Scene::draw_pour`): what it keeps from other nets, its least width,
+/// A pour drawn the house way (`Scene::draw_pour`): what it keeps from other nets, its least width,
 /// and the relief round its pads, the gap and the spokes (the house's: 10 mil spokes over a 10 mil gap).
 pub const POUR_CLEARANCE: f64 = 0.2;
 pub const POUR_MIN_WIDTH: f64 = 0.2;

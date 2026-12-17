@@ -22,8 +22,7 @@ mod wall;
 
 pub use access::Access;
 pub use cfg::Cfg;
-pub(crate) use drive::drawn;
-pub use drive::{route, Routed};
+pub use drive::{route, unpoured, Routed};
 pub use job::{Job, JobKind, Piece, Track};
 pub use negotiate::PASS;
 pub use net::NET;
@@ -125,8 +124,6 @@ pub struct Router {
     /// copper layers that carry tracks
     pub(crate) routable: Vec<usize>,
     pub(crate) via_steps: u8,
-    /// the copper the board passes drew for nets (the ground's, what the run named): (net, layer)
-    pub poured: Vec<(u16, usize)>,
     /// the path passes that are on: (clock entry, the pass's function)
     pub(crate) shapers: Vec<(usize, fn(&Router, u16, &[Node]) -> Vec<Node>)>,
     /// seconds per pass
@@ -277,7 +274,7 @@ pub const MAX_NODES_ACROSS: usize = 65_000;
 pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
     sc.check()?;
     cfg.check()?;
-    for (flag, names) in [("--drops", &cfg.drops), ("--rails", &cfg.rails)] {
+    for (flag, names) in [("--drops", &cfg.drops), ("--tracks", &cfg.tracks)] {
         for name in names {
             if !sc.nets.iter().skip(1).any(|n| n.name == *name) {
                 return Err(format!("{} {}: the board has no net of that name", flag, name));
@@ -299,30 +296,6 @@ pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
             if !sc.layers.contains(l) {
                 return Err(format!("--route-on {}={}: the board has no copper layer {} (it has {})", name, layers.join("+"), l, sc.layers.join(", ")));
             }
-        }
-    }
-    let nl = sc.layers.len();
-    let mut given: Vec<(usize, usize)> = Vec::new();
-    for (name, layers) in &cfg.planes {
-        let said = format!("--plane {}={}", name, layers.join("+"));
-        let Some(n) = sc.nets.iter().skip(1).position(|x| x.name == *name).map(|i| i + 1) else {
-            return Err(format!("{}: the board has no net of that name", said));
-        };
-        for l in layers {
-            let Some(li) = sc.layers.iter().position(|x| x == l) else {
-                return Err(format!("{}: the board has no copper layer {} (it has {})", said, l, sc.layers.join(", ")));
-            };
-            if li == 0 || li + 1 >= nl {
-                continue;
-            }
-            // an inner layer is a plane: one a net, one net a layer
-            if let Some(o) = sc.nets.iter().position(|x| x.plane == Some(li)).filter(|o| *o != n) {
-                return Err(format!("{}: {} is the plane of {} already", said, l, sc.nets[o].name));
-            }
-            if sc.nets[n].plane.map_or(false, |p| p != li) || given.iter().any(|g| (g.0 == n) != (g.1 == li)) {
-                return Err(format!("{}: a net has one plane, and a layer is one net's (an outer layer can be given besides, as a pour)", said));
-            }
-            given.push((n, li));
         }
     }
     // a net kept to layers needs one of them to run on
@@ -437,8 +410,7 @@ impl Router {
     }
 
     /// The field, the exact index and the pads' access nodes of a board; no fence, no job, no copper yet.
-    /// `poured`: the planes the board passes gave to nets.
-    pub fn new(sc: Scene, cfg: Cfg, poured: Vec<(u16, usize)>) -> Result<Router, String> {
+    pub fn new(sc: Scene, cfg: Cfg) -> Result<Router, String> {
         check(&sc, &cfg)?;
         let t0 = Instant::now();
         let mut sc = sc;
@@ -699,7 +671,6 @@ impl Router {
             duo_notes,
             routable,
             via_steps: (via_gap.ceil() as u8).saturating_add(2),
-            poured,
             shapers: Vec::new(),
             clock: Clock::new(),
             notes: Vec::new(),

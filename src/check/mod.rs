@@ -289,7 +289,7 @@ fn fill_model(sc: &Scene, plan: &Plan) -> Option<crate::route::Router> {
             }
         }
     }
-    let mut r = crate::route::Router::new(sc, crate::route::Cfg::default(), Vec::new()).ok()?;
+    let mut r = crate::route::Router::new(sc, crate::route::Cfg::default()).ok()?;
     for ni in 1..r.sc.nets.len() {
         if r.sc.nets[ni].pads.len() >= 2 && r.sc.nets[ni].plane.is_none() {
             if let Some(base) = r.pour_base(ni as u16) {

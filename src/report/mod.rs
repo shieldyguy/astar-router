@@ -26,7 +26,7 @@ pub struct Stats {
 /// A report entry (docs/hooks.md, "Report entry"): something the run has to say about a net or a place.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
-    /// what it is about: "open", "pinch", "stub", "rail", "choice", "unused", or a track's own
+    /// what it is about: "open", "pinch", "stub", "choice", "unused", or a track's own
     pub kind: &'static str,
     /// the net it is about; 0: none
     pub net: u16,
@@ -36,12 +36,6 @@ pub struct Note {
 }
 
 impl Router {
-    /// The nets the design declares rails: the run's (`--rails`) and the scene's (`"role": "rail"`).
-    /// Nothing else makes a net a rail: not its width, its class, its pads or its name.
-    pub fn rails(&self) -> Vec<usize> {
-        (1..self.sc.nets.len()).filter(|&i| self.sc.nets[i].class == crate::scene::Class::Rail || self.cfg.rails.contains(&self.sc.nets[i].name)).filter(|&i| self.sc.nets[i].class != crate::scene::Class::Ground).collect()
-    }
-
     /// The report hook: say something about a net or a place. Notes go into the plan in the order
     /// they were made. A note must be the same for the same input: no seconds, nothing of the machine.
     pub fn note(&mut self, kind: &'static str, net: u16, at: Option<(f64, f64)>, detail: String) {
@@ -130,48 +124,20 @@ impl Router {
             }
             let mm: f64 = self.jobs.iter().filter(|j| j.net == n as u16).flat_map(|j| j.tracks.iter()).map(|t| t.pts.windows(2).map(|w| crate::geom::hypot(w[1].0 - w[0].0, w[1].1 - w[0].1)).sum::<f64>()).sum();
             let name = net.name.clone();
-            self.note("ground", n as u16, None, format!("{} pads joined by {:.0} mm of track: the ground has no pour and no plane, and is wired as a net (--drops {} is for a block whose pour is its host's)", self.sc.nets[n].pads.len(), mm, name));
+            self.note("ground", n as u16, None, format!("{} pads joined by {:.0} mm of track: wired as a net, as --tracks {} says", self.sc.nets[n].pads.len(), mm, name));
         }
-        // rails at a signal's width: a declared rail, routed as track, no wider than the board's plain
-        // track. The width is the board's to say (a net class); what astar can do is say so
-        let rails = self.rails();
-        // a rail's copper is declared too: a zone the board draws for it, or a layer the run names. A
-        // rail with neither is track, and astar draws no pour of its own
-        let bare: Vec<&str> = rails.iter().filter(|&&n| self.sc.nets[n].wanted() && self.sc.nets[n].plane.is_none() && !self.sc.copper.zones.iter().any(|z| z.net as usize == n && z.outline.len() >= 3)).map(|&n| self.sc.nets[n].name.as_str()).collect();
-        if rails.is_empty() {
-            self.note("rail", 0, None, "the design declares no rails (--rails NET[,NET]: the circuit file's power line, as pcb astar passes it)".to_string());
-        } else if !bare.is_empty() {
-            let said = format!("no pour is declared for {}: routed as track. A rail's pour is a zone drawn on the board (any layer, any region, several rails on a layer) or --plane NET=LAYER; astar draws none of its own", bare.join(", "));
-            self.note("rail", 0, None, said);
-        }
+        // a net wired because the run says so (`--tracks`), no wider than the board's plain track. The
+        // width is the board's to say (a net class); what astar can do is say so
         let thin: Vec<String> = (1..self.sc.nets.len())
             .filter(|&n| {
                 let net = &self.sc.nets[n];
-                let wired_ground = net.class == crate::scene::Class::Ground && net.pads.len() >= 3;
-                net.wanted() && net.plane.is_none() && !self.pours.contains_key(&(n as u16)) && (rails.contains(&n) || wired_ground) && net.width <= self.sc.rules.track + 1e-9 && self.jobs.iter().any(|j| j.net == n as u16 && !j.tracks.is_empty())
+                net.wanted() && self.cfg.tracks.contains(&net.name) && net.width <= self.sc.rules.track + 1e-9 && self.jobs.iter().any(|j| j.net == n as u16 && !j.tracks.is_empty())
             })
             .map(|n| self.sc.nets[n].name.clone())
             .collect();
         if !thin.is_empty() {
             let more = if thin.len() > 8 { format!(" and {} more", thin.len() - 8) } else { String::new() };
-            self.note("thin", 0, None, format!("{} {} routed as track no wider than a signal, {} mm: {}{}. A net class with a track width makes a rail wide", thin.len(), if thin.len() == 1 { "rail or ground is" } else { "rails and grounds are" }, self.sc.rules.track, thin.iter().take(8).cloned().collect::<Vec<_>>().join(", "), more));
-        }
-        // the copper the router drew for a net: the ground's where the board drew none, and what the run named
-        for &(n, l) in &self.poured.clone() {
-            let net = &self.sc.nets[n as usize];
-            let on = &self.sc.layers[l];
-            let what = if net.plane == Some(l) {
-                format!("{} is its plane: the layer is closed to tracks, and every pad of the net goes down to it by a via", on)
-            } else if net.plane.is_some() {
-                format!("a pour of it is drawn over the board on {}, over its plane: it fills what the tracks leave", on)
-            } else {
-                format!("a pour of it is drawn over the board on {}: the layer stays open to tracks, and the net leans on the fill", on)
-            };
-            if self.cfg.planes.iter().any(|(name, _)| *name == net.name) {
-                self.note("planned", n, None, format!("{}, as --plane says", what));
-            } else if net.class == crate::scene::Class::Ground {
-                self.note("planned", n, None, format!("{}; the board draws none of its ground there (--ground tracks wires it as a net; --plane says its layers outright)", what));
-            }
+            self.note("thin", 0, None, format!("{} {} wired by --tracks no wider than a signal, {} mm: {}{}. A net class with a track width makes it wide", thin.len(), if thin.len() == 1 { "net is" } else { "nets are" }, self.sc.rules.track, thin.iter().take(8).cloned().collect::<Vec<_>>().join(", "), more));
         }
         // track ends that are not on the line of the pad they end at
         let (on, off): (u32, u32) = self.jobs.iter().fold((0, 0), |s, j| (s.0 + j.ends.0, s.1 + j.ends.1));

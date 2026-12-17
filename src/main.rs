@@ -18,16 +18,17 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
        astar scene IN.kicad_pcb [-o SCENE.json]                the board as a scene (docs/scene.md)
        astar lay BOARD.kicad_pcb PLAN.json -o OUT.kicad_pcb    a plan laid on the board it was made for
        astar route SCENE.json PLAN.json [--pitch MM] [--weight W] [--weight-soft W] [--via MM] [--plane-via MM]
-             [--share MM] [--turn MM] [--inner X] [--rip MM] [--rip-drop MM] [--fence MM] [--lane MM] [--toll X] [--rails NET[,NET]]
+             [--share MM] [--turn MM] [--inner X] [--rip MM] [--rip-drop MM] [--fence MM] [--lane MM] [--toll X]
              [--rounds N] [--pressure X] [--radius MM] [--seconds S] [--skip PASS] [--strict] [-v]
              [--cross X] [--drops NET[,NET]] [--nets NET[,NET]] [--except NET[,NET]]
-             [--route-on NET=LAYER[+LAYER][,...]] [--stub MM] [--plane NET=LAYER[+LAYER][,...]] [--ground tracks]
-         --plane NET=LAYER: the net's copper, said outright (--plane 'GND=In1.Cu,+3V3=In2.Cu'): an inner layer is
-                      its plane (closed to tracks, every pad of the net a via down), an outer layer gets
-                      its pour over the whole board (open to tracks; the net leans on the fill)
-         --ground tracks: the ground is wired as a net and nothing is drawn for it. Left alone, it gets
-                      what the board does not draw: a free inner layer as its plane and a pour on each
-                      outer layer over it, or with no inner layer a pour on the side with fewer parts
+             [--route-on NET=LAYER[+LAYER][,...]] [--stub MM] [--tracks NET[,NET]]
+         pours:       a net's pour is a zone drawn on the board, on any layer, over the board or a region,
+                      several nets on one layer: pcb pour BOARD --add NET LAYER [--rect X,Y,W,H] draws
+                      one, pcb via BOARD NET drops a via to it beside each pad. astar reads the zones,
+                      routes into and across them, wires nothing a pour joins, and draws no pour. A zone
+                      over half an inner layer or more is a plane: the layer is closed to tracks and
+                      every pad of the net gets a via. A ground with no pour is refused (exit 2)
+         --tracks NET: the net is wired as a net though the board draws no pour of it (a ground)
          --route-on NET=LAYER: the net's tracks run on these layers only (--route-on 'CLK*=B.Cu'); its vias go
                       through every layer as always. A pad of it on another layer is left by a stub to a
                       via, no longer than --stub
@@ -36,12 +37,6 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       net that cannot pass at its width is left open and the place is printed
                       (astar: pinch: NET: where, the layer, the width that fits, the room missing; the
                       plan's pinches)
-         --rails NET: the design's rails, declared (--rails '+3V3,+5V'; pcb astar passes the circuit file's
-                      power line). A net is a rail because it is declared one here or by a scene's role,
-                      and for no other reason. A rail's pour is declared too: a zone drawn on the board
-                      (any layer, any region, several rails on one layer) or --plane NET=LAYER. astar
-                      routes into and across what is declared and draws no rail pour of its own: a
-                      rail with none is track, and astar: rail: ... names it
          --nets NET:  only these nets are routed (* stands for any run of letters: --nets 'SPI_*,CLK');
          --except NET: these are not. A net not routed gets no copper: its pads, its copper and the way
                       out of its pins are kept clear of, and it is not counted as open
@@ -115,11 +110,11 @@ fn route_command(args: &[String], old_form: bool) -> ! {
             "--fence" => cfg.fence_mm = val(&mut i),
             "--lane" => cfg.lane_mm = val(&mut i),
             "--toll" => cfg.lane_toll = val(&mut i),
-            "--drops" | "--rails" => {
+            "--drops" | "--tracks" => {
                 let flag = a.to_string();
                 i += 1;
                 match args.get(i) {
-                    Some(names) if !names.starts_with("--") => (if flag == "--drops" { &mut cfg.drops } else { &mut cfg.rails }).extend(names.split(',').filter(|n| !n.is_empty()).map(str::to_string)),
+                    Some(names) if !names.starts_with("--") => (if flag == "--drops" { &mut cfg.drops } else { &mut cfg.tracks }).extend(names.split(',').filter(|n| !n.is_empty()).map(str::to_string)),
                     _ => refuse(&format!("{} takes the name of a net (or several, with commas between)", flag)),
                 }
             }
@@ -147,29 +142,6 @@ fn route_command(args: &[String], old_form: bool) -> ! {
                         }
                     }
                     _ => bad(),
-                }
-            }
-            "--plane" => {
-                i += 1;
-                let bad = || refuse("--plane takes NET=LAYER, with + between layers and commas between nets: --plane 'GND=In1.Cu,+3V3=In2.Cu' (an inner layer is the net's plane, an outer one gets its pour)");
-                match args.get(i) {
-                    Some(spec) if !spec.starts_with("--") => {
-                        for one in spec.split(',').filter(|s| !s.is_empty()) {
-                            match one.rsplit_once('=') {
-                                Some((net, layers)) if !net.is_empty() && !layers.is_empty() => cfg.planes.push((net.to_string(), layers.split('+').map(str::to_string).collect())),
-                                _ => bad(),
-                            }
-                        }
-                    }
-                    _ => bad(),
-                }
-            }
-            "--ground" => {
-                i += 1;
-                match args.get(i).map(|a| a.as_str()) {
-                    Some("tracks") => cfg.ground_tracks = true,
-                    Some("plan") => cfg.ground_tracks = false,
-                    _ => refuse("--ground takes tracks (the ground is wired as a net) or plan (a ground the board draws no copper for gets a plane or a pour: the default)"),
                 }
             }
             "--stub" => cfg.stub_mm = val(&mut i),
