@@ -63,8 +63,8 @@ pub struct Cfg {
     pub mouth_mm: f64,
     /// a pad at least this big both ways may take a via of its own net when it cannot get out otherwise, mm
     pub vip_mm: f64,
-    /// a rail with at least this many pads is poured on a free inner layer, never routed as track (`passes::pour`; 0: rails are wired as nets)
-    pub pour_pads: usize,
+    /// the nets the design declares rails (`--rails`; `Router::rails`)
+    pub rails: Vec<String>,
     /// how many rounds of routing clashing nets again, and how much dearer a clash gets each round
     pub rounds: u32,
     pub pressure: f64,
@@ -109,7 +109,7 @@ impl Default for Cfg {
             lane_toll: 15.0,
             mouth_mm: 6.0,
             vip_mm: 1.5,
-            pour_pads: 5,
+            rails: Vec::new(),
             rounds: 40,
             pressure: 1.4,
             budget_s: 0.0,

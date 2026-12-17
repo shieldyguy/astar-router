@@ -103,7 +103,7 @@ A net is named by its `name`; `""` is no net. An optional key left out takes the
     {"name": "VCC", "role": "rail", "class": "Power", "width": 0.4, "clearance": 0.2,
      "via": 0.8, "drill": 0.4, "impedance": {"ohms": 50}}
 
-`name` (required, once). `role`: `signal` (the default), `rail` or `ground`: 1.1 called this `class`.
+`name` (required, once). `role`: `signal` (the default), `rail` (the design declares the net a rail: README, how it works, 5) or `ground`: 1.1 called this `class`.
 `class`: the name of its net class (default `Default`). `width`, `clearance`, `via`, `drill`: the net's
 own, over its class's. `route_on`: the copper layers its tracks run on (`["B.Cu"]`); left out, any. Its
 vias go through every layer as always. A pad of such a net on another layer is left by a stub to a via, no

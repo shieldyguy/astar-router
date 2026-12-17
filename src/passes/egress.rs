@@ -61,7 +61,7 @@ pub struct Deficit {
 pub fn prepare(sc: Scene, cfg: &Cfg) -> Result<Router, Error> {
     crate::route::check(&sc, cfg).map_err(Error::BadInput)?;
     let on = |i: usize| !cfg.skip.iter().any(|s| s == PASSES[i].name);
-    let (sc, poured, _) = crate::route::drawn(sc, cfg);
+    let (sc, poured) = crate::route::drawn(sc, cfg);
     let mut r = Router::new(sc, cfg.clone(), poured).map_err(Error::BadInput)?;
     for (i, p) in PASSES.iter().enumerate() {
         if let (Step::Plan(f), true) = (p.step, on(i)) {

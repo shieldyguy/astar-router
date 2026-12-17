@@ -18,7 +18,7 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
        astar scene IN.kicad_pcb [-o SCENE.json]                the board as a scene (docs/scene.md)
        astar lay BOARD.kicad_pcb PLAN.json -o OUT.kicad_pcb    a plan laid on the board it was made for
        astar route SCENE.json PLAN.json [--pitch MM] [--weight W] [--weight-soft W] [--via MM] [--plane-via MM]
-             [--share MM] [--turn MM] [--inner X] [--rip MM] [--rip-drop MM] [--fence MM] [--lane MM] [--toll X] [--pour PADS]
+             [--share MM] [--turn MM] [--inner X] [--rip MM] [--rip-drop MM] [--fence MM] [--lane MM] [--toll X] [--rails NET[,NET]]
              [--rounds N] [--pressure X] [--radius MM] [--seconds S] [--skip PASS] [--strict] [-v]
              [--cross X] [--drops NET[,NET]] [--nets NET[,NET]] [--except NET[,NET]]
              [--route-on NET=LAYER[+LAYER][,...]] [--stub MM] [--plane NET=LAYER[+LAYER][,...]] [--ground tracks]
@@ -36,12 +36,12 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       net that cannot pass at its width is left open and the place is printed
                       (astar: pinch: NET: where, the layer, the width that fits, the room missing; the
                       plan's pinches)
-         --pour PADS: on a board with inner layers a rail (a net class wider than Default) of PADS pads or
-                      more (5) is a pour, never track: each free inner layer goes to a rail, most pads
-                      first, as a pour open to tracks, while no more than N/2 + 1 of N inner layers carry
-                      a plane or a pour. The board is routed that way only. A rail no layer is free for,
-                      and every rail of a two-layer board, is track: astar: rail: ... names them and says
-                      why. --plane NET=LAYER says a rail's layer outright; --pour 0 wires rails as nets
+         --rails NET: the design's rails, declared (--rails '+3V3,+5V'; pcb astar passes the circuit file's
+                      power line). A net is a rail because it is declared one here or by a scene's role,
+                      and for no other reason. A rail's pour is declared too: a zone drawn on the board
+                      (any layer, any region, several rails on one layer) or --plane NET=LAYER. astar
+                      routes into and across what is declared and draws no rail pour of its own: a
+                      rail with none is track, and astar: rail: ... names it
          --nets NET:  only these nets are routed (* stands for any run of letters: --nets 'SPI_*,CLK');
          --except NET: these are not. A net not routed gets no copper: its pads, its copper and the way
                       out of its pins are kept clear of, and it is not counted as open
@@ -115,12 +115,12 @@ fn route_command(args: &[String], old_form: bool) -> ! {
             "--fence" => cfg.fence_mm = val(&mut i),
             "--lane" => cfg.lane_mm = val(&mut i),
             "--toll" => cfg.lane_toll = val(&mut i),
-            "--pour" => cfg.pour_pads = val(&mut i) as usize,
-            "--drops" => {
+            "--drops" | "--rails" => {
+                let flag = a.to_string();
                 i += 1;
                 match args.get(i) {
-                    Some(names) if !names.starts_with("--") => cfg.drops.extend(names.split(',').filter(|n| !n.is_empty()).map(str::to_string)),
-                    _ => refuse("--drops takes the name of a net (or several, with commas between)"),
+                    Some(names) if !names.starts_with("--") => (if flag == "--drops" { &mut cfg.drops } else { &mut cfg.rails }).extend(names.split(',').filter(|n| !n.is_empty()).map(str::to_string)),
+                    _ => refuse(&format!("{} takes the name of a net (or several, with commas between)", flag)),
                 }
             }
             "--nets" | "--except" => {

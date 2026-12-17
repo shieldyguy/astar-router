@@ -197,11 +197,10 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
         let c = &pro.classes[class_ix[i]];
         let name = &all[i];
         let mut kv = vec![("name", s(name))];
-        let rail = *name != ground && c.track.map_or(false, |t| t > dflt_track);
+        // (a net in a wider class: for the order below only. A rail is a net the design declares one)
+        let wide = *name != ground && c.track.map_or(false, |t| t > dflt_track);
         if *name == ground {
             kv.push(("role", s("ground")));
-        } else if rail {
-            kv.push(("role", s("rail")));
         }
         if class_ix[i] != 0 {
             kv.push(("class", s(&c.name)));
@@ -210,16 +209,16 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
             opt(&mut kv, "via", c.via.filter(|v| *v != via));
             opt(&mut kv, "drill", c.drill.filter(|v| *v != drill));
         }
-        (obj(kv), rail)
+        (obj(kv), wide)
     };
     // the order the house export lists them in, so that both ways to a scene give the router the
-    // same board: the nets to join by name, then the rails as met, then ground; then the rest
+    // same board: the nets to join by name, then the nets in a wider class as met, then ground; then the rest
     let joined = |i: usize| count.get(all[i].as_str()).map_or(false, |c| *c >= 2) && !all[i].starts_with("unconnected");
     let made: Vec<(J, bool)> = (0..all.len()).map(net_json).collect();
     let mut signals: Vec<usize> = (0..all.len()).filter(|&i| joined(i) && !made[i].1 && all[i] != ground).collect();
     signals.sort_by(|a, c| all[*a].as_bytes().cmp(all[*c].as_bytes()));
-    let rails: Vec<usize> = (0..all.len()).filter(|&i| joined(i) && made[i].1).collect();
-    let mut order: Vec<usize> = signals.into_iter().chain(rails).collect();
+    let wide: Vec<usize> = (0..all.len()).filter(|&i| joined(i) && made[i].1).collect();
+    let mut order: Vec<usize> = signals.into_iter().chain(wide).collect();
     order.extend((0..all.len()).filter(|&i| all[i] == ground));
     let placed: HashSet<usize> = order.iter().copied().collect();
     order.extend((0..all.len()).filter(|i| !placed.contains(i)));

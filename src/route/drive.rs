@@ -1,5 +1,5 @@
 //! A run: the board through the passes, in order. One board is routed: what the board passes draw on
-//! it (the ground's copper, the rails' planes) is the board.
+//! it (the ground's copper, the planes the run names) is the board.
 
 use super::{Cfg, Router};
 use crate::passes::{Step, FIELD, PASSES};
@@ -13,8 +13,6 @@ pub struct Routed {
     pub router: Router,
     /// which rules the run left out to join more nets, when it left any out
     pub note: String,
-    /// the rails left as track, and why (`passes::pour`)
-    pub rails: Vec<String>,
     /// the seconds `route` took
     pub seconds: f64,
     /// the seconds the caller spent reading the scene, for the plan's timing (0 unless the caller says)
@@ -117,7 +115,7 @@ fn board_once(sc: Scene, cfg: &Cfg, poured: Vec<(u16, usize)>) -> Result<Router,
 
 impl Routed {
     fn of(router: Router, note: String) -> Routed {
-        Routed { router, note, rails: Vec::new(), seconds: 0.0, read_s: 0.0 }
+        Routed { router, note, seconds: 0.0, read_s: 0.0 }
     }
 
     /// The plan as JSON: router-bench's plan (its CONTRACT.md) with the run's notes, timing and summary.
@@ -150,43 +148,26 @@ impl Routed {
 }
 
 /// The board as it is routed: what the board passes draw on it is the board from here on (the ground's
-/// copper, the planes the run names, the rails' planes). Returns the board, what was given to nets as
-/// (net, layer), and what the run has to say of the rails left as track. A drawing the router cannot
-/// take (`check`) is left out: the ground's in silence, as before; a rail's with a line that says so.
-pub(crate) fn drawn(sc: Scene, cfg: &Cfg) -> (Scene, Vec<(u16, usize)>, Vec<String>) {
-    let (mut sc, mut drawn, mut rails) = (sc, Vec::new(), Vec::new());
+/// copper, the planes the run names), with what was given to nets as (net, layer). A drawing the router
+/// cannot take (`check`) is left out, and the board routed as it came.
+pub(crate) fn drawn(sc: Scene, cfg: &Cfg) -> (Scene, Vec<(u16, usize)>) {
+    let (mut sc, mut drawn) = (sc, Vec::new());
     for (i, p) in PASSES.iter().enumerate() {
         if let (Step::Draw(f), true) = (p.step, on(cfg, i)) {
-            let pour = p.name == crate::passes::pour::PASS.name;
-            if pour {
-                rails = crate::passes::pour::plan(&sc, cfg).said;
-            }
             let mut next = sc.clone();
             let got = f(&mut next, cfg);
-            if got.is_empty() {
-                continue;
-            }
-            match super::check(&next, cfg) {
-                Ok(()) => {
-                    sc = next;
-                    drawn.extend(got);
-                }
-                Err(why) if pour => {
-                    let names: Vec<String> = got.iter().map(|&(n, l)| format!("{} on {}", sc.nets[n as usize].name, sc.layers[l])).collect();
-                    rails.push(format!("the board cannot be routed with its rails poured ({}): {}. They are routed as track", names.join(", "), why));
-                }
-                Err(_) => {}
+            if !got.is_empty() && super::check(&next, cfg).is_ok() {
+                sc = next;
+                drawn.extend(got);
             }
         }
     }
-    (sc, drawn, rails)
+    (sc, drawn)
 }
 
 fn routed(sc: Scene, cfg: &Cfg) -> Result<Routed, Error> {
-    let (sc, drawn, rails) = drawn(sc, cfg);
-    let mut out = Routed::of(board(sc, cfg, drawn).map_err(Error::BadInput)?, String::new());
-    out.rails = rails;
-    Ok(out)
+    let (sc, drawn) = drawn(sc, cfg);
+    Ok(Routed::of(board(sc, cfg, drawn).map_err(Error::BadInput)?, String::new()))
 }
 
 /// Route a scene: the board passes, the field, the plan passes, the route, the finish. An error is a
@@ -214,9 +195,6 @@ pub fn route(mut sc: Scene, cfg: &Cfg) -> Result<Routed, Error> {
     }
     if !out.note.is_empty() {
         r.note("choice", 0, None, out.note.clone());
-    }
-    for line in &out.rails {
-        r.note("rail", 0, None, line.clone());
     }
     for line in r.sc.carried_unused() {
         r.note("unused", 0, None, format!("the scene carries {}: not used yet", line));

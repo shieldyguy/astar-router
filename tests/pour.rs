@@ -111,14 +111,14 @@ fn a_ground_the_board_draws_nothing_for_gets_the_first_free_inner_layer_and_both
     };
     let one = |n: &str, l: &str, pour: bool| (n.to_string(), l.to_string(), pour);
     let auto = planes_of(&Cfg::default());
-    // the ground first, its plane and a pour over it on each side, then the rail poured on the next layer
-    assert_eq!(auto, vec![one("GND", "In1.Cu", false), one("GND", "F.Cu", true), one("GND", "B.Cu", true), one("VCC", "In2.Cu", true)]);
+    // the ground's plane and a pour over it on each side; nothing is drawn for the rail
+    assert_eq!(auto, vec![one("GND", "In1.Cu", false), one("GND", "F.Cu", true), one("GND", "B.Cu", true)]);
     // said outright: the ground on the other inner layer and a pour of it on the back besides
-    let said = planes_of(&Cfg { planes: vec![("GND".into(), vec!["In2.Cu".into(), "B.Cu".into()])], pour_pads: 0, ..Cfg::default() });
+    let said = planes_of(&Cfg { planes: vec![("GND".into(), vec!["In2.Cu".into(), "B.Cu".into()])], ..Cfg::default() });
     assert_eq!(said, vec![one("GND", "In2.Cu", false), one("GND", "B.Cu", true)]);
-    // wired: the ground gets nothing, the rail is poured on the first free layer
+    // wired: nothing is drawn
     let wired = planes_of(&wired());
-    assert_eq!(wired, vec![one("VCC", "In1.Cu", true)]);
+    assert!(wired.is_empty());
     // what cannot be: a net the board does not have, a layer it does not have, two nets on one layer
     for bad in [vec![("NOPE", "In1.Cu")], vec![("GND", "In7.Cu")], vec![("GND", "In1.Cu"), ("VCC", "In1.Cu")]] {
         let cfg = Cfg { planes: bad.iter().map(|(n, l)| (n.to_string(), vec![l.to_string()])).collect(), ..Cfg::default() };

@@ -54,12 +54,13 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
 - Ground and planes. A pour or plane drawn on the board is used as drawn. A ground with nothing drawn
   gets copper from astar (`astar: planned: ...` says what): the first free inner layer as its plane and
   a pour on each outer layer over it (the house way), or on a two-layer board a pour on the side with
-  fewer parts, written to OUT as zones. On a board with inner
-  layers a rail (wide net class, 5 pads or more) is a pour, never track: each free inner layer goes to a
-  rail, most pads first, as a pour that stays open to tracks, while of N inner layers no more than
-  N/2 + 1 carry a plane or a pour. The board is routed that way only; a net left open on it is open
-  (placement). A rail no layer is free for is track and `astar: rail: ...` names it and says why; so
-  on a two-layer board (README, how it works, 5). `--pour 0` wires rails as nets. Say it yourself
+  fewer parts, written to OUT as zones. A rail is a net the design
+  declares one and nothing else: `--rails '+3V3,+5V'` (the circuit file's `power` line, ground aside;
+  `pcb astar` passes it) or a scene's `"role": "rail"`. No width, class, pad count or name makes one.
+  Its pour is declared too: a zone drawn on the board (any layer, any region, several rails on a
+  layer) or `--plane`. astar draws no rail pour and picks no layer for one; a declared rail with no
+  pour is track and `astar: rail: ...` names it, and a board with no rails declared gets one line
+  saying so. Say it yourself
   with `--plane 'GND=In1.Cu,+3V3=In2.Cu'` (inner layer: plane; outer layer: pour; `GND=In1.Cu+B.Cu` both).
   A plane or pour astar draws meets pads by reliefs (10 mil spokes over a 10 mil gap); a through-hole
   pin of a plane left with fewer than two spokes gets a short track on the plane's layer.

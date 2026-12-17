@@ -35,24 +35,13 @@ pub struct Note {
     pub detail: String,
 }
 
-/// Does a net's name say power? (`+5V`, `3V3`, `VBUS`, `VCC_IO`, `/power/VIN`)
-pub fn says_power(name: &str) -> bool {
-    let last = name.rsplit('/').next().unwrap_or(name).to_ascii_uppercase();
-    let b = last.as_bytes();
-    if b.is_empty() {
-        return false;
-    }
-    if b[0] == b'+' || (b[0] == b'-' && b.len() > 1 && b[1].is_ascii_digit()) {
-        return true;
-    }
-    if ["VCC", "VDD", "VIN", "VBUS", "VBAT", "VSYS", "VOUT", "VPP", "VDC", "VAA", "VEE", "VMOT", "AVDD", "DVDD", "AVCC", "PWR"].iter().any(|p| last.starts_with(p)) {
-        return true;
-    }
-    // a voltage in the name: 3V3, 5V, 12V_SW
-    (1..b.len()).any(|i| b[i] == b'V' && b[i - 1].is_ascii_digit() && (i + 1 == b.len() || b[i + 1].is_ascii_digit() || b[i + 1] == b'_'))
-}
-
 impl Router {
+    /// The nets the design declares rails: the run's (`--rails`) and the scene's (`"role": "rail"`).
+    /// Nothing else makes a net a rail: not its width, its class, its pads or its name.
+    pub fn rails(&self) -> Vec<usize> {
+        (1..self.sc.nets.len()).filter(|&i| self.sc.nets[i].class == crate::scene::Class::Rail || self.cfg.rails.contains(&self.sc.nets[i].name)).filter(|&i| self.sc.nets[i].class != crate::scene::Class::Ground).collect()
+    }
+
     /// The report hook: say something about a net or a place. Notes go into the plan in the order
     /// they were made. A note must be the same for the same input: no seconds, nothing of the machine.
     pub fn note(&mut self, kind: &'static str, net: u16, at: Option<(f64, f64)>, detail: String) {
@@ -143,19 +132,29 @@ impl Router {
             let name = net.name.clone();
             self.note("ground", n as u16, None, format!("{} pads joined by {:.0} mm of track: the ground has no pour and no plane, and is wired as a net (--drops {} is for a block whose pour is its host's)", self.sc.nets[n].pads.len(), mm, name));
         }
-        // rails at a signal's width: a net whose name says power, routed as track, no wider than the
-        // board's plain track. The width is the board's to say (a net class); what astar can do is say so
+        // rails at a signal's width: a declared rail, routed as track, no wider than the board's plain
+        // track. The width is the board's to say (a net class); what astar can do is say so
+        let rails = self.rails();
+        // a rail's copper is declared too: a zone the board draws for it, or a layer the run names. A
+        // rail with neither is track, and astar draws no pour of its own
+        let bare: Vec<&str> = rails.iter().filter(|&&n| self.sc.nets[n].wanted() && self.sc.nets[n].plane.is_none() && !self.sc.copper.zones.iter().any(|z| z.net as usize == n && z.outline.len() >= 3)).map(|&n| self.sc.nets[n].name.as_str()).collect();
+        if rails.is_empty() {
+            self.note("rail", 0, None, "the design declares no rails (--rails NET[,NET]: the circuit file's power line, as pcb astar passes it)".to_string());
+        } else if !bare.is_empty() {
+            let said = format!("no pour is declared for {}: routed as track. A rail's pour is a zone drawn on the board (any layer, any region, several rails on a layer) or --plane NET=LAYER; astar draws none of its own", bare.join(", "));
+            self.note("rail", 0, None, said);
+        }
         let thin: Vec<String> = (1..self.sc.nets.len())
             .filter(|&n| {
                 let net = &self.sc.nets[n];
                 let wired_ground = net.class == crate::scene::Class::Ground && net.pads.len() >= 3;
-                net.wanted() && net.plane.is_none() && !self.pours.contains_key(&(n as u16)) && (says_power(&net.name) || wired_ground) && net.width <= self.sc.rules.track + 1e-9 && self.jobs.iter().any(|j| j.net == n as u16 && !j.tracks.is_empty())
+                net.wanted() && net.plane.is_none() && !self.pours.contains_key(&(n as u16)) && (rails.contains(&n) || wired_ground) && net.width <= self.sc.rules.track + 1e-9 && self.jobs.iter().any(|j| j.net == n as u16 && !j.tracks.is_empty())
             })
             .map(|n| self.sc.nets[n].name.clone())
             .collect();
         if !thin.is_empty() {
             let more = if thin.len() > 8 { format!(" and {} more", thin.len() - 8) } else { String::new() };
-            self.note("thin", 0, None, format!("{} {} power by name and no wider than a signal, {} mm: {}{}. A net class with a track width makes a rail wide", thin.len(), if thin.len() == 1 { "net is" } else { "nets are" }, self.sc.rules.track, thin.iter().take(8).cloned().collect::<Vec<_>>().join(", "), more));
+            self.note("thin", 0, None, format!("{} {} routed as track no wider than a signal, {} mm: {}{}. A net class with a track width makes a rail wide", thin.len(), if thin.len() == 1 { "rail or ground is" } else { "rails and grounds are" }, self.sc.rules.track, thin.iter().take(8).cloned().collect::<Vec<_>>().join(", "), more));
         }
         // the copper the router drew for a net: the ground's where the board drew none, and what the run named
         for &(n, l) in &self.poured.clone() {
@@ -170,8 +169,6 @@ impl Router {
             };
             if self.cfg.planes.iter().any(|(name, _)| *name == net.name) {
                 self.note("planned", n, None, format!("{}, as --plane says", what));
-            } else if net.class == crate::scene::Class::Rail {
-                self.note("planned", n, None, format!("{}: on a board with inner layers a rail is a pour, never track (--plane says its layer outright; --pour 0 wires rails as nets)", what));
             } else if net.class == crate::scene::Class::Ground {
                 self.note("planned", n, None, format!("{}; the board draws none of its ground there (--ground tracks wires it as a net; --plane says its layers outright)", what));
             }

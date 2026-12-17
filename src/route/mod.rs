@@ -125,7 +125,7 @@ pub struct Router {
     /// copper layers that carry tracks
     pub(crate) routable: Vec<usize>,
     pub(crate) via_steps: u8,
-    /// the copper the board passes drew for nets (the ground's, the rails' planes, what the run named): (net, layer)
+    /// the copper the board passes drew for nets (the ground's, what the run named): (net, layer)
     pub poured: Vec<(u16, usize)>,
     /// the path passes that are on: (clock entry, the pass's function)
     pub(crate) shapers: Vec<(usize, fn(&Router, u16, &[Node]) -> Vec<Node>)>,
@@ -277,9 +277,11 @@ pub const MAX_NODES_ACROSS: usize = 65_000;
 pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
     sc.check()?;
     cfg.check()?;
-    for name in &cfg.drops {
-        if !sc.nets.iter().skip(1).any(|n| n.name == *name) {
-            return Err(format!("--drops {}: the board has no net of that name", name));
+    for (flag, names) in [("--drops", &cfg.drops), ("--rails", &cfg.rails)] {
+        for name in names {
+            if !sc.nets.iter().skip(1).any(|n| n.name == *name) {
+                return Err(format!("{} {}: the board has no net of that name", flag, name));
+            }
         }
     }
     for (flag, names) in [("--nets", &cfg.nets), ("--except", &cfg.except)] {
