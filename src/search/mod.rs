@@ -35,7 +35,13 @@ struct Aside {
     l: u8,
     par: u8,
     since: u8,
+    how: u8,
 }
+/// How a path came to a node (`Search::how`).
+const FULL: u8 = 0;
+const OUT: u8 = 1;
+const IN: u8 = 2;
+const NEAR: u8 = 3;
 /// A net kept to layers: where its tracks may run.
 pub struct Keep {
     /// the layers it may run on, as a mask
@@ -69,6 +75,14 @@ pub struct Query<'a> {
     /// nets whose routed copper this search may not go through (`Router::mend`)
     pub shun: &'a [u16],
     pub t_nom: Dist,
+    /// the net keeps its width (`route::stub`): a step is taken at the net's own width, measured like
+    /// the narrowest (`t_low_nom`, `half_nom`), and narrower only in a stub: onto a node of `stub` (the
+    /// net's stub pockets, sorted), in a stretch that stands on the net's own copper at one end. Not held (a pair's centre line, which its own clearance holds): a tight step
+    /// only costs more.
+    pub held: bool,
+    pub t_low_nom: Dist,
+    pub half_nom: f64,
+    pub stub: &'a [u32],
     pub t_via: Dist,
     /// when not 0: the threshold of the smaller via the board allows, used where the full one does not
     /// fit (`small` of `run` says where fixed copper lets it stand), and what such a via costs more
@@ -136,6 +150,11 @@ pub struct Search {
     par: Vec<u8>,
     /// steps since the path to this node last changed layer (255: never, or long ago)
     since: Vec<u8>,
+    /// how the path came to this node: at full width (`FULL`; `NEAR`: and still in the stub pocket of
+    /// the net's own copper it left, so that a tight step from here is that copper's stub), or in a
+    /// narrow stretch that began on the net's own copper (`OUT`) or in the open (`IN`: it may not widen
+    /// again before it is on the net's copper)
+    how: Vec<u8>,
     queue: Queue,
     aside: Vec<Aside>,
     tmark: Vec<u64>,
@@ -157,6 +176,7 @@ impl Search {
             g: Vec::new(),
             par: Vec::new(),
             since: Vec::new(),
+            how: Vec::new(),
             queue: Queue::new(bshift),
             aside: Vec::new(),
             tmark: vec![0; (f.w * f.h * f.nl) / 64 + 1],
@@ -210,6 +230,7 @@ impl Search {
             self.g.resize(need, INF);
             self.par.resize(need, 0);
             self.since.resize(need, 255);
+            self.how.resize(need, FULL);
         } else {
             self.g[s * TCELLS..need].fill(INF);
         }
@@ -263,6 +284,7 @@ impl Search {
                 self.g[b] = c0;
                 self.par[b] = PAR_SOURCE;
                 self.since[b] = 255;
+                self.how[b] = FULL;
                 let ff = c0 as u64 + heur(l as usize, x as i32, y as i32);
                 self.queue.push(ff, Entry { g: c0, x, y, l });
             }
@@ -317,6 +339,7 @@ impl Search {
                         self.g[nb] = a.g;
                         self.par[nb] = a.par;
                         self.since[nb] = a.since;
+                        self.how[nb] = a.how;
                         let ff = a.g as u64 + heur(a.l as usize, a.x as i32, a.y as i32);
                         self.queue.push(ff, Entry { g: a.g, x: a.x, y: a.y, l: a.l });
                     }
@@ -353,6 +376,7 @@ impl Search {
             }
             let pd = self.par[b];
             let since = self.since[b];
+            let how = self.how[b];
             let step = c.step[l];
             if step[0] != 0 {
                 // a track that starts at a fence's end carries on the way the fence was going
@@ -373,7 +397,12 @@ impl Search {
                 // (a step from or to a node the grid is not sure of is measured: `Query::t_low`)
                 let (here_ts, here_td) = (sdist(here, net) < q.t_min, ddist(here, net) < q.t_min);
                 let at = (f.wx(x), f.wy(y));
-                let here_narrow = wide && !here_own && (sdist(here, net) < q.t_nom || ddist(here, net) < q.t_nom);
+                let (here_sn, here_dn) = (sdist(here, net) < q.t_nom, ddist(here, net) < q.t_nom);
+                let here_narrow = wide && !here_own && (here_sn || here_dn);
+                // (a narrow stretch that leaves the net's own fixed copper, a pad or its way out, is a
+                // stub's from its first step; so is one that leaves a stub the net already has)
+                let here_base = here_own;
+                let own_stub = |pt: (f64, f64)| q.tight.own_narrow(f, pt, q.half_nom, f.pitch * 0.75, net, l);
                 let stub = q.keep.map_or(false, |k| k.layers & (1 << l) == 0);
                 for nd in 0..8usize {
                     let mut turn = turns[nd];
@@ -398,24 +427,67 @@ impl Search {
                     if (here_ts || sd < q.t_min) && !q.tight.fixed(at, to, q.half, net, l) {
                         continue;
                     }
+                    let own = cell.sn1 == net && cell.sd1 == 0;
+                    // a net that keeps its width: the step at its own width, or a stub's
+                    let mut narrow = false;
+                    if wide && q.held {
+                        if (here_sn || sd < q.t_nom) && (sd < q.t_low_nom || !q.tight.fixed(at, to, q.half_nom, net, l)) {
+                            if q.stub.binary_search(&(ci as u32)).is_err() {
+                                continue;
+                            }
+                            narrow = true;
+                        } else if (how == OUT || how == IN) && !here_base {
+                            // a stub goes on at its width as far as its pocket does; past that, one that
+                            // began in the open has not ended on the net's copper, and may not widen
+                            if q.stub.binary_search(&(ci as u32)).is_ok() {
+                                narrow = true;
+                            } else if how == IN {
+                                continue;
+                            }
+                        }
+                    }
                     let dd = ddist(cell, net);
-                    // through another net's routed copper?
-                    let through = dd < q.t_low || ((here_td || dd < q.t_min) && !q.tight.routed(f, at, to, q.half, net, l));
+                    // through another net's routed copper? (at the width the step is taken at)
+                    let through = if narrow || !wide || !q.held {
+                        dd < q.t_low || ((here_td || dd < q.t_min) && !q.tight.routed(f, at, to, q.half, net, l))
+                    } else {
+                        dd < q.t_low_nom || ((here_dn || dd < q.t_nom) && !q.tight.routed(f, at, to, q.half_nom, net, l))
+                    };
                     // (off the layers a net is kept to, it runs only from a pad to that pad's via: the
                     // shorter that is the better, so a step there costs three)
                     let mut cost = if stub { step[nd & 1] * 3 } else { step[nd & 1] };
-                    let own = cell.sn1 == net && cell.sd1 == 0;
                     if own {
                         // inside a pad of its own: the copper is there already
                         cost /= 4;
                         turn /= 4;
-                    } else if wide && (sd < q.t_nom || dd < q.t_nom) {
-                        // the full width does not fit here: a neck, dear to begin and dear to go on with
-                        cost *= c.neck_mul;
+                    } else if narrow {
+                        // a stub: dear to begin and dear to go on with, so a pad is left at full width
+                        // where it can be
+                        cost *= c.narrow_mul;
+                        if (how == FULL || how == NEAR || here_own) && !through {
+                            cost += c.narrow_in;
+                        }
+                    } else if wide && !q.held && (sd < q.t_nom || dd < q.t_nom) {
+                        cost *= c.narrow_mul;
                         if !here_narrow && !through {
-                            cost += c.neck_in;
+                            cost += c.narrow_in;
                         }
                     }
+                    let nhow = if narrow {
+                        if here_base || how == OUT || how == NEAR || (how == FULL && own_stub(at)) {
+                            OUT
+                        } else if self.tmark[ci >> 6] & (1 << (ci & 63)) != 0 && !own && !own_stub(to) {
+                            // (a narrow stretch that began in the open ends on a pad or on a stub of the
+                            // net, not on the side of a full-width track of it)
+                            continue;
+                        } else {
+                            IN
+                        }
+                    } else if wide && q.held && (here_base || how == NEAR) && q.stub.binary_search(&(ci as u32)).is_ok() {
+                        NEAR
+                    } else {
+                        FULL
+                    };
                     if own != here_own {
                         // over the edge of a pad that has a front and a back: by one of them, or at a price
                         if let Some(&m) = c.exits.get(&((if here_own { hi } else { ci }) as u32)) {
@@ -450,7 +522,7 @@ impl Search {
                         ng = ng.saturating_add(q.rip_cell.saturating_mul(if q.flat { 1 } else { 1 + wear[ci] as u32 }));
                         if !soft {
                             if q.then_soft {
-                                self.aside.push(Aside { g: ng, x: nx as u16, y: ny as u16, l: l as u8, par: nd as u8, since: since.saturating_add(1) });
+                                self.aside.push(Aside { g: ng, x: nx as u16, y: ny as u16, l: l as u8, par: nd as u8, since: since.saturating_add(1), how: nhow });
                             }
                             continue;
                         }
@@ -464,6 +536,7 @@ impl Search {
                         unsafe {
                             *self.par.get_unchecked_mut(nb) = nd as u8;
                             *self.since.get_unchecked_mut(nb) = since.saturating_add(1);
+                            *self.how.get_unchecked_mut(nb) = nhow;
                         }
                         let ff = ng as u64 + heur(l, nx as i32, ny as i32);
                         self.queue.push(ff, Entry { g: ng, x: nx as u16, y: ny as u16, l: l as u8 });
@@ -474,6 +547,13 @@ impl Search {
             // where the net already goes through the board is free of both rules)
             if pd >= PAR_VIA && pd != PAR_SOURCE {
                 continue;
+            }
+            // (nor does a narrow stretch that began in the open end on a via)
+            if how == IN {
+                let here = &f.cells[(l * f.h + y) * f.w + x];
+                if !(here.sn1 == net && here.sd1 == 0) {
+                    continue;
+                }
             }
             let vi = y * f.w + x;
             let own = q.own_vias.iter().any(|&(vx, vy)| vx as usize == x && vy as usize == y)
@@ -555,13 +635,14 @@ impl Search {
             match plane {
                 Some(pl) => {
                     if put_aside {
-                        self.aside.push(Aside { g: ng, x: x as u16, y: y as u16, l: pl as u8, par, since: 0 });
+                        self.aside.push(Aside { g: ng, x: x as u16, y: y as u16, l: pl as u8, par, since: 0, how: FULL });
                     } else {
                         let nb = self.node(pl, y, x);
                         if ng < self.g[nb] {
                             self.g[nb] = ng;
                             self.par[nb] = par;
                             self.since[nb] = 0;
+                            self.how[nb] = FULL;
                             self.queue.push(ng as u64, Entry { g: ng, x: x as u16, y: y as u16, l: pl as u8 });
                         }
                     }
@@ -572,7 +653,7 @@ impl Search {
                             continue;
                         }
                         if put_aside {
-                            self.aside.push(Aside { g: ng, x: x as u16, y: y as u16, l: l2 as u8, par, since: 0 });
+                            self.aside.push(Aside { g: ng, x: x as u16, y: y as u16, l: l2 as u8, par, since: 0, how: FULL });
                             continue;
                         }
                         let nb = self.node(l2, y, x);
@@ -580,6 +661,7 @@ impl Search {
                             self.g[nb] = ng;
                             self.par[nb] = par;
                             self.since[nb] = 0;
+                            self.how[nb] = FULL;
                             let ff = ng as u64 + heur(l2, x as i32, y as i32);
                             self.queue.push(ff, Entry { g: ng, x: x as u16, y: y as u16, l: l2 as u8 });
                         }

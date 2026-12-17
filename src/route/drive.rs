@@ -218,11 +218,11 @@ impl Routed {
         self.router.open_nets().into_iter().map(|(n, got, all)| (self.router.sc.nets[n as usize].name.as_str(), got, all)).collect()
     }
 
-    /// What the command exits with for this board (`crate::exit`). `strict`: a narrowed rule counts.
+    /// What the command exits with for this board (`crate::exit`). `strict`: a stub narrower than its net asks counts.
     pub fn exit_code(&self, strict: bool) -> i32 {
         if self.router.notes.iter().any(|n| n.kind == "open") {
             crate::exit::OPEN
-        } else if strict && self.router.notes.iter().any(|n| n.kind == "narrowed") {
+        } else if strict && self.router.notes.iter().any(|n| n.kind == "stub") {
             crate::exit::NARROWED
         } else if self.router.notes.iter().any(|n| n.kind == "short") {
             crate::exit::UNSURE

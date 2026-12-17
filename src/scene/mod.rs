@@ -389,7 +389,7 @@ impl Scene {
         }
         say(self.rules.layer_rules.iter().chain(self.classes.iter().flat_map(|c| c.layer_rules.iter())).filter(|r| r.track.is_some()).count(), "track widths for one layer");
         let f = &self.rules.floors;
-        // (the floors of track, via, drill and annular ring are used: a neck, the small via)
+        // (the floors of track, via, drill and annular ring are used: a stub, the small via)
         say([f.clearance, f.hole_to_hole, f.edge].iter().filter(|v| v.is_some()).count(), "fab floors (of clearance, hole to hole and edge)");
         say(self.stackup.len(), "stackup layers (thickness, dielectric)");
         say(self.nets.iter().filter(|n| n.impedance.is_some()).count() + self.classes.iter().filter(|c| c.impedance.is_some()).count() + self.pairs.iter().filter(|p| p.impedance.is_some()).count(), "impedance targets");

@@ -1,7 +1,7 @@
 //! What shuts a pad in, by name: the fixed things that bound all a pad can reach.
 
 use super::Router;
-use crate::field::{sdist, Kind};
+use crate::field::Kind;
 use crate::search::{DX, DY};
 
 impl Router {
@@ -14,7 +14,7 @@ impl Router {
         let (w, h, nl, per) = (f.w, f.h, f.nl, f.w * f.h);
         let pad = &self.sc.pads[p];
         let net = pad.net;
-        let t = self.t_low(net);
+        let (wide, t_low, t_low_nom) = (self.wide(net), self.t_low(net), self.t_low_nom(net));
         let site = |k: usize| self.kind(net).ok.get(k >> 6).map_or(false, |m| m & (1 << (k & 63)) != 0);
         let keep = self.keeps.get(&net);
         let off = |n: usize| keep.map_or(false, |k| k.off(n / per, f.wx((n % per) % w), f.wy((n % per) / w)));
@@ -59,7 +59,7 @@ impl Router {
                     seen[n >> 6] |= 1 << (n & 63);
                     let (nx, ny) = ((n % per) % w, (n % per) / w);
                     let far = crate::geom::hypot(f.wx(nx) - pad.x, f.wy(ny) - pad.y);
-                    if sdist(&f.cells[n], net) < t {
+                    if !self.may_stand(net, wide, t_low, t_low_nom, n) {
                         stops.push((far, n, false));
                     } else if off(n) {
                         stops.push((far, n, true));
@@ -104,22 +104,39 @@ impl Router {
 
     /// The fixed thing of another net (or of none) nearest a point on a layer, as a person would call it.
     fn fixed_at(&self, at: (f64, f64), l: usize, net: u16) -> Option<String> {
+        self.fixed_near(at, l, net, 1).into_iter().next()
+    }
+
+    /// The `most` fixed things of other nets (or of none) nearest a point on a layer, nearest first, each
+    /// named once.
+    pub(crate) fn fixed_near(&self, at: (f64, f64), l: usize, net: u16, most: usize) -> Vec<String> {
         let s = &self.statics;
         let (cx, cy) = s.bucket(at.0, at.1);
-        let mut best: Option<(f64, usize)> = None;
+        let mut near: Vec<(f64, usize)> = Vec::new();
         for &i in &s.buckets[cy * s.nx + cx] {
             let o = &s.objs[i as usize];
             if (o.net == net && o.net != 0) || o.lmask & (1 << l) == 0 {
                 continue;
             }
-            let d = o.shape.dist(at.0, at.1);
-            if best.map_or(true, |b| d < b.0) {
-                best = Some((d, i as usize));
+            near.push((o.shape.dist(at.0, at.1), i as usize));
+        }
+        near.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+        let mut names: Vec<String> = Vec::new();
+        for &(_, i) in &near {
+            let name = self.name_of(&s.objs[i]);
+            if !names.contains(&name) {
+                names.push(name);
+                if names.len() == most {
+                    break;
+                }
             }
         }
-        let o = &s.objs[best?.1];
+        names
+    }
+
+    fn name_of(&self, o: &super::StaticObj) -> String {
         let of = |n: u16| if n == 0 { String::new() } else { format!(" ({})", self.sc.nets[n as usize].name) };
-        Some(match o.kind {
+        match o.kind {
             Kind::Edge => "the board's edge".into(),
             Kind::Hole => "a hole".into(),
             Kind::Keepout => "a keep-out".into(),
@@ -134,6 +151,6 @@ impl Router {
             }
             Kind::Zone => format!("a pour{}", of(o.net)),
             Kind::Track | Kind::Via | Kind::Existing => format!("copper the board came with{}", of(o.net)),
-        })
+        }
     }
 }

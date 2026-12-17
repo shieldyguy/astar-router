@@ -3,6 +3,7 @@
 use crate::field::{ddist, sdist, NO_DIR};
 use crate::search::{DX, DY};
 use crate::passes::{Pass, Step};
+use crate::route::stub::Held;
 use crate::route::Router;
 
 pub const PASS: Pass = Pass {
@@ -12,9 +13,9 @@ pub const PASS: Pass = Pass {
 };
 
 impl Router {
-    /// How many nodes of the straight run from (x, y), `k` steps along (dx, dy), are too tight for the net's full width `t_nom`; None when one is
-    /// not clear for it even at `t_min`.
-    pub(crate) fn line_necks(&self, net: u16, l: usize, x: i32, y: i32, dx: i32, dy: i32, k: i32, t_min: crate::field::Dist, t_nom: crate::field::Dist) -> Option<u32> {
+    /// How many steps of the straight run from (x, y), `k` steps along (dx, dy), are a stub's (narrower than the net's full width: `stub`); None
+    /// when one may not be taken at all: not clear at the width it would be taken at, or too tight for the full width outside a stub.
+    pub(crate) fn line_stubs(&self, net: u16, l: usize, x: i32, y: i32, dx: i32, dy: i32, k: i32, h: &Held) -> Option<u32> {
         let mut n = 0;
         let keep = self.keeps.get(&net);
         for s in 1..=k {
@@ -30,12 +31,10 @@ impl Router {
             let d = sdist(c, net).min(ddist(c, net));
             let p = &self.f.cells[self.f.idx(l, (ny - dy) as usize, (nx - dx) as usize)];
             // (a step the grid is not sure of is measured, as the search measured it)
-            if (d < t_min || sdist(p, net).min(ddist(p, net)) < t_min) && !self.step_free(net, l, ((nx - dx) as usize, (ny - dy) as usize), (nx as usize, ny as usize)) {
-                return None;
-            }
-            // (a node another net's cost term prices counts like a tight one: the search paid to keep
+            let narrow = if d < h.t_nom || sdist(p, net).min(ddist(p, net)) < h.t_nom { self.step_way(h, net, l, ((nx - dx) as usize, (ny - dy) as usize), (nx as usize, ny as usize))? } else { false };
+            // (a node another net's cost term prices counts like a stub's: the search paid to keep
             // out of a pin's lane, and the redrawing does not take the track back into it)
-            n += (t_nom > t_min && d < t_nom) as u32 + (self.costs.step_price(&self.f, self.f.idx(l, ny as usize, nx as usize), net, 1) > 0) as u32;
+            n += narrow as u32 + (!h.wide && h.t_nom > h.t_min && d < h.t_nom) as u32 + (self.costs.step_price(&self.f, self.f.idx(l, ny as usize, nx as usize), net, 1) > 0) as u32;
         }
         Some(n)
     }
@@ -44,7 +43,7 @@ impl Router {
     /// elbow wherever that is clear, taking the longest stretch first. The search only promises a short
     /// path; this is what makes it a drawn one. Ends, vias and the length (never longer) are kept.
     pub(crate) fn smooth(&self, net: u16, path: &[(u8, u16, u16)]) -> Vec<(u8, u16, u16)> {
-        let (t_min, t_nom) = (self.t_min(net), self.t_nom(net));
+        let h = self.held(net);
         let mut out: Vec<(u8, u16, u16)> = Vec::with_capacity(path.len());
         let mut i = 0;
         while i < path.len() {
@@ -85,10 +84,10 @@ impl Router {
                             (None, Some(t)) => {
                                 let back: Vec<(u8, u16, u16)> = run[s..=e].iter().rev().copied().collect();
                                 let mut drawn = Vec::with_capacity(back.len());
-                                self.smooth_run(net, l as usize, &back, t_min, t_nom, Some((-t.0, -t.1)), None, &mut drawn);
+                                self.smooth_run(net, l as usize, &back, &h, Some((-t.0, -t.1)), None, &mut drawn);
                                 out.extend(drawn.into_iter().rev());
                             }
-                            _ => self.smooth_run(net, l as usize, &run[s..=e], t_min, t_nom, from, to, &mut out),
+                            _ => self.smooth_run(net, l as usize, &run[s..=e], &h, from, to, &mut out),
                         }
                     }
                     s = e + 1;
@@ -104,16 +103,19 @@ impl Router {
     /// turns less than 90 degrees there, and where it can it runs straight on at the pad and bends at its
     /// other end: between two pads that face each other a row apart, in the middle.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn smooth_run(&self, net: u16, l: usize, run: &[(u8, u16, u16)], t_min: crate::field::Dist, t_nom: crate::field::Dist, from: Option<(i32, i32)>, to: Option<(i32, i32)>, out: &mut Vec<(u8, u16, u16)>) {
+    pub(crate) fn smooth_run(&self, net: u16, l: usize, run: &[(u8, u16, u16)], h: &Held, from: Option<(i32, i32)>, to: Option<(i32, i32)>, out: &mut Vec<(u8, u16, u16)>) {
         let m = run.len() - 1;
-        // per node: is it too tight for the net's full width, and does another net's cost term price it
-        // (a pin's lane)? `line_necks` counts the same
-        let costs: Vec<u32> = run
-            .iter()
-            .map(|&(_, y, x)| {
+        // per node: is the step on to it a stub's (narrower than the net's full width), and does another
+        // net's cost term price it (a pin's lane)? `line_stubs` counts the same
+        let costs: Vec<u32> = (0..run.len())
+            .map(|k| {
+                let (_, y, x) = run[k];
                 let i = self.f.idx(l, y as usize, x as usize);
+                let narrow = k > 0 && self.step_fixed(h, net, l, (run[k - 1].2 as usize, run[k - 1].1 as usize), (x as usize, y as usize)) == Some(true);
                 let c = &self.f.cells[i];
-                (t_nom > t_min && (sdist(c, net) < t_nom || ddist(c, net) < t_nom)) as u32 + (self.costs.step_price(&self.f, i, net, 1) > 0) as u32
+                // (a net that is not held to its width, a pair's centre line: a node too tight for it)
+                let tight = !h.wide && h.t_nom > h.t_min && (sdist(c, net) < h.t_nom || ddist(c, net) < h.t_nom);
+                narrow as u32 + tight as u32 + (self.costs.step_price(&self.f, i, net, 1) > 0) as u32
             })
             .collect();
         // prefix sums, to ask how much of that a stretch i..=j has at once
@@ -183,7 +185,7 @@ impl Router {
                 let (mut x, mut y) = (ax, ay);
                 let mut necks = 0;
                 for &(sx, sy, n) in &legs {
-                    match self.line_necks(net, l, x, y, sx, sy, n, t_min, t_nom) {
+                    match self.line_stubs(net, l, x, y, sx, sy, n, h) {
                         Some(k) => necks += k,
                         None => continue 'opt,
                     }

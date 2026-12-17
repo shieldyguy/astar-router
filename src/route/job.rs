@@ -115,7 +115,7 @@ pub struct Job {
     /// the paths its copper was drawn from, in the order they were laid: the path, the pads its ends
     /// stand on (`Router::commit`)
     pub paths: Vec<(Vec<(u8, u16, u16)>, Option<usize>, Option<usize>)>,
-    /// some of it was drawn with a concession to what stood beside it: a narrowed stretch, an end laid
+    /// some of it was drawn with a concession to what stood beside it: a stub, an end laid
     /// as found (`redraw`)
     pub rough: bool,
     /// how many of its track ends at pads are on their true line, and how many are laid as found

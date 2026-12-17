@@ -136,6 +136,18 @@ impl Tight<'_> {
         crate::geom::seg_seg_dist2(a, b, (o.ax, o.ay), (o.bx, o.by)) < need * need
     }
 
+    /// Does the point stand on a routed track of the net's own that is narrower than `half` each side: a
+    /// stub's piece (`route::stub`)? Within `slack` of the track's copper: an end drawn on its pad's own
+    /// line lies a little off its nodes.
+    pub fn own_narrow(&self, f: &Field, at: (f64, f64), half: f64, slack: f64, net: u16, l: usize) -> bool {
+        let mut yes = false;
+        let more = self.more[net as usize];
+        f.each_near(l, at, at, |o| {
+            yes |= o.net == net && o.kind == Kind::Track && o.r - more < half - 1e-6 && crate::geom::seg_dist2(at.0, at.1, o.ax, o.ay, o.bx, o.by).sqrt() <= o.r + slack;
+        });
+        yes
+    }
+
     /// Is it clear of every other net's routed copper on layer l?
     pub fn routed(&self, f: &Field, a: (f64, f64), b: (f64, f64), half: f64, net: u16, l: usize) -> bool {
         let mut clear = true;

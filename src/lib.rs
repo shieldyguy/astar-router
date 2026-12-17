@@ -31,7 +31,7 @@ pub use route::like;
 pub use scene::Scene;
 
 /// Why a scene was not routed at all. What a run could not finish is not an error: it is in its
-/// report (nets left open, widths narrowed). A panic is neither: it is a bug in astar.
+/// report (nets left open, stubs narrower than their nets ask). A panic is neither: it is a bug in astar.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
     /// The scene, the settings, or the two together are not something the router can take.
@@ -56,7 +56,7 @@ pub mod exit {
     pub const OPEN: i32 = 1;
     /// the input could not be taken: no plan
     pub const BAD_INPUT: i32 = 2;
-    /// every net joined, but a rule was narrowed and `--strict` was asked
+    /// every net joined, but a net is narrower than it asks in a stub at a pad, and `--strict` was asked
     pub const NARROWED: i32 = 3;
     /// a plan was written, and astar's own check finds fault with it: copper that breaks a rule, or a
     /// net the plan calls joined that is not. A fault in astar; the findings are printed.

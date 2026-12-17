@@ -254,7 +254,7 @@ impl Egress {
     }
 
     /// What would give the pads of a deficit their ways out, the least drastic first: another layer, a
-    /// via under the part, a neck to the fab's floor, more room at the gap that is full.
+    /// via under the part, stubs at the fab's floor, more room at the gap that is full.
     fn remedies(&self, r: &Router, part: usize, short: &[usize]) -> Vec<String> {
         let mut out = Vec::new();
         let (w, c) = (r.sc.rules.track, r.sc.rules.clearance);
@@ -292,14 +292,15 @@ impl Egress {
         if let Some(&g) = full.first() {
             let gp = &self.gaps.gaps[g as usize];
             let (a, bn) = (self.gaps.name(r, gp.a), self.gaps.name(r, gp.b));
-            // a neck to the floor, where the fab allows a narrower track
+            // stubs at the floor, where the fab allows a narrower track (a net may be narrower than it asks
+            // on its way out between a part's pins: `route::stub`)
             let fw = r.sc.rules.floors.track.unwrap_or(w);
             let fc = r.sc.rules.floors.clearance.unwrap_or(c);
             let at_floor = gaps::tracks_through(gp.usable, fw, fc);
             if at_floor > gp.tracks {
-                out.push(format!("a neck: at the fab's floor ({} mm track, {} mm clearance) the gap {} | {} holds {} tracks where it holds {}", crate::json::num(fw), crate::json::num(fc), a, bn, at_floor, gp.tracks));
+                out.push(format!("narrower stubs: at the fab's floor ({} mm track, {} mm clearance) the gap {} | {} holds {} tracks where it holds {}", crate::json::num(fw), crate::json::num(fc), a, bn, at_floor, gp.tracks));
             } else {
-                out.push(format!("a neck: none to be had: the rules give no narrower track{}", if r.sc.rules.floors.track.is_some() { " that would add a lane" } else { " (the scene names no fab floor)" }));
+                out.push(format!("narrower stubs: none to be had: the rules give no narrower track{}", if r.sc.rules.floors.track.is_some() { " that would add a lane" } else { " (the scene names no fab floor)" }));
             }
             // more room: the part on the other side of the gap, away from this one
             let more = (gp.lanes as f64 + 1.0) * (w + c) + c - gp.usable;

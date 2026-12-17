@@ -12,9 +12,9 @@ pub struct Costs {
     pub step: Vec<[u32; 2]>,
     /// by bend: 0, 45, 90, 135 degrees
     pub turn: [u32; 4],
-    /// narrow stretches of a wide net cost this many times a step, and this to begin
-    pub neck_mul: u32,
-    pub neck_in: u32,
+    /// a stub (a wide net narrow at its pad: `route::stub`) costs this many times a step, and this to begin
+    pub narrow_mul: u32,
+    pub narrow_in: u32,
     /// the nodes in the copper of a pad that has a front and a back (field index -> the headings, as
     /// bits, in which a track of the pad's net may cross the pad's edge there), and what crossing it
     /// any other way costs (`passes::exits`)
@@ -79,8 +79,8 @@ pub const SEVERAL: u8 = 255;
 pub const SEVERAL_NETS: u16 = 0xffff;
 
 impl Costs {
-    pub fn new(step: Vec<[u32; 2]>, turn: [u32; 4], neck_mul: u32, h_orth: u64, h_diag: u64, nodes: usize) -> Costs {
-        Costs { step, turn, neck_mul, neck_in: 0, exits: HashMap::new(), exit_price: 0, h_orth, h_diag, terms: Vec::new(), classes: vec![Price::default()], several: HashMap::new(), via_net: vec![0; nodes], via_several: HashMap::new(), via_term: vec![0; nodes] }
+    pub fn new(step: Vec<[u32; 2]>, turn: [u32; 4], narrow_mul: u32, h_orth: u64, h_diag: u64, nodes: usize) -> Costs {
+        Costs { step, turn, narrow_mul, narrow_in: 0, exits: HashMap::new(), exit_price: 0, h_orth, h_diag, terms: Vec::new(), classes: vec![Price::default()], several: HashMap::new(), via_net: vec![0; nodes], via_several: HashMap::new(), via_term: vec![0; nodes] }
     }
 
     /// A cost term by name: made the first time it is asked for.
@@ -233,6 +233,10 @@ mod tests {
             tight: &tight,
             shun: &[],
             t_nom: r.t_nom(1),
+            held: r.wide(1),
+            t_low_nom: r.t_low_nom(1),
+            half_nom: r.sc.nets[1].width / 2.0,
+            stub: &[],
             t_via: r.kinds[0].t,
             t_via_s: 0,
             small_cost: 0,

@@ -102,6 +102,29 @@ pub fn plan_json(r: &Router, note: &str, read_s: f64, total_s: f64) -> String {
         })
         .collect();
     let _ = write!(o, "],\n \"route_on\": [{}", kept.join(","));
+    // how far from a pad's copper a net may be drawn narrower than it asks (a stub: the check holds the
+    // plan's copper to it), and where a net left open cannot pass at its width
+    let pinches: Vec<String> = r
+        .pinches
+        .iter()
+        .map(|q| {
+            let pad = &r.sc.pads[q.pad];
+            let between: Vec<String> = q.between.iter().map(|b| quote(b)).collect();
+            format!(
+                "\n  {{\"net\": {}, \"pad\": {}, \"at\": [{}, {}], \"layer\": {}, \"asks\": {}, \"fits\": {}, \"missing\": {}, \"between\": [{}]}}",
+                quote(&r.sc.nets[q.net as usize].name),
+                quote(&format!("{}.{}", pad.ref_, pad.num)),
+                num(q.at.0),
+                num(q.at.1),
+                quote(&r.sc.layers[q.layer]),
+                num(q.asks),
+                num(q.fits),
+                num(q.missing()),
+                between.join(", ")
+            )
+        })
+        .collect();
+    let _ = write!(o, "],\n \"stub\": {},\n \"pinches\": [{}", num(r.cfg.stub_mm), pinches.join(","));
     let (mm, vias, pops, searches) = r.totals();
     let passes: Vec<String> = r.clock.lines().iter().map(|(name, s)| format!("{}: {:.4}", quote(name), s)).collect();
     let notes: Vec<String> = r
@@ -182,9 +205,9 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
     for n in r.notes.iter().filter(|n| n.kind == "unused") {
         out.push(format!("astar: note: {}", n.detail));
     }
-    let narrowed = r.notes.iter().filter(|n| n.kind == "narrowed").count();
-    if narrowed > 0 {
-        out.push(format!("astar: note: {} nets are drawn narrower than they ask where their width did not fit (the plan's notes say where; --strict exits 3 for it)", narrowed));
+    let stubs = r.notes.iter().filter(|n| n.kind == "stub").count();
+    if stubs > 0 {
+        out.push(format!("astar: note: {} {} narrower than asked at a pad, in a stub where the full width did not fit, and at full width everywhere else (the plan's notes say where; --strict exits 3 for it)", stubs, if stubs == 1 { "net is" } else { "nets are" }));
     }
     // the nets left open, and why (`close_report`): the first dozen, the plan's notes have them all
     let opens: Vec<&crate::report::Note> = r.notes.iter().filter(|n| n.kind == "open").collect();
@@ -193,6 +216,10 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
     }
     if opens.len() > 12 {
         out.push(format!("astar: open: and {} more nets (the plan's notes say which, and why)", opens.len() - 12));
+    }
+    // where a net cannot pass at its width: it is left open there, never narrowed to get through
+    for n in r.notes.iter().filter(|n| n.kind == "pinch") {
+        out.push(format!("astar: pinch: {}: {}", r.sc.nets[n.net as usize].name, n.detail));
     }
     for n in r.notes.iter().filter(|n| n.kind == "pair") {
         out.push(format!("astar: pair: {} and its mate: {}", r.sc.nets[n.net as usize].name, n.detail));
@@ -221,7 +248,7 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
             r.stats.lift_s,
             r.stats.route_s - r.stats.search_s - r.stats.lay_s - r.stats.lift_s
         ));
-        for n in r.notes.iter().filter(|n| n.kind == "narrowed") {
+        for n in r.notes.iter().filter(|n| n.kind == "stub") {
             out.push(format!("  {}: {}{}", n.kind, if n.net == 0 { String::new() } else { format!("{}: ", r.sc.nets[n.net as usize].name) }, n.detail));
         }
     }

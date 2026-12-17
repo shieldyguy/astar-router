@@ -174,7 +174,8 @@ Kinds today, all written at the end of a run by `route::route` (`Router::close_r
 | kind | what | who reads it |
 |---|---|---|
 | `open` | a net with a pad not joined, at an open pad: `2 of 5 pads joined`, then why, pad by pad: `the board itself leaves no way to U1.2: U1.2 is shut in by pad U1.3 (SCK) and a keep-out` (what stays round the pad shuts it in, named: a matter for the placement or the rules) or `no way was found to U1.2 among the other nets: the nearest way runs through NRST at (24.10, 18.30)` (whose copper is in the way, and where) | exit 1; the plan's `left_out`; stdout, always (the first dozen) |
-| `narrowed` | a net drawn narrower than it asks where its width did not fit: how many stretches, how long, down to what | exit 3 under `--strict` |
+| `stub` | a net narrower than it asks in stubs at its pads (`route::stub`; the rest of the net is at its width): how many, how long, down to what | exit 3 under `--strict`; stderr counts the nets |
+| `pinch` | where a net left open cannot pass at its width, at the place: `its 0.3 mm track does not pass at (5.90, 4.00) on F.Cu, between pad W.1 and pad W.2, on the way to B.1: 0.2 mm fits there, 0.1 mm of room is missing`. Made for a pad the fixed board walls in at the net's width (the `open` note carries the same words) | stderr, always (`astar: pinch:`); the plan's `pinches` (`{net, pad, at, layer, asks, fits, missing, between}`) |
 | `ends` | track ends at pads laid as the grid found them, a step beside the pad's own line, where that line was not clear: how many of how many | nobody yet |
 | `kept` | the tracks and vias the board came with: how many, how many pads of how many nets stand on them | nobody yet |
 | `touching` | pads that lie on another pad of their net, with no track between: how many, in how many places; they are joined as they are | nobody yet |
@@ -190,7 +191,7 @@ Kinds today, all written at the end of a run by `route::route` (`Router::close_r
 A track adds its own kinds (a finding, a rule it could not keep). Three rules:
 
 - **Nothing is narrowed in silence.** Whatever a pass gives up or bends (a width, a clearance, a pair's
-  gap, a length it could not match) is a note. `narrowed` is the kind that `--strict` turns into exit 3.
+  gap, a length it could not match) is a note. `stub` is the kind that `--strict` turns into exit 3.
 - **A note is the same for the same input.** No seconds, no thread, nothing of the machine: two runs of
   one input give the same plan, byte for byte, but for `timing_s`. Seconds go on the clock (hook 1).
 - **A note about copper is written when the copper stands.** The negotiation lifts and re-routes jobs: a
@@ -204,7 +205,7 @@ A track adds its own kinds (a finding, a rule it could not keep). Three rules:
 | 0 | every net joined | `WHOLE` |
 | 1 | a plan was written and nets are open | `OPEN` |
 | 2 | the input could not be taken (the file, the JSON, the scene, a flag, the grid): no plan, the reason on stderr | `BAD_INPUT` |
-| 3 | every net joined, a rule was narrowed, and `--strict` was given | `NARROWED` |
+| 3 | every net joined, a net is narrower than it asks in a stub at a pad, and `--strict` was given | `NARROWED` |
 | 4 | a plan was written and astar's own check (`astar check`) finds fault with it: copper that breaks a rule, or a net the plan calls joined that is not. A fault in astar; the findings are on stderr | `FAULT` |
 | 101 | a panic: a bug in astar, with a backtrace. Never the input's fault | |
 

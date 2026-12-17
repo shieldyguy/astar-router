@@ -1,7 +1,7 @@
 //! astar, the command: the library (src/lib.rs) with a command line round it.
 //!
 //!     astar route SCENE.json PLAN.json [flags]     route a scene; exit 0 whole, 1 nets open, 2 bad input,
-//!                                                  3 a rule narrowed under --strict, 4 its own check
+//!                                                  3 a stub narrower than asked under --strict, 4 its own check
 //!                                                  found fault with the plan
 //!     astar SCENE.json PLAN.json [flags]           the same, the old way: exit 0 whenever a plan was written
 //!     astar egress SCENE.json [flags]              the egress plan of a scene, before any copper is laid
@@ -31,12 +31,17 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
          --route-on NET=LAYER: the net's tracks run on these layers only (--route-on 'CLK*=B.Cu'); its vias go
                       through every layer as always. A pad of it on another layer is left by a stub to a
                       via, no longer than --stub
+         --stub MM:   how far from a pad a stub reaches (2.5). A net is one width along its run; it is narrower
+                      than it asks only in a stub at a pad of its own, where the full width does not fit. A
+                      net that cannot pass at its width is left open and the place is printed
+                      (astar: pinch: NET: where, the layer, the width that fits, the room missing; the
+                      plan's pinches)
          --nets NET:  only these nets are routed (* stands for any run of letters: --nets 'SPI_*,CLK');
          --except NET: these are not. A net not routed gets no copper: its pads, its copper and the way
                       out of its pins are kept clear of, and it is not counted as open
          --drops NET: the net is joined off this board (a block laid out alone, its ground the host's pour):
                       its pads go down by vias (a pad may share one) and nothing joins the vias here
-         exit: 0 every net joined, 1 nets open, 2 the input could not be taken, 3 a rule narrowed (with --strict),
+         exit: 0 every net joined, 1 nets open, 2 the input could not be taken, 3 a stub at a pad narrower than its net asks (with --strict),
                4 astar's own check found fault with the plan it wrote (a fault in astar: the findings are printed)
                5 every net joined, but KiCad will find fault astar could not help: a custom rule not read that
                  may ask more than was kept, a short the board came with (the lines say which)

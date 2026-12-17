@@ -189,7 +189,8 @@ impl Router {
         self.plane_areas.get(&net).map_or(true, |a| a.holds(px, py))
     }
 
-    /// The via sites of each via the nets lay, and of the smaller one the board allows where it allows one.
+    /// The via sites of each via the nets lay, and of the smaller one the board allows where it allows one;
+    /// and the stub pockets of the nets (`stub`). Both are read off the fixed copper as the plan passes left it.
     pub(crate) fn find_via_sites(&mut self) {
         for k in 0..self.kinds.len() {
             let (ok, hole_near, planes, areas) = self.sites_for(self.kinds[k].t, self.kinds[k].size, self.kinds[k].drill);
@@ -205,6 +206,8 @@ impl Router {
             self.via_ok_s = ok;
             self.plane_sites_s = planes.into_iter().filter(|(n, _)| self.kinds[self.kind_of[*n as usize] as usize].small).collect();
         }
+        // (and where a net may be drawn narrower than it asks: the plan passes' fixed copper is part of it)
+        self.find_stubs();
     }
 
     /// The pad's access entry at a node.

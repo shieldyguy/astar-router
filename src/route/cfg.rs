@@ -20,10 +20,11 @@ pub struct Cfg {
     pub turn_mm: f64,
     /// how much dearer a track is on an inner layer
     pub inner_mul: f64,
-    /// what starting a narrowed stretch of a wide net costs, in mm of track, and how much dearer each
-    /// step of it is: a net is drawn narrower than it asks only where the way round is dearer than this
-    pub neck_mm: f64,
-    pub neck_mul: u32,
+    /// what starting a stub (a net narrower than it asks, at its pad: `stub`) costs, in mm of track, and
+    /// how much dearer each step of it is: a pad is left at the net's full width where that way is not
+    /// dearer than this
+    pub narrow_mm: f64,
+    pub narrow_mul: u32,
     /// what leaving a long pad by its side costs, in mm of track (`passes::exits`): a preference for the
     /// end, less than any way round
     pub exit_mm: f64,
@@ -45,8 +46,9 @@ pub struct Cfg {
     /// nets whose tracks are kept to layers (`--route-on 'CLK*=B.Cu'`): a name with `*`, and the layers its
     /// tracks may run on. Vias are not part of it: a through via goes through every layer as always.
     pub route_on: Vec<(String, Vec<String>)>,
-    /// how far from the copper of a pad of its own a net kept to layers may run on another layer, to
-    /// reach a via
+    /// how far a stub reaches from the copper of the pad it stands on: a net kept to layers may run that
+    /// far on another layer, to reach a via, and a net may be drawn narrower than it asks that far, where
+    /// its full width does not fit (`stub`)
     pub stub_mm: f64,
     /// what crossing another net's copper (which is then lifted and re-routed) costs, in mm of track
     pub rip_mm: f64,
@@ -90,8 +92,8 @@ impl Default for Cfg {
             share_mm: 1.5,
             turn_mm: 0.2,
             inner_mul: 2.0,
-            neck_mm: 4.0,
-            neck_mul: 4,
+            narrow_mm: 4.0,
+            narrow_mul: 4,
             exit_mm: 0.3,
             exit_firm_mm: 2.0,
             cross_mul: 2.0,
@@ -136,7 +138,7 @@ impl Cfg {
             ("--plane-via", self.plane_via_mm),
             ("--share", self.share_mm),
             ("--turn", self.turn_mm),
-            ("the neck price", self.neck_mm),
+            ("the stub price", self.narrow_mm),
             ("the exit price", self.exit_mm),
             ("--cross", self.cross_mul),
             ("--inner", self.inner_mul),

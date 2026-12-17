@@ -23,7 +23,7 @@ def route(job):
     r = job["run"]([ASTAR, "route", job["board"], "-o", out, "--plan", plan, "--seconds", str(int(job["budget_s"] * 0.9))] + extra)
     if r.timed_out:
         return {"failed": f"stopped at the budget ({job['budget_s']} s)"}
-    # astar route: 0 every net joined, 1 nets open, 3 a rule narrowed (--strict): a board was written each time
+    # astar route: 0 every net joined, 1 nets open, 3 a stub narrower than asked (--strict): a board was written each time
     if r.code not in BOARD_WRITTEN or not os.path.exists(out):
         return {"failed": f"exit {r.code}: {(r.err or r.out)[-300:]}"}
     p = json.load(open(plan))

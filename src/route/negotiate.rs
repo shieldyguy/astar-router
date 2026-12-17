@@ -61,7 +61,11 @@ impl Router {
         for k in 0..self.shapers.len() {
             let (id, f) = self.shapers[k];
             self.clock.enter(id);
-            path = f(self, net, &path);
+            let drawn = f(self, net, &path);
+            // (a pass may not turn a stub into a narrowing in the middle of a run: `stub`)
+            if self.stubs_ok(net, &drawn) || !self.stubs_ok(net, &path) {
+                path = drawn;
+            }
             self.clock.leave();
         }
         path
@@ -292,7 +296,9 @@ impl Router {
     /// The same for a path found as another net than the job's own: a pair's centre line, which keeps
     /// more from everything than either of the pair's nets (`duo`).
     pub(crate) fn note_clashes_as(&mut self, j: usize, net: u16, path: &[(u8, u16, u16)]) {
-        let (t_min, half) = (self.t_min(net), self.w_min(net) / 2.0);
+        // (each node at the width its track is laid at: the net's own, or in a stub the narrowest)
+        let h = self.held(net);
+        let narrow = self.narrow_nodes(net, path);
         let mut hit: Vec<(u32, u16)> = Vec::new();
         for (i, &(l, y, x)) in path.iter().enumerate() {
             let (l, y, x) = (l as usize, y as usize, x as usize);
@@ -318,6 +324,7 @@ impl Router {
             // the track at this node: the pieces to its neighbours on the path, measured against the
             // routed copper beside them (as the search measured them: `Router::t_low`)
             let ci = self.f.idx(l, y, x);
+            let (t_min, half) = if h.wide && !narrow[i] { (h.t_nom, h.half_nom) } else { (h.t_min, h.half) };
             if self.costs.step[l][0] != 0 && ddist(&self.f.cells[ci], net) < t_min {
                 let at = (self.f.wx(x), self.f.wy(y));
                 let before = hit.len();

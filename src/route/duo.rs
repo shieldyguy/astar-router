@@ -130,7 +130,7 @@ pub(crate) fn plan(sc: &mut Scene, skip: bool) -> (Vec<Duo>, Vec<(u16, String)>)
         let gap = sc.pairs[i].gap.unwrap_or(clr).max(clr);
         // the centre line's net keeps from everything what the outer edge of either track must: half the
         // pair's breadth more than the clearance. It is searched at the narrowest a track of its width is
-        // drawn (`Router::w_min`), so it keeps the difference to its full width too: the pair never necks.
+        // drawn (`Router::w_min`), so it keeps the difference to its full width too: the pair is never narrowed.
         let narrow = {
             let w = width.min(sc.rules.track);
             match sc.rules.floors.track {

@@ -73,7 +73,7 @@ for b in $BOARDS; do
     scene=$(scene_of "$b")
     "$ASTAR_BIN" route "$scene" "$TMP/$b.json" 2> "$TMP/$b.err"
     rc=$?
-    # 0 every net joined, 1 nets open, 3 a rule narrowed: a plan was written each time
+    # 0 every net joined, 1 nets open, 3 a stub narrower than asked: a plan was written each time
     if [ "$rc" != 0 ] && [ "$rc" != 1 ] && [ "$rc" != 3 ]; then
         echo "same.sh: FAIL: $b: the router exited with an error:" >&2
         tail -n 5 "$TMP/$b.err" >&2

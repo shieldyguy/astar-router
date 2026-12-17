@@ -7,7 +7,7 @@ use crate::geom::hypot;
 use std::time::Instant;
 
 impl Router {
-    /// The widest a narrowed track may be drawn, from the width it has up to `most`: the most at which
+    /// The widest a stub's narrow track may be drawn, from the width it has up to `most`: the most at which
     /// every piece of it keeps its clearance from fixed and routed copper, to a hundredth of a
     /// millimetre.
     fn widest(&self, net: u16, t: &Track, most: f64) -> f64 {
@@ -51,7 +51,7 @@ impl Router {
         let n = &self.sc.nets[net as usize];
         let (w_nom, w_min) = (n.width, self.w_min(net));
         let (t_min, t_nom) = (self.t_min(net), self.t_nom(net));
-        let wide = t_nom > t_min;
+        let wide = self.wide(net);
         let mut tracks: Vec<Track> = Vec::new();
         let mut vias: Vec<(u16, u16)> = Vec::new();
         let mut moved: Vec<((u8, u16, u16), (f64, f64))> = Vec::new();
@@ -63,6 +63,8 @@ impl Router {
         let m = path.len();
         let lands = m >= 2 && n.plane == Some(path[m - 1].0 as usize) && path[m - 2].0 != path[m - 1].0 && self.jobs[j].pad.is_some();
         let end_k = if lands { m - 2 } else { (0..m).rev().find(|&k| self.costs.step[path[k].0 as usize][0] != 0).unwrap_or(m - 1) };
+        // where the track is narrow: in a stub (`stub`), and nowhere else
+        let narrow = self.narrow_nodes(net, path);
         // split into runs on one layer
         let mut i = 0;
         while i < path.len() {
@@ -73,19 +75,11 @@ impl Router {
             }
             let run = &path[i..=k];
             if self.costs.step[l as usize][0] != 0 {
-                // per node: does the full width fit here?
-                let fits: Vec<bool> = run
-                    .iter()
-                    .map(|&(l, y, x)| {
-                        if !wide {
-                            return true;
-                        }
-                        let c = &self.f.cells[self.f.idx(l as usize, y as usize, x as usize)];
-                        sdist(c, net) >= t_nom && ddist(c, net) >= t_nom
-                    })
-                    .collect();
-                // a narrowed stretch is at least a few nodes long: a one-node neck where a branch leaves
-                // a track is a stub so short that KiCad's dangling-end test misreads it
+                // per node: is the track at the net's full width here? Everywhere but in a stub (`stub`):
+                // what the search took at full width is drawn at full width
+                let fits: Vec<bool> = narrow[i..=k].iter().map(|n| !n).collect();
+                // a stub's narrow stretch is at least a few nodes long: one of a single node where a branch
+                // leaves a track is a piece so short that KiCad's dangling-end test misreads it
                 let mut fits = fits;
                 if wide {
                     let raw = fits.clone();
@@ -245,9 +239,9 @@ impl Router {
             i = k + 1;
         }
 
-        // a neck is as wide as there is room for: once the nets have found their ways (`redraw`), each
-        // narrowed stretch is widened to the most that is clear of what stands beside it, measured
-        // exactly, up to the net's own width. (While they are finding them a neck is drawn at its
+        // a stub is as wide as there is room for: once the nets have found their ways (`redraw`), each
+        // narrow piece is widened to the most that is clear of what stands beside it, measured
+        // exactly, up to the net's own width. (While they are finding them a stub is drawn at its
         // narrowest: what it does not take, another net may need.)
         if wide && self.settled {
             for t in tracks.iter_mut().filter(|t| t.width < w_nom - 1e-9) {

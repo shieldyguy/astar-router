@@ -1,8 +1,8 @@
 //! Redrawing: once the rounds are over, copper that was drawn to fit a board that has since changed is
 //! drawn again from its paths.
 //!
-//! How a path is drawn (`Router::commit`) depends on what stands beside it at the time: a stretch is
-//! narrowed where the net's full width does not fit, and an end is laid as the search found it where its
+//! How a path is drawn (`Router::commit`) depends on what stands beside it at the time: a stub is
+//! narrow where the net's full width does not fit, and an end is laid as the search found it where its
 //! true line is not clear (`ends`). During the rounds that is often another net's copper the path
 //! crossed, which is then lifted and routed another way. So every job that was drawn with such a
 //! concession is drawn once more, from the same paths, against the board as it stands at the end.
@@ -20,11 +20,11 @@ use super::Router;
 use crate::field::Kind;
 
 impl Router {
-    /// Draw again every job that has a narrowed stretch or an end laid as found, and the `last` time
+    /// Draw again every job that has a stub or an end laid as found, and the `last` time
     /// every job. Its vias stay where they are; its tracks are lifted and laid from its paths, in the
     /// order they were found.
     pub(crate) fn redraw(&mut self, last: bool) {
-        // (from the last time on a neck is drawn as wide as there is room for: `commit`)
+        // (from the last time on a stub is drawn as wide as there is room for: `commit`)
         self.settled |= last;
         for j in 0..self.jobs.len() {
             if !(self.jobs[j].rough || last) || self.jobs[j].paths.is_empty() {
@@ -91,17 +91,18 @@ mod tests {
     use crate::scene::Scene;
 
     #[test]
-    fn copper_narrowed_for_what_has_since_gone_is_drawn_at_its_width_again() {
+    fn copper_beside_what_came_since_keeps_its_width_and_is_drawn_whole_again_when_it_has_gone() {
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/true_ends.json")).unwrap();
         let mut sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
-        // (the fab's narrowest track is half the nets' own, so there is something to narrow to)
+        // (the fab's narrowest track is half the nets' own: there is something to narrow to, and the run
+        // does not)
         sc.rules.floors.track = Some(0.1);
         let mut r = route(sc, &Cfg { two_ways: false, radius_mm: 0.0, ..Cfg::default() }).unwrap().router;
         let j = (0..r.jobs.len()).find(|&j| r.sc.nets[r.jobs[j].net as usize].name == "C").unwrap();
         let drawn = |r: &crate::route::Router| -> Vec<(f64, Vec<(f64, f64)>)> { r.jobs[j].tracks.iter().map(|t| (t.width, t.pts.clone())).collect() };
         let before = drawn(&r);
         assert!(!r.jobs[j].rough && before.iter().all(|t| t.0 == 0.2), "{:?}", before);
-        // a piece of another net's copper beside the long run of C, near enough that only a neck passes it
+        // a piece of another net's copper beside the long run of C, near enough that only a narrower track would pass it
         let (_, pts) = before.iter().max_by(|a, b| a.1.len().cmp(&b.1.len())).unwrap();
         let (a, b) = pts.windows(2).max_by(|p, q| (p[0].0 - p[1].0).hypot(p[0].1 - p[1].1).partial_cmp(&(q[0].0 - q[1].0).hypot(q[0].1 - q[1].1)).unwrap()).map(|w| (w[0], w[1])).unwrap();
         let len = (b.0 - a.0).hypot(b.1 - a.1);
@@ -112,7 +113,8 @@ mod tests {
         let block = r.f.add_obj(DynObj { kind: Kind::Track, net: other, job: NO_JOB, locked: false, layer: 0, ax: at.0, ay: at.1, bx: at.0, by: at.1, r: 0.05, alive: true });
         r.jobs[j].rough = true;
         r.redraw(true);
-        assert!(r.jobs[j].rough && drawn(&r).iter().any(|t| t.0 < 0.2), "{:?}", drawn(&r));
+        // it is not drawn narrower to pass: it keeps its width, and stays as found until there is room
+        assert!(r.jobs[j].rough && drawn(&r).iter().all(|t| t.0 == 0.2), "{:?}", drawn(&r));
         // the piece is taken away: drawn again, C is as it was before
         r.f.remove_objs(&[block]);
         r.redraw(true);

@@ -51,6 +51,8 @@ pub struct Plan {
     pub not_asked: Vec<String>,
     /// the nets whose tracks are kept to layers: (net, the layers, the stub allowed from a pad on another)
     pub route_on: Vec<(String, Vec<String>, f64)>,
+    /// how far from a pad's copper a net may be drawn narrower than it asks (a stub), when the plan says it
+    pub stub: Option<f64>,
     /// the grid's pitch, when the plan says it
     pub pitch: Option<f64>,
 }
@@ -152,6 +154,7 @@ impl Plan {
         let not_asked = j.get("not_asked").arr().iter().filter_map(|x| x.s().map(|s| s.to_string())).collect();
         let route_on = j.get("route_on").arr().iter().filter_map(|x| Some((x.get("net").s()?.to_string(), x.get("layers").arr().iter().filter_map(|l| l.s().map(|s| s.to_string())).collect(), x.get("stub").f()?))).collect();
         let pitch = j.get("summary").get("pitch").f();
-        Ok(Plan { nets, planes, left_out, not_asked, route_on, pitch })
+        let stub = j.get("stub").f();
+        Ok(Plan { nets, planes, left_out, not_asked, route_on, stub, pitch })
     }
 }

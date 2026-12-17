@@ -24,7 +24,7 @@ fn astar(args: &[&str], plan: bool) -> (i32, String, String) {
 }
 
 #[test]
-fn exit_0_whole_1_open_2_bad_input_3_narrowed() {
+fn exit_0_whole_1_open_2_bad_input_3_a_stub_under_strict() {
     // whole
     let (code, err, plan) = astar(&["route", &fixture("tiny11.json")], true);
     assert_eq!(code, 0, "{}", err);
@@ -37,12 +37,30 @@ fn exit_0_whole_1_open_2_bad_input_3_narrowed() {
     let (code, err, plan) = astar(&[&fixture("every_field.json"), "--skip", "drops"], true);
     assert_eq!(code, 0, "{}", err);
     assert!(plan.contains("\"kind\": \"open\", \"net\": \"GND\""));
-    // a width narrowed: 0 unless --strict, then 3
+    // a stub narrower than its net asks, at a fine-pitch pin: 0 unless --strict, then 3
     let (code, err, plan) = astar(&["route", &fixture("every_field.json")], true);
     assert_eq!(code, 0, "{}", err);
-    assert!(err.contains("drawn narrower") && plan.contains("\"kind\": \"narrowed\", \"net\": \"VCC\""), "{}", err);
+    assert!(err.contains("narrower than asked at a pad, in a stub") && plan.contains("\"kind\": \"stub\", \"net\": \"VCC\""), "{}", err);
     let (code, _, _) = astar(&["route", &fixture("every_field.json"), "--strict"], true);
     assert_eq!(code, 3);
+}
+
+#[test]
+fn a_pinch_is_exit_1_and_is_said_in_words_and_in_the_plan() {
+    // a net that cannot pass at its width is open, never narrowed: the run says where and by how much
+    let (code, err, plan) = astar(&["route", &fixture("gap_pinch.json")], true);
+    assert_eq!(code, 1, "{}", err);
+    assert!(err.contains("astar: pinch: SIG: its 0.3 mm track does not pass at (") && err.contains("on F.Cu, between pad W.1 and pad W.2, on the way to B.1: 0.2 mm fits there, 0.1 mm of room is missing"), "{}", err);
+    let j = astar::json::parse(&plan).unwrap();
+    let p = j.get("pinches").arr();
+    assert_eq!(p.len(), 1, "{}", plan);
+    assert_eq!((p[0].get("net").s(), p[0].get("pad").s(), p[0].get("layer").s()), (Some("SIG"), Some("B.1"), Some("F.Cu")));
+    assert_eq!((p[0].get("asks").f(), p[0].get("fits").f(), p[0].get("missing").f()), (Some(0.3), Some(0.2), Some(0.1)));
+    assert_eq!(j.get("stub").f(), Some(2.5));
+    assert!(plan.contains("\"kind\": \"pinch\", \"net\": \"SIG\""), "{}", plan);
+    // --strict changes nothing: the net is open either way
+    let (code, _, _) = astar(&["route", &fixture("gap_pinch.json"), "--strict"], true);
+    assert_eq!(code, 1);
 }
 
 #[test]

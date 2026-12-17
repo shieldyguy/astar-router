@@ -130,7 +130,7 @@ impl Router {
         }
         // Every new piece clear by the exact shapes. Its width is what fits where it now lies, not what
         // fitted on the nodes it came from: the net's own width where that is clear, else the narrowest,
-        // but never narrower than the search had it (a neck that the grid's path does not need is not
+        // but never narrower than the search had it (a narrowing that the grid's path does not need is not
         // worth a straighter end).
         let (half_nom, half_min) = (self.sc.nets[net as usize].width / 2.0, self.w_min(net) / 2.0);
         let new = out.len() - tail;

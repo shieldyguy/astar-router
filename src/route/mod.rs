@@ -17,6 +17,7 @@ mod old;
 mod probe;
 mod redraw;
 pub(crate) mod solve;
+pub mod stub;
 mod wall;
 
 pub use access::Access;
@@ -150,6 +151,10 @@ pub struct Router {
     pub(crate) settled: bool,
     /// the last connection asked and not found (`solve`): the board itself leaves it no way
     pub(crate) no_way: bool,
+    /// per net: the nodes of its stub pockets, sorted (`stub`); empty for a net that is never narrowed
+    pub(crate) stubs: Vec<Vec<u32>>,
+    /// where nets left open cannot pass at their width (`stub::Pinch`), for the report
+    pub pinches: Vec<stub::Pinch>,
     pub stats: Stats,
     pub(crate) t0: Instant,
 }
@@ -366,8 +371,9 @@ impl Router {
     pub(crate) fn net_clr(&self, net: u16) -> f64 {
         self.sc.rules.clearance.max(self.sc.nets[net as usize].clearance)
     }
-    /// The narrowest a net's track is drawn: its own width or the board's, whichever is less, and down to
-    /// the fab's floor where the scene names one (a neck at a fine-pitch pad; every neck is reported).
+    /// The narrowest a net's track is drawn, which is what a stub at its pad may be (`stub`; every stub is
+    /// reported): its own width or the board's, whichever is less, and down to the fab's floor where the
+    /// scene names one. Everywhere else a net is drawn at its own width.
     pub(crate) fn w_min(&self, net: u16) -> f64 {
         let w = self.sc.nets[net as usize].width.min(self.sc.rules.track);
         match self.sc.rules.floors.track {
@@ -424,19 +430,6 @@ impl Router {
     }
     pub(crate) fn tight(&self) -> exact::Tight<'_> {
         exact::Tight { statics: &self.statics, clr: &self.clr_tab, more: &self.more_tab }
-    }
-    /// May a track of the net at its narrowest go from node a to its neighbour b (x, y) on layer l: clear
-    /// of fixed copper and of other nets' routed copper? By the grid where the grid is sure, else measured.
-    pub(crate) fn step_free(&self, net: u16, l: usize, a: (usize, usize), b: (usize, usize)) -> bool {
-        let (t_low, t_min) = (self.t_low(net), self.t_min(net));
-        let (ca, cb) = (&self.f.cells[self.f.idx(l, a.1, a.0)], &self.f.cells[self.f.idx(l, b.1, b.0)]);
-        let (sb, db) = (crate::field::sdist(cb, net), crate::field::ddist(cb, net));
-        if sb < t_low || db < t_low {
-            return false;
-        }
-        let (pa, pb) = ((self.f.wx(a.0), self.f.wy(a.1)), (self.f.wx(b.0), self.f.wy(b.1)));
-        let half = self.w_min(net) / 2.0;
-        (sb.min(crate::field::sdist(ca, net)) >= t_min || self.tight().fixed(pa, pb, half, net, l)) && (db.min(crate::field::ddist(ca, net)) >= t_min || self.tight().routed(&self.f, pa, pb, half, net, l))
     }
     pub(crate) fn t_min(&self, net: u16) -> Dist {
         let w = self.w_min(net);
@@ -649,8 +642,8 @@ impl Router {
             step[l] = [(orth * m).round() as u32, (diag * m).round() as u32];
         }
         let t45 = (cfg.turn_mm * 1000.0).round() as u32;
-        let mut costs = Costs::new(step, [0, t45, t45 * 4, t45 * 40], cfg.neck_mul.max(1), orth as u64, diag as u64, f.w * f.h);
-        costs.neck_in = (cfg.neck_mm * 1000.0) as u32;
+        let mut costs = Costs::new(step, [0, t45, t45 * 4, t45 * 40], cfg.narrow_mul.max(1), orth as u64, diag as u64, f.w * f.h);
+        costs.narrow_in = (cfg.narrow_mm * 1000.0) as u32;
         costs.exit_price = (cfg.exit_mm * 1000.0) as u32;
         let bshift = ((orth / 2.0).log2().floor().max(0.0)) as u32;
         let search = Search::new(&f, bshift);
@@ -723,6 +716,8 @@ impl Router {
             abandoned: false,
             settled: false,
             no_way: false,
+            stubs: Vec::new(),
+            pinches: Vec::new(),
             stats: Stats { build_s: 0.0, route_s: 0.0, routings: 0, rips: 0, rounds: 0, fences: 0, corners: 0, rounded: 0, search_s: 0.0, lay_s: 0.0, lift_s: 0.0 },
             t0,
         };

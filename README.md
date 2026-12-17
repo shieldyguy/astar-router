@@ -10,7 +10,9 @@ A library and one binary over it, Rust, no dependencies. A scene goes in, a plan
     target/release/astar --passes          the passes of a run, in order; --skip NAME leaves one out
 
 It exits 0 when every net is joined, 1 when nets are open, 2 when the input could not be taken (and says
-why), 3 when a width was narrowed and `--strict` was given. Every run checks the plan it wrote with
+why), 3 when a net is narrower than it asks in a stub at a pad and `--strict` was given. A net is never
+narrowed in the middle of its run: one that cannot pass at its width is left open (exit 1) and the place is
+printed as a pinch. Every run checks the plan it wrote with
 `astar check` before it reports: copper that breaks a rule, or a net called joined that is not, is
 printed and the run exits 4 (a fault in astar, never in the board). It exits 5 when every net is joined
 but KiCad will find fault that astar could not help: a custom rule it did not read that may ask more than
@@ -87,14 +89,29 @@ every run.
    never under the board's least via and hole). Where that does not fit, the smallest via the
    board's own rules allow is laid instead (never under 0.3 mm on a 0.15 mm hole), at a price; the
    plan gives every via its size.
-   A net keeps its width. Where the full width does not fit, the net may be drawn narrower, down to
-   the fab's narrowest track, but a neck costs 4 mm of track to begin and four times the step along it,
-   so the net goes round whatever is in its way unless the way round is longer than that. A neck is as
-   wide as there is room for: while the nets are finding their ways it is drawn at its narrowest (what
-   it does not take, another net may need), and once they have (9), each narrowed stretch is widened
-   to the most that is clear of what stands beside it, measured exactly, to a hundredth of a
-   millimetre. So a 1.5 mm rail that must pass a 0.8 mm gap is 0.5 mm there, not the fab's 0.127.
-   Every neck is in the plan's notes.
+   A net keeps its width (`src/route/stub.rs`): its track is one width, the width asked, along its
+   whole run, and is never narrowed in the middle of it. It may be narrower, down to the fab's
+   narrowest track, only in a stub at a pad of its own:
+   - where: in the pocket of the pad, the board that is too tight for the full width and is reached
+     from the pad's own copper through such board alone (breaks of up to 0.3 mm bridged), no further
+     than `--stub` (2.5 mm) from the pad. A pin between its neighbours and the way out of a pin field
+     are pockets; a gap between two other parts is not, however near a pad it lies;
+   - how: the narrow stretch stands on the pad's copper at one end (or on a stub already there) and is
+     one stretch: once at its width the net stays at it until it is in the pocket of the pad it ends on;
+   - against what: the fixed board only (pads, holes, keep-outs, the edge, copper the board came with).
+     A net is never narrowed to pass another net's routed copper; the nets negotiate at full width.
+   A stub costs 4 mm of track to begin and four times the step along it, so a net takes one only where
+   the way round is longer than that. It is as wide as there is room for: while the nets are finding
+   their ways it is drawn at its narrowest, and once they have (9) it is widened to the most that is
+   clear of what stands beside it, measured exactly, to a hundredth of a millimetre. Every stub is in
+   the plan's notes (`stub`), and `astar check` holds the plan to the rule (`width`).
+   A net that cannot pass at its width is not squeezed. It is left open, and where the board itself
+   leaves no way to a pad the tightest place on the best way to it is named as a pinch, on stderr and
+   in the plan's `pinches`: the net, the pad, the place, the layer, the width asked, the width that
+   fits there, the room missing and the two things it lies between:
+   `astar: pinch: SIG: its 0.3 mm track does not pass at (5.90, 4.00) on F.Cu, between pad W.1 and
+   pad W.2, on the way to B.1: 0.2 mm fits there, 0.1 mm of room is missing`. That is a matter for the
+   placement: move a part by the room missing, or give the net a width that fits.
 7. **Negotiation.** The first pass may cross other nets at a price. Each round re-routes the nets that
    clash, with the price of a crossing and the wear of each contested node going up, until nothing clashes
    or the same nets have come up to route again for the seventh time (the same set every round, or two
@@ -147,7 +164,7 @@ every run.
    through other nets' copper, the nets it runs through are noted with the place, and the board is
    put back as it was (`Router::blame`): `the nearest way runs through NRST at (24.10, 18.30)`.
 9. **Redrawing** (`src/route/redraw.rs`). How a path is drawn depends on what stood beside it when it
-   was laid: a stretch narrowed, an end laid as found, a whole path kept as the search found it because
+   was laid: a stub at its narrowest, an end laid as found, a whole path kept as the search found it because
    it ran through another net's copper (wiggles and all). That is often copper since lifted. So once
    the rounds are over, before the mending and again after it, every net drawn with such a concession
    is pulled tight and drawn again from its paths, against the board as it stands; the joints of its

@@ -26,7 +26,7 @@ pub struct Stats {
 /// A report entry (docs/hooks.md, "Report entry"): something the run has to say about a net or a place.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
-    /// what it is about: "open", "narrowed", "choice", "unused", or a track's own
+    /// what it is about: "open", "pinch", "stub", "choice", "unused", or a track's own
     pub kind: &'static str,
     /// the net it is about; 0: none
     pub net: u16,
@@ -59,7 +59,8 @@ impl Router {
         self.notes.push(Note { kind, net, at, detail });
     }
 
-    /// What the end of a run says by itself: the nets left open and the widths narrowed.
+    /// What the end of a run says by itself: the nets left open, where one cannot pass at its width,
+    /// and the stubs drawn narrower than their nets ask.
     pub(crate) fn close_report(&mut self) {
         // vias laid at the board's least size where the net's own did not fit
         let (small, all): (usize, usize) = (self.jobs.iter().map(|j| j.small.len()).sum(), self.jobs.iter().map(|j| j.vias.len()).sum());
@@ -201,7 +202,20 @@ impl Router {
             walled.dedup();
             crowded.dedup();
             let mut why = String::new();
-            if !walled.is_empty() {
+            // a net that cannot pass at its width is not squeezed through: where, and how much room is
+            // missing (`stub::Pinch`), for each pad the board itself leaves no way to, a place once
+            let mut pinched: Vec<crate::route::stub::Pinch> = Vec::new();
+            let shut: Vec<usize> = of_net().flat_map(|j| j.open.iter().filter(move |p| j.walled.contains(p))).copied().collect();
+            for &p in shut.iter().take(6) {
+                if let Some(q) = self.pinch_of(p) {
+                    if !pinched.iter().any(|o| o.at == q.at && o.layer == q.layer) {
+                        pinched.push(q);
+                    }
+                }
+            }
+            if let (false, Some(q)) = (walled.is_empty(), pinched.first()) {
+                why += &format!("; the board itself leaves no way to {} at the net's width: {}, whatever the other nets do", walled.join(", "), self.pinch_said(q));
+            } else if !walled.is_empty() {
                 // (named where the flood round the pad says what stopped it)
                 let by = if wall.is_empty() {
                     "what stays round it (pads, an edge, a keep-out, copper the board came with) shuts it in".to_string()
@@ -219,8 +233,14 @@ impl Router {
                 }
             }
             self.note("open", n, at, format!("{} of {} pads joined{}", got, all, why));
+            for q in pinched {
+                let said = self.pinch_said(&q);
+                self.note("pinch", n, Some(q.at), said);
+                self.pinches.push(q);
+            }
         }
-        // a wide net drawn narrower than it asks, where its full width did not fit
+        // the stubs: a net drawn narrower than it asks at its pads, where its full width did not fit
+        // (`route::stub`; nowhere else is a net narrowed)
         for ni in 1..self.sc.nets.len() {
             let want = self.sc.nets[ni].width;
             let (mut k, mut mm, mut at, mut least) = (0, 0.0, None, want);
@@ -233,7 +253,7 @@ impl Router {
                 }
             }
             if k > 0 {
-                self.note("narrowed", ni as u16, at, format!("{} stretches, {:.1} mm, down to {} mm where the net asks {} mm", k, mm, crate::json::num(least), crate::json::num(want)));
+                self.note("stub", ni as u16, at, format!("{} {} at its pads, {:.1} mm, down to {} mm where the net asks {} mm; the rest of the net is at its width", k, if k == 1 { "stub" } else { "stubs" }, mm, crate::json::num(least), crate::json::num(want)));
             }
         }
     }

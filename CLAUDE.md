@@ -21,9 +21,12 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   net that is not yet joined, keeps copper the board already has, and writes OUT with the project files
   copied beside it. A few seconds at most on the boards it is used for.
 - Exit 0 every net joined, 1 nets open (`astar: open: NET: why` lines say which), 2 the input could not
-  be read, 3 a width narrowed under `--strict`, 4 astar's own check found fault with its plan, 5 every net
+  be read, 3 a stub at a pad narrower than its net asks, under `--strict`, 4 astar's own check found fault with its plan, 5 every net
   joined but KiCad will find fault astar could not help: a custom rule it did not read that may ask more
   than it kept (`astar: NOT HELD TO: ...`), a short the board came with (`astar: SHORT: ...`).
+- A net is one width along its run, narrower only in a stub at a pad (README, how it works, 6). A net that
+  cannot pass at its width is open, never narrowed: `astar: pinch: NET: ...` says where, on which layer,
+  what width fits there and how much room is missing, and the plan's `pinches` carries the same. Move parts.
 - The folder OUT goes in must exist already (exit 2 says so). Write OUT somewhere new, not over IN.
 - `astar` with no arguments is the usage; `astar --passes` the passes in order.
 - **Refill and judge before you believe it.** astar does not fill zones: a plane it pours has no fill in

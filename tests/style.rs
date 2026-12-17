@@ -1,4 +1,5 @@
-//! How copper is drawn: a net keeps its width unless it has to give it up, and a long pad is left by an end.
+//! How copper is drawn: a net keeps its width (narrower only in a stub at a pad; where it cannot pass it is
+//! left open and the pinch is said), and a long pad is left by an end.
 
 use astar::{route, Cfg, Scene};
 
@@ -25,30 +26,131 @@ fn tracks(plan: &str) -> Vec<(String, f64, Vec<(f64, f64)>)> {
 }
 
 #[test]
-fn a_net_goes_round_rather_than_neck() {
-    let routed = route(Scene::load(&fixture("neck_round.json")).unwrap(), &Cfg::default()).unwrap();
+fn a_net_goes_round_a_gap_too_tight_for_it() {
+    let routed = route(Scene::load(&fixture("gap_round.json")).unwrap(), &Cfg::default()).unwrap();
     assert!(routed.open_nets().is_empty());
     let plan = routed.plan();
-    // the gap in the wall is straight ahead and a neck would fit through it: the net goes round the wall
+    // the gap in the wall is straight ahead and a narrower track would fit through it: the net goes
+    // round the wall, at its width all the way
     let t = tracks(&plan);
     assert!(t.iter().all(|t| (t.1 - 0.3).abs() < 1e-9), "{:?}", t);
     assert!(t.iter().any(|t| t.2.iter().any(|p| p.1 > 5.6)), "{:?}", t);
     assert_eq!(routed.exit_code(true), astar::exit::WHOLE);
 }
 
+/// The plan's pinches: (net, pad, x, y, layer, asks, fits, missing, between).
+#[allow(clippy::type_complexity)]
+fn pinches(plan: &str) -> Vec<(String, String, f64, f64, String, f64, f64, f64, Vec<String>)> {
+    let plan = astar::json::parse(plan).unwrap();
+    let s = |j: &astar::json::J| j.s().unwrap().to_string();
+    plan.get("pinches")
+        .arr()
+        .iter()
+        .map(|q| {
+            let at = q.get("at").arr();
+            (s(q.get("net")), s(q.get("pad")), at[0].f().unwrap(), at[1].f().unwrap(), s(q.get("layer")), q.get("asks").f().unwrap(), q.get("fits").f().unwrap(), q.get("missing").f().unwrap(), q.get("between").arr().iter().map(s).collect())
+        })
+        .collect()
+}
+
 #[test]
-fn a_net_necks_where_nothing_else_joins_it() {
-    let routed = route(Scene::load(&fixture("neck_must.json")).unwrap(), &Cfg::default()).unwrap();
+fn a_net_that_cannot_pass_at_its_width_is_left_open_and_the_pinch_is_said() {
+    // the wall from edge to edge on both layers: the 0.5 mm gap is the only way, and a 0.2 mm track
+    // would pass it (the fab's floor is 0.127). The net asks 0.3: it is not narrowed to get through
+    let routed = route(Scene::load(&fixture("gap_pinch.json")).unwrap(), &Cfg::default()).unwrap();
+    assert_eq!(routed.open_nets().len(), 1);
+    assert_eq!(routed.exit_code(false), astar::exit::OPEN);
+    let plan = routed.plan();
+    assert!(tracks(&plan).is_empty(), "{}", plan);
+    // where, on which layer, what fits there and how much room is missing: in the gap (x 5.7 to 6.3,
+    // y 4), 0.5 mm less the clearance of 0.15 on both sides
+    let p = pinches(&plan);
+    assert_eq!(p.len(), 1, "{}", plan);
+    let (net, pad, x, y, layer, asks, fits, missing, between) = p[0].clone();
+    assert_eq!((net.as_str(), pad.as_str(), layer.as_str()), ("SIG", "B.1", "F.Cu"));
+    assert!((5.7..=6.3).contains(&x) && (y - 4.0).abs() < 1e-9, "{:?}", p);
+    assert!((asks - 0.3).abs() < 1e-9 && (fits - 0.2).abs() < 1e-9 && (missing - 0.1).abs() < 1e-9, "{:?}", p);
+    assert_eq!(between, ["pad W.1", "pad W.2"]);
+    // the note says the same in words, and the open net's own note carries it
+    let notes = astar::json::parse(&plan).unwrap();
+    let said = |kind: &str| notes.get("notes").arr().iter().find(|n| n.get("kind").s() == Some(kind)).map(|n| n.get("detail").s().unwrap().to_string()).unwrap_or_default();
+    assert!(said("pinch").contains("its 0.3 mm track does not pass at") && said("pinch").contains("on F.Cu, between pad W.1 and pad W.2") && said("pinch").contains("0.2 mm fits there, 0.1 mm of room is missing"), "{}", said("pinch"));
+    assert!(said("open").contains("at the net's width") && said("open").contains("0.1 mm of room is missing"), "{}", said("open"));
+    assert!(routed.lines(false).iter().any(|l| l.starts_with("astar: pinch: SIG: its 0.3 mm track does not pass at")));
+    // at the gap's width the same board routes whole, at one width
+    let mut thin = Scene::load(&fixture("gap_pinch.json")).unwrap();
+    thin.rules.track = 0.2;
+    for n in thin.nets.iter_mut() {
+        n.width = 0.2;
+    }
+    let routed = route(thin, &Cfg::default()).unwrap();
     assert!(routed.open_nets().is_empty());
-    let t = tracks(&routed.plan());
-    // through the gap as wide as the gap leaves (0.5 mm between the walls, less the clearance of 0.15 on
-    // both sides: 0.2, where the fab's floor is 0.127), and at its own width on both sides of it
-    let neck: Vec<_> = t.iter().filter(|t| t.1 < 0.3 - 1e-9).collect();
-    assert_eq!(neck.len(), 1, "{:?}", t);
-    assert!((neck[0].1 - 0.2).abs() < 1e-9, "{:?}", neck);
-    assert!(neck[0].2.iter().all(|p| (p.0 - 6.0).abs() < 1.0), "{:?}", neck);
-    assert_eq!(t.iter().filter(|t| (t.1 - 0.3).abs() < 1e-9).count(), 2, "{:?}", t);
-    assert_eq!(routed.exit_code(true), astar::exit::NARROWED);
+    let plan = routed.plan();
+    assert!(tracks(&plan).iter().all(|t| (t.1 - 0.2).abs() < 1e-9) && pinches(&plan).is_empty(), "{}", plan);
+}
+
+/// How far a point is from a rectangle given by its corners.
+fn off(p: (f64, f64), r: (f64, f64, f64, f64)) -> f64 {
+    let (dx, dy) = ((r.0 - p.0).max(p.0 - r.2).max(0.0), (r.1 - p.1).max(p.1 - r.3).max(0.0));
+    dx.hypot(dy)
+}
+
+#[test]
+fn a_fine_pitch_pin_is_left_by_a_stub_and_the_run_keeps_its_width() {
+    // PWR asks 0.5 mm; its pin, U.2, is 0.3 mm wide between two others at 0.5 mm pitch, where 0.5 mm does
+    // not fit. It leaves the pin narrow and is at its width from where the pins end to its other pad
+    let routed = route(Scene::load(&fixture("stub_pin.json")).unwrap(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let plan = routed.plan();
+    let t: Vec<_> = tracks(&plan).into_iter().filter(|t| t.0 == "PWR").collect();
+    let (narrow, full): (Vec<_>, Vec<_>) = t.iter().partition(|t| t.1 < 0.5 - 1e-9);
+    // one stub, and it stands on the pin (x 3.5 to 4.5, y 3.85 to 4.15)
+    assert_eq!(narrow.len(), 1, "{:?}", t);
+    let pin = (3.5, 3.85, 4.5, 4.15);
+    assert!(off(narrow[0].2[0], pin) < 1e-6 || off(*narrow[0].2.last().unwrap(), pin) < 1e-6, "{:?}", narrow);
+    // no part of it further from the pin than a stub reaches
+    let reach = Cfg::default().stub_mm;
+    assert!(narrow[0].2.iter().all(|&p| off(p, pin) <= reach), "{:?}", narrow);
+    // the rest is at the net's width, and it is most of the way: the pads are 6 mm apart
+    let len = |t: &&(String, f64, Vec<(f64, f64)>)| t.2.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f64>();
+    assert!(full.iter().all(|t| (t.1 - 0.5).abs() < 1e-9) && full.iter().map(len).sum::<f64>() > 4.0, "{:?}", t);
+    assert!(narrow.iter().map(len).sum::<f64>() < reach, "{:?}", narrow);
+    // it is said as a stub, and counts under --strict
+    let notes = astar::json::parse(&plan).unwrap();
+    assert!(notes.get("notes").arr().iter().any(|n| n.get("kind").s() == Some("stub") && n.get("net").s() == Some("PWR") && n.get("detail").s().unwrap().starts_with("1 stub at its pads")), "{}", plan);
+    assert!(pinches(&plan).is_empty());
+    assert_eq!((routed.exit_code(false), routed.exit_code(true)), (astar::exit::WHOLE, astar::exit::NARROWED));
+}
+
+#[test]
+fn a_gap_near_a_pad_is_no_stub() {
+    // the wall and its gap 1.4 mm from pad A: nearer than a stub reaches (2.5 mm), but the board between
+    // the pad and the gap is open, so a narrow piece there would be a narrowing in the middle of the
+    // run. The net is left open and the gap is the pinch
+    let routed = route(Scene::load(&fixture("gap_near.json")).unwrap(), &Cfg::default()).unwrap();
+    assert_eq!(routed.open_nets().len(), 1);
+    let plan = routed.plan();
+    assert!(tracks(&plan).is_empty(), "{}", plan);
+    let p = pinches(&plan);
+    assert_eq!(p.len(), 1, "{}", plan);
+    assert!((3.7..=4.3).contains(&p[0].2) && (p[0].3 - 4.0).abs() < 1e-9 && (p[0].7 - 0.1).abs() < 1e-9, "{:?}", p);
+}
+
+#[test]
+fn every_narrow_track_of_a_routed_board_is_a_stub_at_a_pad() {
+    // the fixture with every field: four of its nets leave a fine-pitch pin. Whatever is narrower than
+    // its net asks is a stub at a pad of that net: astar's own check, which measures it apart from the
+    // router, finds no width to name
+    let text = std::fs::read_to_string(fixture("every_field.json")).unwrap();
+    let sc = Scene::parse(&text).unwrap();
+    let routed = route(sc.clone(), &Cfg::default()).unwrap();
+    let plan = routed.plan();
+    let narrow = tracks(&plan).iter().filter(|t| t.1 < sc.nets.iter().find(|n| n.name == t.0).unwrap().width - 1e-9).count();
+    assert!(narrow > 0, "{}", plan);
+    let planes = astar::check::scene_planes(&astar::json::parse(&text).unwrap(), &sc);
+    let read = astar::check::plan::Plan::from_json(&astar::json::parse(&plan).unwrap()).unwrap();
+    let r = astar::check::check(&sc, &read, &planes);
+    assert!(r.findings.iter().all(|f| f.kind != "width"), "{:?}", r.findings);
 }
 
 #[test]
@@ -121,7 +223,7 @@ fn a_track_ends_on_its_pads_line_whatever_the_grid() {
     assert!(routed.open_nets().is_empty());
     let plan = routed.plan();
     let notes = astar::json::parse(&plan).unwrap();
-    assert!(notes.get("notes").arr().iter().all(|n| !matches!(n.get("kind").s(), Some("ends") | Some("narrowed"))), "{}", plan);
+    assert!(notes.get("notes").arr().iter().all(|n| !matches!(n.get("kind").s(), Some("ends") | Some("stub") | Some("pinch"))), "{}", plan);
     let pins = [("A", 6.03, 3.0), ("B", 6.53, 3.0), ("C", 7.03, 3.0), ("D", 6.07, 9.0), ("E", 6.57, 9.0), ("F", 7.07, 9.0)];
     let t = tracks(&plan);
     for (net, x, y) in pins {

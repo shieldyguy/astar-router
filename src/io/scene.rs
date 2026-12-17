@@ -307,7 +307,7 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
     }
     {
         let mut f = Vec::new();
-        // the narrowest track the board allows: a neck at a fine-pitch pad may go down to it. A board that
+        // the narrowest track the board allows: a stub at a fine-pitch pad may go down to it. A board that
         // names none has KiCad's own default, 0.2 mm, which is what its DRC will hold the tracks to
         opt(&mut f, "track", Some(pro.min_track).filter(|v| *v > 0.0));
         if pro.found_pro {

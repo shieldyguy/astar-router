@@ -1,7 +1,6 @@
 //! One connection asked of the search.
 
 use super::Router;
-use crate::field::sdist;
 use crate::search::{Outcome, Query, DX, DY};
 use std::time::Instant;
 
@@ -41,7 +40,13 @@ impl Router {
                 // (no way that touches nothing: the other nets' doing, as far as this search knows)
                 return None;
             }
-            last = self.search_for(ask, insist);
+            last = self.search_for(ask, insist, true);
+            // (the search keeps one way to a node, and a way found later can leave a narrow stretch
+            // that began in the open without its end on the net's copper: then the way is found again
+            // with no stub at all)
+            if matches!(&last, Outcome::Found(path, _, _) if !self.stubs_ok(ask.net, path)) {
+                last = self.search_for(ask, insist, false);
+            }
             if let Outcome::Found(path, _, may_clash) = last {
                 return Some((path, may_clash));
             }
@@ -52,7 +57,7 @@ impl Router {
         None
     }
 
-    fn search_for(&mut self, ask: &Ask, insist: bool) -> Outcome {
+    fn search_for(&mut self, ask: &Ask, insist: bool, stubs: bool) -> Outcome {
         let net = ask.net;
         let kind = self.kind_of[net as usize] as usize;
         let price = if insist { 1.0 } else { self.pressure };
@@ -66,6 +71,10 @@ impl Router {
             tight: &tight,
             shun: &self.shun,
             t_nom: self.t_nom(net),
+            held: self.wide(net),
+            t_low_nom: self.t_low_nom(net),
+            half_nom: self.sc.nets[net as usize].width / 2.0,
+            stub: if stubs { self.stubs.get(net as usize).map_or(&[][..], |z| &z[..]) } else { &[] },
             t_via: self.t_via_of(net),
             t_via_fixed: if self.t_via_of(net) > self.kinds[kind].t { self.t_via_of(net) } else { 0 },
             t_via_s: if self.kinds[kind].small { self.t_via_s } else { 0 },
@@ -137,8 +146,9 @@ impl Router {
         let f = &self.f;
         let (w, h, nl, per) = (f.w, f.h, f.nl, f.w * f.h);
         let net = ask.net;
-        // (every node a search may stand on: down to where the grid is sure there is no room)
-        let t = self.t_low(net);
+        // (every node a search may stand on: down to where the grid is sure there is no room, for the
+        // net's own width, and for its narrowest where a stub may be)
+        let (wide, t_low, t_low_nom) = (self.wide(net), self.t_low(net), self.t_low_nom(net));
         let (sites, small) = self.sites_of(ask);
         let small_too = self.t_via_s != 0 && self.kind(net).small && self.t_via_of(net) == self.kind(net).t;
         let site = |k: usize| sites[k >> 6] & (1 << (k & 63)) != 0 || (small_too && small.get(k >> 6).map_or(false, |m| m & (1 << (k & 63)) != 0));
@@ -167,7 +177,7 @@ impl Router {
             if self.costs.step[l][0] != 0 {
                 for nd in 0..8 {
                     let n = l * per + ((y as i32 + DY[nd]) as usize) * w + (x as i32 + DX[nd]) as usize;
-                    if seen[n >> 6] & (1 << (n & 63)) == 0 && sdist(&f.cells[n], net) >= t && !off(n) {
+                    if seen[n >> 6] & (1 << (n & 63)) == 0 && self.may_stand(net, wide, t_low, t_low_nom, n) && !off(n) {
                         seen[n >> 6] |= 1 << (n & 63);
                         todo.push(n);
                     }

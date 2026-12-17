@@ -230,3 +230,40 @@ fn the_kept_plans() {
     }
     assert!(n >= 2, "no kept plans in {}", dir);
 }
+
+/// A track of the given width through these points.
+fn track_of(width: f64, pts: &[(f64, f64)]) -> String {
+    track("F.Cu", pts).replace("\"width\": 0.2", &format!("\"width\": {}", width))
+}
+
+#[test]
+fn a_net_narrower_than_it_asks_away_from_its_pads_is_named() {
+    // B asks 0.4 mm. The plan says a stub reaches 2.5 mm from a pad
+    let wide = ", \"width\": 0.4";
+    let rest = ", \"stub\": 2.5";
+    let others = || [net("A", &[track("F.Cu", A)], &[]), g()];
+    let with = |b: String| {
+        let [a, g] = others();
+        run_with(wide, &[a, b, g], rest)
+    };
+    // narrow at both pads and at its width between: stubs, and clean
+    let stubs = [track_of(0.2, &[(2.0, 6.0), (4.0, 6.0)]), track_of(0.4, &[(4.0, 6.0), (16.0, 6.0)]), track_of(0.2, &[(16.0, 6.0), (18.0, 6.0)])];
+    let r = with(net("B", &stubs, &[]));
+    assert!(r.clean(), "{}", said(&r));
+    // at its width from the pads and narrow in the middle of the run: a width, with the net, the layer and
+    // the place furthest from a pad
+    let neck = [track_of(0.4, &[(2.0, 6.0), (9.0, 6.0)]), track_of(0.2, &[(9.0, 6.0), (11.0, 6.0)]), track_of(0.4, &[(11.0, 6.0), (18.0, 6.0)])];
+    let r = with(net("B", &neck, &[]));
+    assert_eq!(kinds(&r), ["width"], "{}", said(&r));
+    let f = &r.findings[0];
+    assert!(f.net == "B" && f.layer == "F.Cu" && f.detail.contains("the net asks 0.4 mm") && f.detail.contains("within 2.5 mm of a pad"), "{}", said(&r));
+    let at = f.at.unwrap();
+    assert!((9.0..=11.0).contains(&at.0) && (at.1 - 6.0).abs() < 1e-9, "{:?}", at);
+    // narrow all the way is no stub either
+    let r = with(net("B", &[track_of(0.2, B)], &[]));
+    assert_eq!(kinds(&r), ["width"], "{}", said(&r));
+    // a plan that names no stub reach is not held to one (a plan another router wrote)
+    let [a, g] = others();
+    let r = run_with(wide, &[a, net("B", &neck, &[]), g], "");
+    assert!(r.clean(), "{}", said(&r));
+}
