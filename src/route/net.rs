@@ -135,7 +135,8 @@ impl Router {
             }
         }
         // an exposed pad of a net with no plane to drop to takes a via in itself, and the net leaves it
-        // from that via on the other layers
+        // from that via on the other layers; one that old copper takes to the other layers already (its
+        // thermal vias, laid before the route) takes none, as a plane's pad does (`old_reaches_plane`)
         let mut pad_via: Vec<Option<(u16, u16)>> = vec![None; n];
         for i in 0..n {
             let p = pads[i];
@@ -144,6 +145,9 @@ impl Router {
             }
             let l = self.pad_layers(p)[0];
             let Some(&ol) = self.routable.iter().find(|&&ll| ll != l) else { continue };
+            if self.old.of_pad.get(&p).map_or(false, |&k| self.old.isles[k].layers & (1 << ol) != 0) {
+                continue;
+            }
             if let Some((x, y)) = self.via_site_in_pad(net, p) {
                 self.commit(j, &[(l as u8, y as u16, x as u16), (ol as u8, y as u16, x as u16)], Some(p), None);
                 pad_via[i] = Some((x as u16, y as u16));

@@ -138,3 +138,49 @@ fn a_short_the_board_came_with_is_said_and_the_run_is_not_whole() {
     assert_eq!(code, astar::exit::UNSURE);
     assert!(shorts.len() == 1 && shorts[0].contains("RB.1 lies on copper of A"), "{:?}", shorts);
 }
+
+/// An exposed pad whose thermal vias stand on the board already (`pcb thermal`, before the route) is down
+/// to its pour on the other side: it gets no via of its own, as a plane's pad gets none. The scene: 20 x 10
+/// mm, two layers, GND poured on the back; U1's 2.8 mm exposed pad at (10, 5) on GND inside a ring of its
+/// part's pins, four vias of GND in it, and a GND pad at (3, 5) on the front.
+#[test]
+fn an_exposed_pad_old_vias_take_down_to_an_outer_pour_gets_no_via_of_its_own() {
+    let pad = |r: &str, num: &str, net: &str, x: f64, y: f64, w: f64, h: f64| {
+        let net = if net.is_empty() { String::new() } else { format!(r#", "net": "{net}""#) };
+        let (x0, y0, x1, y1) = (x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0);
+        format!(
+            r#"{{"ref": "{r}", "num": "{num}", "at": [{x}, {y}], "fp": [10, 5], "size": [{w}, {h}], "tht": false, "shape": {{"poly": [[{x0}, {y0}], [{x1}, {y0}], [{x1}, {y1}], [{x0}, {y1}]], "r": 0}}{net}}}"#
+        )
+    };
+    let pads = [
+        pad("U1", "29", "GND", 10.0, 5.0, 2.8, 2.8),
+        pad("U1", "1", "", 7.9, 5.0, 0.8, 0.25),
+        pad("U1", "8", "", 10.0, 7.1, 0.25, 0.8),
+        pad("U1", "15", "", 12.1, 5.0, 0.8, 0.25),
+        pad("U1", "22", "", 10.0, 2.9, 0.25, 0.8),
+        pad("C1", "2", "GND", 3.0, 5.0, 0.6, 0.6),
+    ];
+    let vias: Vec<String> = [(9.4, 4.4), (10.6, 4.4), (9.4, 5.6), (10.6, 5.6)]
+        .iter()
+        .map(|(x, y)| format!(r#"{{"net": "GND", "at": [{x}, {y}], "size": 0.6, "drill": 0.3}}"#))
+        .collect();
+    let text = format!(
+        r#"{{"version": 2, "units": "mm", "source": {{"name": "thermal"}}, "stack": {{"copper": ["F.Cu", "B.Cu"], "planes": []}},
+        "outline": [{{"line": [0, 0, 20, 0]}}, {{"line": [20, 0, 20, 10]}}, {{"line": [20, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+        "rules": {{"track": 0.2, "clearance": 0.15, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25, "hole_to_hole": 0.25}},
+        "nets": [{{"name": "GND", "role": "ground"}}],
+        "pads": [{}],
+        "copper": {{"tracks": [], "vias": [{}], "zones": [{{"net": "GND", "layer": "B.Cu", "outline": [[0.3, 0.3], [19.7, 0.3], [19.7, 9.7], [0.3, 9.7]], "clearance": 0.2, "min_width": 0.2, "pads": "solid"}}]}}}}"#,
+        pads.join(", "),
+        vias.join(", ")
+    );
+    let j = astar::json::parse(&text).unwrap();
+    let routed = route(Scene::from_json(&j).unwrap(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let plan = astar::json::parse(&routed.plan()).unwrap();
+    let n = plan.get("nets").arr().iter().find(|n| n.get("name").s() == Some("GND")).unwrap();
+    let at: Vec<Vec<f64>> = n.get("vias").arr().iter().map(|v| v.get("at").nums()).collect();
+    // C1 goes down by a via beside itself; none of GND's new vias is in U1's exposed pad
+    assert!(at.iter().all(|v| (v[0] - 10.0).abs() > 1.4 || (v[1] - 5.0).abs() > 1.4), "{:?}", at);
+    assert_eq!(at.len(), 1, "{:?}", at);
+}
