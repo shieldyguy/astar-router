@@ -1,9 +1,11 @@
 //! Exits: a pad is left by its front or its back.
 
 use super::{Pass, Step};
+use crate::field::sdist;
 use crate::geom::{hypot, Shape};
+use crate::route::access::Access;
 use crate::route::Router;
-use crate::search::{DX, DY};
+use crate::search::{DX, DY, LEVEL};
 use std::collections::HashMap;
 
 pub const PASS: Pass = Pass {
@@ -24,8 +26,14 @@ impl Router {
     /// among the part's pads: a pin on a chip's side and a pad in a connector's row have; a square pad,
     /// a tab that lies across its part, and the two pads of a wide capacitor (longer across the part than
     /// along it) have not. A pad with a fence has its way out already; a through-hole pad has no front.
-    /// A search that aims at such a pad aims at the whole of its middle line (`exit_box`), so that the
-    /// way in by an end is weighed fairly against the way in by the side.
+    /// Such a pad is stood on in three places: its centre, and the last node at each end of its middle
+    /// line where a track of its net may stand (`Access::mid`). A track that starts or ends on an end
+    /// node goes on to the centre down the middle, in the pad's own copper (`route::lay`), and a search
+    /// is aimed at whichever of the three is nearest where it starts: one point, so a greedy search has
+    /// no flat stretch of estimate to put its last bend off along and come in by the far end. A path
+    /// ends on an end node along the pad or at 45 degrees, never square on (`Costs::lands`), and inside
+    /// the pad's copper it runs down the middle or straight across, with no bend (`Costs::axis`): a
+    /// track crosses the side only at the centre, straight to it.
     pub(crate) fn build_exits(&mut self) {
         let pitch = self.f.pitch;
         let mut of: HashMap<&str, Vec<usize>> = HashMap::new();
@@ -33,7 +41,11 @@ impl Router {
             of.entry(p.ref_.as_str()).or_default().push(pi);
         }
         let mut exits: HashMap<u32, u8> = HashMap::new();
-        let mut boxes: HashMap<usize, (i32, i32, i32, i32)> = HashMap::new();
+        // the nodes down a pad's middle where a track of its net may stand, with how far along from the
+        // centre each is: the outermost at each end are kept
+        let mut starts: Vec<(usize, u16, u16, (f64, f64), bool, f64, u32, u8)> = Vec::new();
+        let mut lands: HashMap<u32, u8> = HashMap::new();
+        let mut axis: HashMap<u32, u8> = HashMap::new();
         for (pi, pad) in self.sc.pads.iter().enumerate() {
             if pad.net == 0 || pad.tht || self.sc.nets[pad.net as usize].pads.len() < 2 || self.acc[pi].iter().any(|a| a.via.is_some()) {
                 continue;
@@ -87,6 +99,8 @@ impl Router {
             // down the middle: the grid line nearest the pad's centre line, and on a broad pad its middle half
             let band = if half_across >= 0.6 { half_across * 0.5 } else { pitch * 0.5 + 1e-6 };
             let l = if pad.back { self.f.nl - 1 } else { 0 };
+            // how far along the pad each node stands that a track may end on at its centre
+            let centre: Vec<f64> = self.acc[pi].iter().map(|a| (self.f.wx(a.x as usize) - pad.x) * ax + (self.f.wy(a.y as usize) - pad.y) * ay).collect();
             let b = pad.shape.bbox();
             let ((x0, y0), (x1, y1)) = (self.f.node_near(b.0, b.1), self.f.node_near(b.2, b.3));
             for y in y0..=y1 {
@@ -99,15 +113,42 @@ impl Router {
                     }
                     let off = (-(px - pad.x) * ay + (py - pad.y) * ax).abs();
                     *exits.entry(ci as u32).or_insert(0) |= if off <= band { mask } else { 0 };
+                    let t = (px - pad.x) * ax + (py - pad.y) * ay;
+                    let level = centre.iter().any(|&c| (t - c).abs() < pitch * 0.25);
+                    axis.entry(ci as u32).or_insert(h as u8 | if level { LEVEL } else { 0 });
                     if off <= band {
-                        let (x, y) = (x as i32, y as i32);
-                        let b = boxes.entry(pi).or_insert((x, y, x, y));
-                        *b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+                        // (half a node inside the copper, so that the track's end is in it as KiCad counts; and
+                        // only where the net's narrowest track is no wider than the pad, so that the piece
+                        // down the middle stays in the pad's own copper)
+                        let w_low = self.w_min(pad.net);
+                        if w_low <= 2.0 * half_across + 1e-9 && pad.shape.depth(px, py) >= pitch * 0.5 && sdist(c, pad.net) >= self.t_min(pad.net) && !self.acc[pi].iter().any(|a| a.x as usize == x && a.y as usize == y) {
+                            let t = (px - pad.x) * ax + (py - pad.y) * ay;
+                            if t.abs() > 1e-6 {
+                                let full = self.sc.nets[pad.net as usize].width <= 2.0 * half_across + 1e-9;
+                                starts.push((pi, x as u16, y as u16, (pad.x + t * ax, pad.y + t * ay), full, t, ci as u32, if t > 0.0 { ((h + 4) & 7) as u8 } else { h as u8 }));
+                            }
+                        }
                     }
                 }
             }
         }
         self.costs.exits = exits;
-        self.exit_box = boxes;
+        let mut far: HashMap<(usize, bool), f64> = HashMap::new();
+        for s in &starts {
+            let e = far.entry((s.0, s.5 > 0.0)).or_insert(0.0);
+            *e = e.max(s.5.abs());
+        }
+        for (pi, x, y, mid, full, t, ci, back) in starts {
+            if t.abs() >= far[&(pi, t > 0.0)] - 1e-6 {
+                lands.insert(ci, back);
+                self.acc[pi].push(Access { x, y, via: None, wide: full, mid: Some(mid) });
+            }
+        }
+        self.costs.lands = lands;
+        self.costs.in_pad = vec![0; self.f.cells.len() / 64 + 1];
+        for &ci in axis.keys() {
+            self.costs.in_pad[ci as usize >> 6] |= 1 << (ci & 63);
+        }
+        self.costs.axis = axis;
     }
 }

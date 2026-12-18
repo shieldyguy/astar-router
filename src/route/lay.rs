@@ -103,6 +103,19 @@ impl Router {
                     if d <= 1e-6 {
                         return vec![];
                     }
+                    // a node down the middle of a long pad: the track runs from the centre along the pad's
+                    // true middle, in the pad's own copper, and turns or goes on where the node is
+                    // (at the net's full width where that is no wider than the pad and the node took it;
+                    // where the piece would stand too near a fixed thing, the edge or another net's pad,
+                    // the track ends at the node, which is in the pad's copper already)
+                    if let Some(Access { mid: Some(m), wide: full, .. }) = self.access_at(p, node.2, node.1) {
+                        let clear = |half: f64| self.statics.track_clear(c, m, half, self.net_clr(net), 1 << node.0, net);
+                        let ok = !wide || (fits && full && clear(w_nom / 2.0));
+                        if !clear(w_min / 2.0) {
+                            return vec![];
+                        }
+                        return vec![(c, ok), (m, ok)];
+                    }
                     // a pad that stands in the edge's or another fixed thing's keep-clear zone (a switch at
                     // the board edge): the track ends at the node, which is in the pad's copper already
                     if !self.statics.track_clear(c, at, w_min / 2.0, self.net_clr(net), 1 << node.0, net) {

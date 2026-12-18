@@ -159,7 +159,9 @@ fn a_long_pad_is_left_by_an_end() {
     assert!(routed.open_nets().is_empty());
     // J's three pads stand in a row, each 0.6 by 2 mm, long in y, centres at y = 4; every net's other pad
     // lies off to the side and far enough that the way by an end is as short. The end is taken: where a
-    // track is beside a pad of J (within its length, but for the last 0.3 mm at each end, where a track may come in over the corner), it is on that pad's middle line
+    // track is beside a pad of J (within its length, but for the last 0.3 mm at each end, where a track may come in over the corner), it is on that pad's middle line.
+    // The one other way in is straight across the side, in line with the pad's centre (y = 4): an outer
+    // pad whose ends are shut by the tracks laid before is reached so
     for (net, _, pts) in tracks(&routed.plan()) {
         let x = match net.as_str() {
             "A" => 3.0,
@@ -170,7 +172,35 @@ fn a_long_pad_is_left_by_an_end() {
             for k in 0..=20 {
                 let p = (w[0].0 + (w[1].0 - w[0].0) * k as f64 / 20.0, w[0].1 + (w[1].1 - w[0].1) * k as f64 / 20.0);
                 if (p.0 - x).abs() < 0.3 + 0.2 && (p.1 - 4.0).abs() < 0.7 {
-                    assert!((p.0 - x).abs() < 0.051, "net {} is at ({:.2}, {:.2}), beside its pad at x = {}", net, p.0, p.1, x);
+                    assert!((p.0 - x).abs() < 0.051 || (p.1 - 4.0).abs() < 0.051, "net {} is at ({:.2}, {:.2}), beside its pad at x = {}", net, p.0, p.1, x);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_pad_is_reached_by_its_near_end_down_its_middle() {
+    // J's four pads stand in a row, each 0.8 by 3.5 mm, long in y, centres at y = 3; every net's other pad
+    // lies far off to one side and below the row, and the search starts there. Each track comes in by
+    // its pad's lower end, the near one, and down the pad's middle: it does not go on up beside the pad
+    // and in over the far end, and nowhere beside its pad is it off the pad's middle line
+    let routed = route(Scene::load(&fixture("exit_row.json")).unwrap(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let t = tracks(&routed.plan());
+    assert_eq!(t.len(), 4, "{:?}", t);
+    for (net, _, pts) in t {
+        let x = match net.as_str() {
+            "N1" => 10.0,
+            "N2" => 11.5,
+            "N3" => 13.0,
+            _ => 14.5,
+        };
+        for w in pts.windows(2) {
+            for k in 0..=20 {
+                let p = (w[0].0 + (w[1].0 - w[0].0) * k as f64 / 20.0, w[0].1 + (w[1].1 - w[0].1) * k as f64 / 20.0);
+                if p.1 < 3.0 || ((p.0 - x).abs() < 0.4 + 0.2 && (p.1 - 3.0).abs() < 1.75) {
+                    assert!((p.0 - x).abs() < 0.051, "net {} is at ({:.2}, {:.2}), off the middle of its pad at x = {}", net, p.0, p.1, x);
                 }
             }
         }

@@ -115,7 +115,7 @@ impl Router {
                 self.acc[pi].clear();
             }
             let wide = half > self.w_min(self.sc.pads[pi].net) / 2.0 + 1e-9;
-            self.acc[pi].push(Access { x: gx as u16, y: gy as u16, via: Some(e0), wide });
+            self.acc[pi].push(Access { x: gx as u16, y: gy as u16, via: Some(e0), wide, mid: None });
         }
         // a fence's end node was checked exactly, so the grid's coarser reading must not close it
         for &(pi, _, (gx, gy), head, half) in &made {

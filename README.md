@@ -65,9 +65,14 @@ every run.
    narrowest the net may be drawn. The lane in front of a fine-pitch row costs other nets a toll, and no
    foreign via may sit in its mouth.
 3. **Exits** (`src/passes/exits.rs`). A long pad is left, and reached, along its length and down its
-   middle: toward the inside of its part or away from it. A track that crosses such a pad's side pays
-   0.3 mm of track for it: the end is taken where it is as good a way, and a net that lies straight off
-   the side goes straight to it, between the part's pins too, not out of the pad's end and back. Square pads,
+   middle: toward the inside of its part or away from it. It is stood on in three places, its centre and
+   the last node at each end of its middle line, and a track that starts or ends at an end runs on to the
+   centre in the pad's own copper; a search is aimed at whichever of the three is nearest where it starts.
+   A track comes in through an end along the middle, or onto an end at up to 45 degrees. It crosses the
+   pad's side only straight, in line with the centre and already heading that way, and pays 0.3 mm of
+   track for it: the end is taken where it is as good a way, and a net that lies straight off
+   the side goes straight to it, between the part's pins too, not out of the pad's end and back. Inside
+   the pad's copper a track runs down the middle or straight across, never slantwise or along an edge. Square pads,
    tabs that lie across their part and the two pads of a wide capacitor have no front to prefer. Style
    does not cost a net: a board that stays open with the style rules on (this one, and the price of
    crossing a pour in 10) is routed once more with a pad's side dear to cross (2 mm), then once more

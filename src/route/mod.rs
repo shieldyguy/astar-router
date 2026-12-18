@@ -1,6 +1,6 @@
 //! The router: builds the field from the scene, routes every net, lifts and re-routes what is in the way.
 
-mod access;
+pub(crate) mod access;
 mod cfg;
 mod copper;
 mod drive;
@@ -102,8 +102,6 @@ pub struct Router {
     /// (net, x, y) of a via -> the job that laid it
     pub(crate) via_owner: HashMap<(u16, u16, u16), usize>,
     /// pad -> its plane drop job
-    /// per pad with a front and a back (`passes::exits`): the nodes down its middle, as a box (x0, y0, x1, y1)
-    pub(crate) exit_box: HashMap<usize, (i32, i32, i32, i32)>,
     /// the board is routed with the exit rule left out, because with it this many nets stayed open (`drive`)
     pub(crate) sides: Option<usize>,
     /// Some(n): this board was routed with a pad's side dear to cross (`Cfg::exit_firm_mm`), after n
@@ -660,7 +658,6 @@ impl Router {
             statics,
             via_owner: HashMap::new(),
             drop_of: HashMap::new(),
-            exit_box: HashMap::new(),
             sides: None,
             by_ends: None,
             old: old::Old::default(),

@@ -374,8 +374,10 @@ impl Router {
                     aim = (l, y, x);
                 }
             }
-            // a pad with a front and a back is aimed at down its whole middle, not at its centre
-            let tbox = at.get(&aim).and_then(|v| v.iter().find_map(|&i| self.exit_box.get(&pads[i]).copied())).unwrap_or((aim.2 as i32, aim.1 as i32, aim.2 as i32, aim.1 as i32));
+            // (a pad with a front and a back is stood on at its centre and at each end of its middle
+            // line, `passes::exits`: the aim is whichever of them is nearest, one point, so a greedy search
+            // has no flat stretch of estimate to put its last bend off along)
+            let tbox = (aim.2 as i32, aim.1 as i32, aim.2 as i32, aim.1 as i32);
             let ask = Ask {
                 net,
                 sources,

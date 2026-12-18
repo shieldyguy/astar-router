@@ -15,6 +15,10 @@ pub struct Access {
     pub via: Option<(f64, f64)>,
     /// a fence that stands at its net's full width (false: at the narrowest the net may be drawn)
     pub wide: bool,
+    /// Some(point): the node is on the middle of a pad that has a front and a back, away from its centre
+    /// (`passes::exits`); the point is where the pad's true middle line passes it, and the track runs
+    /// from the centre down that line as far as it
+    pub mid: Option<(f64, f64)>,
 }
 
 /// Where a net's plane is, as far as a via into it goes: inside one of its zones (and outside that
@@ -85,7 +89,7 @@ impl Router {
             if let Some(best) = cand.first().map(|c| c.0) {
                 for &(d, x, y) in &cand {
                     if d <= best + 0.75 {
-                        out[pi].push(Access { x: x as u16, y: y as u16, via: None, wide: false });
+                        out[pi].push(Access { x: x as u16, y: y as u16, via: None, wide: false, mid: None });
                     }
                 }
             }

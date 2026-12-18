@@ -20,6 +20,16 @@ pub struct Costs {
     /// any other way costs (`passes::exits`)
     pub exits: HashMap<u32, u8>,
     pub exit_price: u32,
+    /// every node of such a pad (field index -> the heading of the pad's long axis, and `LEVEL` where
+    /// the node is level with the pad's centre): in the pad's own copper a track runs down the middle,
+    /// or straight across in line with the centre, never slantwise or along an edge
+    pub axis: HashMap<u32, u8>,
+    /// one bit per node: set where `axis` has the node (the search asks this first)
+    pub in_pad: Vec<u64>,
+    /// the nodes down the middle of such a pad, away from its centre (field index -> the heading from the
+    /// node to the centre): a path that ends on one goes on to the centre in that heading, in the pad's
+    /// own copper, and the bend it makes there is paid like any other (`passes::exits`)
+    pub lands: HashMap<u32, u8>,
     /// one straight step on the cheapest layer (the heuristic's unit)
     pub h_orth: u64,
     pub h_diag: u64,
@@ -80,7 +90,13 @@ pub const SEVERAL_NETS: u16 = 0xffff;
 
 impl Costs {
     pub fn new(step: Vec<[u32; 2]>, turn: [u32; 4], narrow_mul: u32, h_orth: u64, h_diag: u64, nodes: usize) -> Costs {
-        Costs { step, turn, narrow_mul, narrow_in: 0, exits: HashMap::new(), exit_price: 0, h_orth, h_diag, terms: Vec::new(), classes: vec![Price::default()], several: HashMap::new(), via_net: vec![0; nodes], via_several: HashMap::new(), via_term: vec![0; nodes] }
+        Costs { step, turn, narrow_mul, narrow_in: 0, exits: HashMap::new(), exit_price: 0, axis: HashMap::new(), in_pad: Vec::new(), lands: HashMap::new(), h_orth, h_diag, terms: Vec::new(), classes: vec![Price::default()], several: HashMap::new(), via_net: vec![0; nodes], via_several: HashMap::new(), via_term: vec![0; nodes] }
+    }
+
+    /// Whether the node is one of a pad with a front and a back (`axis` has it).
+    #[inline]
+    pub fn in_long_pad(&self, i: usize) -> bool {
+        self.in_pad.get(i >> 6).map_or(false, |w| w & (1 << (i & 63)) != 0)
     }
 
     /// A cost term by name: made the first time it is asked for.

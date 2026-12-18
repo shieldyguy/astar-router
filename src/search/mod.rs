@@ -20,6 +20,8 @@ use queue::{Entry, Queue};
 
 pub const DX: [i32; 8] = [1, 1, 0, -1, -1, -1, 0, 1];
 pub const DY: [i32; 8] = [0, 1, 1, 1, 0, -1, -1, -1];
+/// `Costs::axis`: the node is level with its pad's centre
+pub const LEVEL: u8 = 0x80;
 const TSHIFT: usize = 4;
 const TCELLS: usize = (1 << TSHIFT) * (1 << TSHIFT);
 const INF: u32 = u32::MAX;
@@ -394,6 +396,7 @@ impl Search {
                 let hi = layer_base + y * f.w + x;
                 let here = unsafe { f.cells.get_unchecked(hi) };
                 let here_own = here.sn1 == net && here.sd1 == 0;
+                let here_pad = here_own && c.in_long_pad(hi);
                 // (a step from or to a node the grid is not sure of is measured: `Query::t_low`)
                 let (here_ts, here_td) = (sdist(here, net) < q.t_min, ddist(here, net) < q.t_min);
                 let at = (f.wx(x), f.wy(y));
@@ -490,10 +493,51 @@ impl Search {
                     };
                     if own != here_own {
                         // over the edge of a pad that has a front and a back: by one of them, or at a price
-                        if let Some(&m) = c.exits.get(&((if here_own { hi } else { ci }) as u32)) {
+                        let pc = (if here_own { hi } else { ci }) as u32;
+                        if let Some(&m) = if (here_own && here_pad) || (own && c.in_long_pad(ci)) { c.exits.get(&pc) } else { None } {
                             if m & (1 << nd) == 0 {
                                 cost += c.exit_price;
                             }
+                            // and only three ways: through an end, along the middle; straight across the
+                            // side, in line with the centre and already heading that way (not along the
+                            // pad's edge and then in); or at an end node, up to 45 degrees off the pad's
+                            // length. (A search keeps one way into each node, so what a path may do
+                            // inside the pad is settled by where and how it comes in, not by its bends there.)
+                            if let Some(&a) = c.axis.get(&pc) {
+                                let (ax, level) = ((a & 7) as usize, a & LEVEL != 0);
+                                let along = (nd == ax || nd == (ax + 4) & 7) && m != 0;
+                                let across = (nd == (ax + 2) & 7 || nd == (ax + 6) & 7) && level;
+                                let ok = if own {
+                                    along || (across && turns[nd] == 0) || (c.lands.contains_key(&pc) && self.tmark[ci >> 6] & (1 << (ci & 63)) != 0)
+                                } else {
+                                    along || (across && turns[nd] == 0) || c.lands.get(&pc).map_or(false, |&tc| turn_tab[nd][(tc as usize + 4) & 7] <= c.turn[1])
+                                };
+                                if !ok {
+                                    continue;
+                                }
+                            }
+                        }
+                    } else if own && here_pad && c.in_long_pad(ci) {
+                        // inside such a pad: down its middle, or straight across in line with its centre
+                        if let (Some(&a), Some(&b), Some(&m0), Some(&m1)) = (c.axis.get(&(hi as u32)), c.axis.get(&(ci as u32)), c.exits.get(&(hi as u32)), c.exits.get(&(ci as u32))) {
+                            let ax = (a & 7) as usize;
+                            let along = (nd == ax || nd == (ax + 4) & 7) && m0 != 0 && m1 != 0;
+                            let across = (nd == (ax + 2) & 7 || nd == (ax + 6) & 7) && a & LEVEL != 0 && b & LEVEL != 0;
+                            if !along && !across {
+                                continue;
+                            }
+                        }
+                    }
+                    if own && c.in_long_pad(ci) && self.tmark[ci >> 6] & (1 << (ci & 63)) != 0 {
+                        // a path that ends down a long pad's middle goes on to the pad's centre: it comes
+                        // in along the pad or at 45 degrees and pays that bend; square on, it ends at the
+                        // centre or not on this pad
+                        if let Some(&tc) = c.lands.get(&(ci as u32)) {
+                            let t = turn_tab[nd][tc as usize];
+                            if t >= c.turn[2] && c.turn[2] > 0 {
+                                continue;
+                            }
+                            cost += t;
                         }
                     }
                     if cell.toll != 0 {
