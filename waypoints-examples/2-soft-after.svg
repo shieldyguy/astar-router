@@ -3,13 +3,13 @@
 <rect width="100%" height="100%" fill="white"/>
 <text x="20" y="28" font-size="18" fill="#222">2 after: astar guide ... --through 5,6 8,6. Checkpoint 2 is 0.1 mm off X1, inside its clearance</text>
 <rect x="20" y="44" width="960" height="720" fill="#f7f7f4" stroke="#444" stroke-width="2"/>
-<polygon points="125.0,437.0 155.0,437.0 155.0,467.0 125.0,467.0" fill="#9a9a9a" stroke="#555"/>
+<polygon points="125.0,437.0 155.0,437.0 155.0,467.0 125.0,467.0" fill="#9a9a9a" fill-opacity="0.8" stroke="#555"/>
 <text x="140.0" y="431.0" font-size="13" text-anchor="middle" fill="#333">S1 (S)</text>
-<polygon points="845.0,437.0 875.0,437.0 875.0,467.0 845.0,467.0" fill="#9a9a9a" stroke="#555"/>
+<polygon points="845.0,437.0 875.0,437.0 875.0,467.0 845.0,467.0" fill="#9a9a9a" fill-opacity="0.8" stroke="#555"/>
 <text x="860.0" y="431.0" font-size="13" text-anchor="middle" fill="#333">S2 (S)</text>
-<polygon points="470.0,410.0 530.0,410.0 530.0,470.0 470.0,470.0" fill="#9a9a9a" stroke="#555"/>
+<polygon points="470.0,410.0 530.0,410.0 530.0,470.0 470.0,470.0" fill="#9a9a9a" fill-opacity="0.8" stroke="#555"/>
 <text x="500.0" y="404.0" font-size="13" text-anchor="middle" fill="#333">X1 (X)</text>
-<polygon points="485.0,659.0 515.0,659.0 515.0,689.0 485.0,689.0" fill="#9a9a9a" stroke="#555"/>
+<polygon points="485.0,659.0 515.0,659.0 515.0,689.0 485.0,689.0" fill="#9a9a9a" fill-opacity="0.8" stroke="#555"/>
 <text x="500.0" y="653.0" font-size="13" text-anchor="middle" fill="#333">X2 (X)</text>
 <path d="M 140.00 452.00 L 182.43 409.57 A 60.00 60.00 0 0 1 224.85 392.00 L 775.15 392.00 A 60.00 60.00 0 0 1 817.57 409.57 L 860.00 452.00 " fill="none" stroke="#d0342c" stroke-width="12.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
 <circle cx="320.0" cy="404.0" r="30.0" fill="#1a8f3c" fill-opacity="0.12" stroke="#1a8f3c" stroke-dasharray="5 4"/>

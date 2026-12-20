@@ -1,6 +1,6 @@
 //! A whole net: its pads joined one at a time into a tree.
 
-use super::{Ask, Job, JobKind, Node, Router};
+use super::{Ask, End, Job, JobKind, Node, Router};
 use crate::geom::hypot;
 use crate::scene::Scene;
 use std::collections::HashMap;
@@ -12,6 +12,23 @@ enum Come {
     Fill(u32),
     /// an island of old copper (`old`)
     Isle(usize),
+}
+
+/// An end of a track laid before the tree grows (a near pair's, a guide's): a pad of the net, by its
+/// place among the net's pads, or an island of old copper.
+#[derive(Clone, Copy, PartialEq)]
+enum Link {
+    Pad(usize),
+    Isle(usize),
+}
+
+impl Link {
+    fn come(self) -> Come {
+        match self {
+            Link::Pad(i) => Come::Pad(i),
+            Link::Isle(k) => Come::Isle(k),
+        }
+    }
 }
 
 /// A net's tree as it grows.
@@ -199,7 +216,7 @@ impl Router {
         // The near pairs first (`Scene::near`): a pad that is to stand by another is joined to that
         // one's copper on their own layer, at the pad of it whose copper is nearest its own, edge to
         // edge. Only by a way that is free and stays on the layer; else it is a pad of the net like any.
-        let mut links: Vec<(usize, usize, Vec<Node>)> = Vec::new();
+        let mut links: Vec<(Link, Link, Vec<Node>)> = Vec::new();
         for (b, mates) in self.old.near.clone() {
             let Some(ib) = pads.iter().position(|&p| p == b) else { continue };
             if self.sc.pads[b].net != net || self.old.tapped.contains(&b) {
@@ -251,24 +268,37 @@ impl Router {
             stubbed.push((b, first.2, first.1));
             stubbed.push((t, last.2, last.1));
             self.commit(j, &path, Some(b), Some(t));
-            links.push((ib, it, path));
+            links.push((Link::Pad(ib), Link::Pad(it), path));
         }
         // The guides next (`guide`): the net taken from one pad to another through its checkpoints, as one
         // track, before anything else of it is routed. A guide that has no way is not laid another way:
         // the net is left as it stands, and the report says which leg and what is in the way.
         let mine: Vec<usize> = (0..self.guided.len()).filter(|&gi| self.guided[gi].net == net).collect();
         for gi in mine {
-            let (a, b) = (self.guided[gi].from, self.guided[gi].to);
-            let (Some(ia), Some(ib)) = (pads.iter().position(|&p| p == a), pads.iter().position(|&p| p == b)) else { continue };
-            match self.lay_guide(j, gi) {
+            let (a, b) = (self.guided[gi].from.clone(), self.guided[gi].to.clone());
+            // (an end is a pad of the net, or a place on an island of its old copper)
+            let link = |e: &End| match e {
+                End::Pad(p) => pads.iter().position(|q| q == p).map(Link::Pad),
+                End::At { isle, .. } => isle.map(Link::Isle),
+            };
+            let (la, lb) = (link(&a), link(&b));
+            match if la.is_some() && lb.is_some() { self.lay_guide(j, gi) } else { None } {
                 Some(path) => {
                     let (first, last) = (path[0], *path.last().unwrap());
-                    stubbed.push((a, first.2, first.1));
-                    stubbed.push((b, last.2, last.1));
-                    links.push((ia, ib, path));
+                    if let End::Pad(a) = a {
+                        stubbed.push((a, first.2, first.1));
+                    }
+                    if let End::Pad(b) = b {
+                        stubbed.push((b, last.2, last.1));
+                    }
+                    links.push((la.unwrap(), lb.unwrap(), path));
                 }
                 None => {
-                    self.jobs[j].open = pads.iter().copied().filter(|&p| p != a).collect();
+                    if self.guided[gi].failed.is_none() {
+                        self.guided[gi].failed = Some("the net has no copper where an end of it was given; nothing of the guide is laid".into());
+                    }
+                    let a = if let End::Pad(a) = a { Some(a) } else { None };
+                    self.jobs[j].open = pads.iter().copied().filter(|&p| Some(p) != a).collect();
                     self.jobs[j].walled = self.jobs[j].open.clone();
                     self.jobs[j].done = true;
                     return;
@@ -328,11 +358,9 @@ impl Router {
                             todo.push(Come::Isle(k));
                         }
                         // (a near pair's track: the pad at its other end, and a track may end on it)
-                        for (a, b, path) in links.iter().filter(|x| x.0 == i || x.1 == i) {
-                            if !g.joined[if *a == i { *b } else { *a }] {
-                                g.tree.extend(path.iter().copied());
-                                todo.push(Come::Pad(if *a == i { *b } else { *a }));
-                            }
+                        for (a, b, path) in links.iter().filter(|x| x.0 == Link::Pad(i) || x.1 == Link::Pad(i)) {
+                            g.tree.extend(path.iter().copied());
+                            todo.push((if *a == Link::Pad(i) { *b } else { *a }).come());
                         }
                     }
                     Come::Fill(grp) => {
@@ -364,6 +392,11 @@ impl Router {
                         }
                         g.isles.push(k);
                         g.tree.extend(r.old.isles[k].nodes.iter().copied());
+                        // (a guide's track that ends on it: the track, and what is at its other end)
+                        for (a, b, path) in links.iter().filter(|x| x.0 == Link::Isle(k) || x.1 == Link::Isle(k)) {
+                            g.tree.extend(path.iter().copied());
+                            todo.push((if *a == Link::Isle(k) { *b } else { *a }).come());
+                        }
                         todo.extend(r.old.isles[k].pads.iter().filter_map(|p| pads.iter().position(|q| q == p)).map(Come::Pad));
                         // old copper that lies in the pour is one with it, and leans on that fill
                         for &(cell, grp) in isle_fill.get(&k).map_or(&[][..], |v| &v[..]) {

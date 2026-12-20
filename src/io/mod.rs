@@ -19,6 +19,7 @@ mod foot;
 mod num;
 mod project;
 mod scene;
+pub mod scoot;
 mod shapes;
 pub mod sexpr;
 mod write;

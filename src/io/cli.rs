@@ -215,3 +215,177 @@ pub fn route_board(run: &BoardRun, cfg: &Cfg) -> i32 {
         code => code,
     }
 }
+
+/// Where copper that moved as it is stands too near what stays, one line a place.
+fn rigid_stand(r: &crate::route::Router, rigid: &[super::scoot::Rigid]) -> Vec<String> {
+    let mut out = Vec::new();
+    for c in rigid {
+        let Some(net) = r.sc.nets.iter().position(|n| n.name == c.net) else { continue };
+        let layers: Vec<usize> = match c.layer {
+            Some(l) => vec![l],
+            None => (0..r.sc.layers.len()).collect(),
+        };
+        for l in layers {
+            if !r.piece_clear(c.a, c.b, c.half - 1e-4, net as u16, l) {
+                let mid = ((c.a.0 + c.b.0) / 2.0, (c.a.1 + c.b.1) / 2.0);
+                let by = r.fixed_near(mid, l, net as u16, 2);
+                out.push(format!("copper of {} that moved with it stands too near {} at ({:.2}, {:.2}) on {}", c.net, if by.is_empty() { "other copper".to_string() } else { by.join(" and ") }, mid.0, mid.1, r.sc.layers[l]));
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// `astar scoot`: a part, or a stretch of a track, moved aside with the copper on it kept joined
+/// (`scoot`). The tracks it cuts are laid again by the router; where a short cut leaves no way a
+/// longer one is tried, and where none does nothing is written: exit 1.
+pub fn scoot_command(args: &[String]) -> i32 {
+    const USAGE: &str = "usage: astar scoot IN.kicad_pcb -o OUT.kicad_pcb --part REF --by DX,DY [--lead MM]
+       astar scoot IN.kicad_pcb -o OUT.kicad_pcb --net NET --at X,Y[@LAYER] --by DX,DY [--over MM] [--lead MM]
+       [--plan PLAN.json] [--seed N] [-v]";
+    let (mut files, mut out, mut plan_out, mut seed, mut verbose) = (Vec::new(), None, None, 0u64, false);
+    let (mut part, mut net, mut at, mut by, mut over, mut lead): (Option<&str>, Option<&str>, Option<(f64, f64, Option<String>)>, Option<(f64, f64)>, f64, Option<f64>) = (None, None, None, None, 2.0, None);
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-o" | "--out" => out = value(args, &mut i),
+            "--plan" => plan_out = value(args, &mut i),
+            "--part" => part = value(args, &mut i),
+            "--net" => net = value(args, &mut i),
+            "--at" => match value(args, &mut i).and_then(crate::route::guide::place_of) {
+                Some(p) => at = Some(p),
+                None => return fail(USAGE),
+            },
+            "--by" => match value(args, &mut i).and_then(crate::route::guide::place_of) {
+                Some((x, y, None)) => by = Some((x, y)),
+                _ => return fail(USAGE),
+            },
+            a @ ("--over" | "--lead" | "--seed") => match value(args, &mut i).and_then(|s| s.parse::<f64>().ok()).filter(|v| *v >= 0.0) {
+                Some(v) if a == "--over" => over = v,
+                Some(v) if a == "--lead" => lead = Some(v),
+                Some(v) => seed = v as u64,
+                None => return fail(USAGE),
+            },
+            "-v" | "--verbose" => verbose = true,
+            a if a.starts_with('-') => return fail(USAGE),
+            a => files.push(a),
+        }
+        i += 1;
+    }
+    let ([board], Some(out), Some(by)) = (files.as_slice(), out, by) else { return fail(USAGE) };
+    let what = match (part, net, at) {
+        (Some(p), None, None) => super::scoot::What::Part(p.to_string()),
+        (None, Some(n), Some((x, y, layer))) => super::scoot::What::Stretch { net: n.to_string(), at: (x, y), layer, over },
+        _ => return fail(USAGE),
+    };
+    let step = (by.0 * by.0 + by.1 * by.1).sqrt();
+    if step < 1e-9 {
+        return fail("astar scoot: --by is no step at all");
+    }
+    let rd = match read(board) {
+        Ok(rd) => rd,
+        Err(e) => return fail(&e.to_string()),
+    };
+    let sc = match rd.to_scene() {
+        Ok(sc) => sc,
+        Err(e) => return fail(&format!("{}: {}", board, e)),
+    };
+    let file = std::path::Path::new(board).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
+    // a track is cut far enough back to turn aside by the step and come back: twice the step, a
+    // millimetre at least; twice as far each time that leaves no way
+    let base = lead.unwrap_or((2.0 * step).max(1.0));
+    let mut lead = base;
+    let mut why: Vec<String> = Vec::new();
+    for _ in 0..5 {
+        let sco = match super::scoot::edit(&rd, &sc, &what, by, lead) {
+            Ok(s) => s,
+            // (a longer cut than the track has room for: what stood in the shorter one's way is the answer)
+            Err(_) if !why.is_empty() => break,
+            Err(e) => return fail(&format!("scoot: {}", e)),
+        };
+        let rd2 = match super::project::Project::beside(board).and_then(|pro| super::scene::from_text(sco.text.clone(), pro, &file)) {
+            Ok(r) => r,
+            Err(e) => return fail(&format!("scoot: the board as moved: {}", e)),
+        };
+        let sc2 = match rd2.to_scene() {
+            Ok(s) => s,
+            Err(e) => return fail(&format!("scoot: the board as moved: {}", e)),
+        };
+        let mut cfg = Cfg::default();
+        cfg.verbose = verbose;
+        cfg.nets = sco.nets.clone();
+        cfg.guides = sco.guides.clone();
+        let mut faults: Vec<String> = match &what {
+            super::scoot::What::Part(p) => super::scoot::pads_stand(&sc2, p),
+            _ => Vec::new(),
+        };
+        let said = |cut: f64| match &what {
+            super::scoot::What::Part(p) => format!("astar: scoot: {} moved {}, {} mm: {} tracks cut {:.2} mm back and laid again, {} pieces of copper moved with it", p, by.0, by.1, sco.cut, cut, sco.moved),
+            super::scoot::What::Stretch { net, at, .. } => format!("astar: scoot: {} at ({}, {}): a stretch of its track moved {}, {} mm ({} pieces), cut {:.2} mm back at {} and laid again", net, at.0, at.1, by.0, by.1, sco.moved, cut, if sco.cut == 1 { "its one held end".to_string() } else { format!("{} ends", sco.cut) }),
+        };
+        if sco.guides.is_empty() {
+            // nothing to lay: the board as moved is the board, when what moved stands clear
+            let mut s = sc2.clone();
+            let built = crate::route::check(&s, &cfg).map_err(Error::BadInput).and_then(|_| {
+                crate::route::ask(&mut s, &cfg);
+                crate::route::Router::new(s, cfg.clone()).map_err(Error::BadInput)
+            });
+            match built {
+                Ok(r) => faults.extend(rigid_stand(&r, &sco.rigid)),
+                Err(e) => return fail(&format!("scoot: the board as moved: {}", e)),
+            }
+            if faults.is_empty() {
+                if let Err(e) = std::fs::write(out, &sco.text).map_err(|e| e.to_string()).and_then(|_| copy_siblings(board, out).map(|_| ())) {
+                    return fail(&format!("cannot write {}: {}", out, e));
+                }
+                eprintln!("{}", said(lead));
+                return exit::WHOLE;
+            }
+            why = faults;
+            if sco.whole {
+                break;
+            }
+            lead *= 2.0;
+            continue;
+        }
+        let routed = match crate::route(sc2.clone(), &cfg) {
+            Ok(r) => r,
+            Err(e) => return fail(&format!("scoot: the board as moved: {}", e)),
+        };
+        let plan = routed.plan();
+        faults.extend(rigid_stand(&routed.router, &sco.rigid));
+        let lines = routed.lines(verbose);
+        let (checked, found) = crate::check::of_run(&rd2.scene, &sc2, &plan);
+        let laid = routed.router.guided.iter().all(|g| g.laid.is_some());
+        if laid && faults.is_empty() && found == 0 {
+            if let Some(p) = plan_out {
+                if let Err(e) = std::fs::write(p, &plan) {
+                    return fail(&format!("cannot write {}: {}", p, e));
+                }
+            }
+            if let Err(e) = write(&rd2, &plan, out, seed).and_then(|l| copy_siblings(board, out).map(|_| l).map_err(Error::BadInput)) {
+                return fail(&e.to_string());
+            }
+            for l in lines.iter().chain(checked.iter()) {
+                eprintln!("{}", l);
+            }
+            eprintln!("{}", said(lead));
+            if sc2.copper.zones.iter().any(|z| z.net != 0 && z.outline.len() >= 3) {
+                eprintln!("astar: REFILL: {} has pours, and astar fills none: their fill is as the board came, not round what moved. Refill before the board is judged or made", out);
+            }
+            return routed.exit_code(false);
+        }
+        why = lines.into_iter().filter(|l| l.starts_with("astar: guide:") && l.contains("not laid")).chain(faults).chain(if found > 0 { checked } else { Vec::new() }).collect();
+        if sco.whole {
+            break;
+        }
+        lead *= 2.0;
+    }
+    for l in &why {
+        eprintln!("{}", if l.starts_with("astar:") { l.clone() } else { format!("astar: scoot: {}", l) });
+    }
+    eprintln!("astar: scoot: not done: {} is not written", out);
+    exit::OPEN
+}

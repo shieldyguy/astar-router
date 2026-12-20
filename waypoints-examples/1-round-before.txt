@@ -1,1 +1,1 @@
-astar: 1 of 1 nets joined (1 not asked for), 19.6 mm, 0 vias; 0.001 s (read 0.000, build 0.000, route 0.001); 1 searches, 2451 expanded, 0 rounds, 0 routed again
+astar: 1 of 1 nets joined (1 not asked for), 19.6 mm, 0 vias; 0.002 s (read 0.000, build 0.000, route 0.001); 1 searches, 2451 expanded, 0 rounds, 0 routed again

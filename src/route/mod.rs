@@ -23,7 +23,7 @@ mod wall;
 
 pub use access::Access;
 pub use cfg::Cfg;
-pub use guide::{Guide, Guided};
+pub use guide::{End, Guide, Guided};
 pub use drive::{route, unpoured, Routed};
 pub use job::{Job, JobKind, Piece, Track};
 pub use negotiate::PASS;
@@ -339,6 +339,16 @@ pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
         let find = |name: &str| sc.pads.iter().find(|p| format!("{}.{}", p.ref_, p.num) == *name);
         let Some(net) = sc.nets.iter().skip(1).position(|n| n.name == g.net) else { return Err(format!("{}: the board has no net of that name", said)) };
         for pad in [&g.from, &g.to] {
+            // (a place on the net's own copper, X,Y[@LAYER], in place of a pad)
+            if let Some((x, y, layer)) = guide::place_of(pad) {
+                if !(x >= minx && x <= maxx && y >= miny && y <= maxy) {
+                    return Err(format!("{}: ({}, {}) is not on the board", said, x, y));
+                }
+                if let Some(l) = layer.as_ref().filter(|l| !sc.layers.contains(l)) {
+                    return Err(format!("{}: the board has no copper layer {} (it has {})", said, l, sc.layers.join(", ")));
+                }
+                continue;
+            }
             match find(pad) {
                 Some(p) if p.net as usize == net + 1 => {}
                 Some(_) => return Err(format!("{}: {} is not a pad of {}", said, pad, g.net)),
@@ -346,7 +356,7 @@ pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
             }
         }
         if g.from == g.to {
-            return Err(format!("{}: a guide runs between two pads", said));
+            return Err(format!("{}: a guide runs between two ends", said));
         }
         if sc.nets[net + 1].plane.is_some() {
             return Err(format!("{}: {} has a plane, and its pads go down to it: no track of it is guided", said, g.net));

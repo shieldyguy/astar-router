@@ -15,6 +15,10 @@
 //! left open.
 //!
 //! Nothing is lifted for a guide: a leg goes where no other copper is.
+//!
+//! An end of a guide is a pad, or a place on copper the net has on the board already (`End::At`): the
+//! end of a track, a via, a place where tracks meet. The track starts or ends at that very place, on
+//! the copper's own line: what was cut from a track to move a thing is laid again so (`io::scoot`).
 
 use super::{Ask, Node, Router};
 use crate::geom::hypot;
@@ -24,7 +28,8 @@ use crate::search::{DX, DY};
 #[derive(Clone, Debug)]
 pub struct Guide {
     pub net: String,
-    /// the pads the connection runs between, REF.NUM
+    /// the ends the connection runs between: a pad, REF.NUM, or a place on the net's own copper,
+    /// X,Y or X,Y@LAYER
     pub from: String,
     pub to: String,
     /// the checkpoints in order: (x, y, the layer the track is to be on there; None: any)
@@ -45,12 +50,31 @@ pub struct Mark {
     pub moved: Option<(f64, String)>,
 }
 
+/// An end of a guide: a pad, or a place on copper the net has already, with the nodes that stand for
+/// it and the island of old copper it is on.
+#[derive(Clone)]
+pub enum End {
+    Pad(usize),
+    At { at: (f64, f64), nodes: Vec<Node>, isle: Option<usize> },
+}
+
+/// A place given as an end: X,Y or X,Y@LAYER.
+pub fn place_of(s: &str) -> Option<(f64, f64, Option<String>)> {
+    let (at, layer) = match s.split_once('@') {
+        Some((at, l)) if !l.is_empty() => (at, Some(l.to_string())),
+        Some(_) => return None,
+        None => (s, None),
+    };
+    let (x, y) = at.split_once(',')?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?, layer))
+}
+
 /// A guide of the board: resolved, and what became of it the last time its net was routed.
 #[derive(Clone)]
 pub struct Guided {
     pub net: u16,
-    pub from: usize,
-    pub to: usize,
+    pub from: End,
+    pub to: End,
     pub marks: Vec<Mark>,
     /// laid: how many nodes the path through the checkpoints has
     pub laid: Option<usize>,
@@ -61,10 +85,18 @@ pub struct Guided {
 impl Router {
     /// The guides the settings ask for, on this board's grid.
     pub(crate) fn find_guides(&mut self) {
-        let pad = |r: &Router, name: &str| r.sc.pads.iter().position(|p| format!("{}.{}", p.ref_, p.num) == name);
         for g in self.cfg.guides.clone() {
-            let (Some(net), Some(from), Some(to)) = (self.sc.nets.iter().position(|n| n.name == g.net), pad(self, &g.from), pad(self, &g.to)) else { continue };
+            let Some(net) = self.sc.nets.iter().position(|n| n.name == g.net) else { continue };
             let all: u32 = self.routable.iter().fold(0, |m, &l| m | (1 << l));
+            let end = |r: &Router, name: &str| match place_of(name) {
+                Some((x, y, layer)) => {
+                    let layers = layer.as_ref().and_then(|l| r.sc.layers.iter().position(|n| n == l)).map_or(all, |l| (1 << l) & all);
+                    let (nodes, isle) = r.copper_nodes(net as u16, (x, y), layers);
+                    Some(End::At { at: (x, y), nodes, isle })
+                }
+                None => r.sc.pads.iter().position(|p| format!("{}.{}", p.ref_, p.num) == name).map(End::Pad),
+            };
+            let (Some(from), Some(to)) = (end(self, &g.from), end(self, &g.to)) else { continue };
             let marks = g
                 .through
                 .iter()
@@ -75,6 +107,49 @@ impl Router {
                 })
                 .collect();
             self.guided.push(Guided { net: net as u16, from, to, marks, laid: None, failed: None });
+        }
+    }
+
+    /// The nodes that stand for a place on the net's old copper: those of its islands whose copper is
+    /// within a node's reach of the place, on these layers, and the island they are of.
+    fn copper_nodes(&self, net: u16, at: (f64, f64), layers: u32) -> (Vec<Node>, Option<usize>) {
+        // (the nodes within three quarters of a pitch; where the copper there is too thin or too far off
+        // the grid for one, those within a pitch and a half: the track is drawn to the place itself)
+        for reach in [self.cfg.pitch * 0.75, self.cfg.pitch * 1.5] {
+            let found = self.copper_nodes_within(net, at, layers, reach);
+            if !found.0.is_empty() {
+                return found;
+            }
+        }
+        (Vec::new(), None)
+    }
+
+    fn copper_nodes_within(&self, net: u16, at: (f64, f64), layers: u32, reach: f64) -> (Vec<Node>, Option<usize>) {
+        let mut best: (f64, Vec<Node>, Option<usize>) = (f64::MAX, Vec::new(), None);
+        for (k, isle) in self.old.isles.iter().enumerate().filter(|(_, i)| i.net == net) {
+            let near: Vec<(f64, Node)> = isle
+                .nodes
+                .iter()
+                .filter(|n| layers & (1 << n.0) != 0)
+                .map(|&n| {
+                    let p = self.old.at.get(&n).copied().unwrap_or((self.f.wx(n.2 as usize), self.f.wy(n.1 as usize)));
+                    (hypot(p.0 - at.0, p.1 - at.1), n)
+                })
+                .filter(|(d, _)| *d <= reach)
+                .collect();
+            let Some(least) = near.iter().map(|x| x.0).min_by(|a, b| a.partial_cmp(b).unwrap()) else { continue };
+            if least < best.0 {
+                best = (least, near.into_iter().map(|x| x.1).collect(), Some(k));
+            }
+        }
+        (best.1, best.2)
+    }
+
+    /// An end as the report names it.
+    fn end_name(&self, e: &End) -> String {
+        match e {
+            End::Pad(p) => format!("{}.{}", self.sc.pads[*p].ref_, self.sc.pads[*p].num),
+            End::At { at, .. } => format!("its copper at ({:.2}, {:.2})", at.0, at.1),
         }
     }
 
@@ -192,7 +267,7 @@ impl Router {
 
     /// One leg of a guide: from `sources` to the round of checkpoint `mark`, or to pad `to` when there is
     /// none. The way, when one is free.
-    fn guide_leg(&mut self, net: u16, sources: &[(u8, u16, u16, u32)], mark: Option<&Mark>, to: usize, own_vias: &[(u16, u16)], what: String) -> Option<Vec<Node>> {
+    fn guide_leg(&mut self, net: u16, sources: &[(u8, u16, u16, u32)], mark: Option<&Mark>, to: &End, own_vias: &[(u16, u16)], what: String) -> Option<Vec<Node>> {
         let (fw, fh) = (self.f.w as i32, self.f.h as i32);
         let (aim, tlayers) = match mark {
             Some(m) => {
@@ -214,18 +289,25 @@ impl Router {
                 let (sx, sy) = (sources[0].2 as i32, sources[0].1 as i32);
                 let mut aim = (sx, sy);
                 let mut best = i64::MAX;
-                let layers = self.pad_layers(to);
-                for a in self.acc[to].clone() {
-                    for &l in &layers {
-                        self.search.mark_target(&self.f, l, a.y as usize, a.x as usize);
+                // (the nodes the leg may end on: the pad's on each of its layers, or the copper's own)
+                let ends: Vec<Node> = match to {
+                    End::Pad(to) => {
+                        let layers = self.pad_layers(*to);
+                        self.acc[*to].iter().flat_map(|a| layers.iter().map(move |&l| (l as u8, a.y, a.x))).collect()
                     }
-                    let (dx, dy) = ((a.x as i32 - sx) as i64, (a.y as i32 - sy) as i64);
+                    End::At { nodes, .. } => nodes.clone(),
+                };
+                let mut mask = 0u32;
+                for (l, y, x) in ends {
+                    self.search.mark_target(&self.f, l as usize, y as usize, x as usize);
+                    mask |= 1 << l;
+                    let (dx, dy) = ((x as i32 - sx) as i64, (y as i32 - sy) as i64);
                     if dx * dx + dy * dy < best {
                         best = dx * dx + dy * dy;
-                        aim = (a.x as i32, a.y as i32);
+                        aim = (x as i32, y as i32);
                     }
                 }
-                (aim, layers.iter().fold(0, |m, &l| m | (1 << l)))
+                (aim, mask)
             }
         };
         let cells = (self.f.w * self.f.h) as u64;
@@ -256,38 +338,49 @@ impl Router {
     /// one path, shaped and committed. None when a leg has no way (`Guided::failed` says which) or the
     /// board's copper joins the two pads already.
     pub(crate) fn lay_guide(&mut self, j: usize, gi: usize) -> Option<Vec<Node>> {
-        let Guided { net, from, to, .. } = self.guided[gi];
+        let (net, from, to) = (self.guided[gi].net, self.guided[gi].from.clone(), self.guided[gi].to.clone());
         self.guided[gi].laid = None;
         self.guided[gi].failed = None;
-        let name = |r: &Router, p: usize| format!("{}.{}", r.sc.pads[p].ref_, r.sc.pads[p].num);
-        if self.old.of_pad.get(&from).is_some() && self.old.of_pad.get(&from) == self.old.of_pad.get(&to) {
-            self.guided[gi].failed = Some(format!("copper the board came with joins {} and {} already: nothing is laid over it", name(self, from), name(self, to)));
-            return None;
+        let name = |r: &Router, e: &End| r.end_name(e);
+        if let (End::Pad(a), End::Pad(b)) = (&from, &to) {
+            if self.old.of_pad.get(a).is_some() && self.old.of_pad.get(a) == self.old.of_pad.get(b) {
+                self.guided[gi].failed = Some(format!("copper the board came with joins {} and {} already: nothing is laid over it", name(self, &from), name(self, &to)));
+                return None;
+            }
         }
         let n = self.guided[gi].marks.len();
         let mut sources: Vec<(u8, u16, u16, u32)> = Vec::new();
-        self.pad_sources(from, &mut sources);
+        match &from {
+            End::Pad(p) => self.pad_sources(*p, &mut sources),
+            End::At { nodes, .. } => sources.extend(nodes.iter().map(|&(l, y, x)| (l, y, x, 0))),
+        }
         let mut own_vias = self.net_vias[net as usize].clone();
         let mut path: Vec<Node> = Vec::new();
         let place = |r: &Router, x: i32, y: i32| format!("({:.2}, {:.2})", r.f.wx(x as usize), r.f.wy(y as usize));
         for leg in 0..=n {
             let ends = |r: &Router| {
-                let a = if leg == 0 { name(r, from) } else { format!("checkpoint {} {}", leg, place(r, r.guided[gi].marks[leg - 1].x, r.guided[gi].marks[leg - 1].y)) };
-                let b = if leg == n { name(r, to) } else { format!("checkpoint {} {}", leg + 1, place(r, r.guided[gi].marks[leg].x, r.guided[gi].marks[leg].y)) };
+                let a = if leg == 0 { name(r, &from) } else { format!("checkpoint {} {}", leg, place(r, r.guided[gi].marks[leg - 1].x, r.guided[gi].marks[leg - 1].y)) };
+                let b = if leg == n { name(r, &to) } else { format!("checkpoint {} {}", leg + 1, place(r, r.guided[gi].marks[leg].x, r.guided[gi].marks[leg].y)) };
                 format!("leg {} of {}, {} to {}", leg + 1, n + 1, a, b)
             };
             let mark = self.guided[gi].marks.get(leg).cloned();
             let what = format!("guide {} {}", self.sc.nets[net as usize].name, ends(self));
-            let mut found = if sources.is_empty() { None } else { self.guide_leg(net, &sources, mark.as_ref(), to, &own_vias, what.clone()) };
+            let mut found = if sources.is_empty() { None } else { self.guide_leg(net, &sources, mark.as_ref(), &to, &own_vias, what.clone()) };
             if found.is_none() {
                 // what the leg can reach at all, and how near that comes to where it is headed
                 let seen = self.flood(net, &sources);
                 let (at, layers) = match &mark {
                     Some(m) => ((m.x, m.y), m.layers),
-                    None => {
-                        let (x, y) = self.f.node_near(self.sc.pads[to].x, self.sc.pads[to].y);
-                        ((x as i32, y as i32), self.pad_layers(to).iter().fold(0, |m, &l| m | (1 << l)))
-                    }
+                    None => match &to {
+                        End::Pad(to) => {
+                            let (x, y) = self.f.node_near(self.sc.pads[*to].x, self.sc.pads[*to].y);
+                            ((x as i32, y as i32), self.pad_layers(*to).iter().fold(0, |m, &l| m | (1 << l)))
+                        }
+                        End::At { at, nodes, .. } => {
+                            let (x, y) = self.f.node_near(at.0, at.1);
+                            ((x as i32, y as i32), nodes.iter().fold(0, |m, n| m | (1 << n.0)))
+                        }
+                    },
                 };
                 let near = self.nearest_reached(&seen, at, layers);
                 let in_way = |r: &Router, n: Node| {
@@ -302,12 +395,12 @@ impl Router {
                         (mk.x, mk.y) = (node.2 as i32, node.1 as i32);
                         mk.moved = Some((hypot(self.f.wx(node.2 as usize) - m.asked.0, self.f.wy(node.1 as usize) - m.asked.1), by));
                         let moved = self.guided[gi].marks[leg].clone();
-                        found = self.guide_leg(net, &sources, Some(&moved), to, &own_vias, what);
+                        found = self.guide_leg(net, &sources, Some(&moved), &to, &own_vias, what);
                     }
                 }
                 if found.is_none() {
                     let why = match near {
-                        _ if sources.is_empty() => format!("{} has no place a track can start from", name(self, from)),
+                        _ if sources.is_empty() => format!("{} has no place a track can start from", name(self, &from)),
                         Some((far, node)) if far > self.mark_mm() || mark.is_none() => {
                             format!("the board leaves no way: the track comes no nearer than {:.2} mm, at {}, where {} stands in the way", far, place(self, node.2 as i32, node.1 as i32), in_way(self, node))
                         }
@@ -341,7 +434,16 @@ impl Router {
             path = cut;
         }
         let path = self.shape(net, path);
-        self.commit(j, &path, Some(from), Some(to));
+        // (an end on the net's own copper is drawn to the very place it was given)
+        for e in [&from, &to] {
+            if let End::At { at, nodes, .. } = e {
+                for &node in nodes {
+                    self.jobs[j].moved.push((node, *at));
+                }
+            }
+        }
+        let pad = |e: &End| if let End::Pad(p) = e { Some(*p) } else { None };
+        self.commit(j, &path, pad(&from), pad(&to));
         self.guided[gi].laid = Some(path.len());
         Some(path)
     }
@@ -375,10 +477,10 @@ impl Router {
     /// What the report says of each guide: laid, with where the track passes each checkpoint and which
     /// were moved; or not laid, and why.
     pub(crate) fn guides_said(&self) -> Vec<(u16, Option<(f64, f64)>, String)> {
-        let name = |p: usize| format!("{}.{}", self.sc.pads[p].ref_, self.sc.pads[p].num);
+        let name = |e: &End| self.end_name(e);
         let mut out = Vec::new();
         for g in &self.guided {
-            let ends = format!("{} to {} through {} {}", name(g.from), name(g.to), g.marks.len(), if g.marks.len() == 1 { "checkpoint" } else { "checkpoints" });
+            let ends = if g.marks.is_empty() { format!("{} to {}", name(&g.from), name(&g.to)) } else { format!("{} to {} through {} {}", name(&g.from), name(&g.to), g.marks.len(), if g.marks.len() == 1 { "checkpoint" } else { "checkpoints" }) };
             match (&g.laid, &g.failed) {
                 (Some(_), _) => {
                     let marks: Vec<String> = g
@@ -391,9 +493,15 @@ impl Router {
                             format!("{} given ({:.2}, {:.2}), passed at ({:.2}, {:.2}), {:.2} mm off{}", k + 1, m.asked.0, m.asked.1, at.0, at.1, off, moved)
                         })
                         .collect();
-                    out.push((g.net, None, format!("{}: laid as one track; {}", ends, marks.join("; "))));
+                    out.push((g.net, None, if marks.is_empty() { format!("{}: laid as one track", ends) } else { format!("{}: laid as one track; {}", ends, marks.join("; ")) }));
                 }
-                (None, Some(why)) => out.push((g.net, Some((self.sc.pads[g.to].x, self.sc.pads[g.to].y)), format!("{}: not laid: {}", ends, why))),
+                (None, Some(why)) => {
+                    let at = match &g.to {
+                        End::Pad(p) => (self.sc.pads[*p].x, self.sc.pads[*p].y),
+                        End::At { at, .. } => *at,
+                    };
+                    out.push((g.net, Some(at), format!("{}: not laid: {}", ends, why)))
+                }
                 _ => {}
             }
         }

@@ -5,6 +5,7 @@
 //!                                                  found fault with the plan
 //!     astar SCENE.json PLAN.json [flags]           the same, the old way: exit 0 whenever a plan was written
 //!     astar guide ... --net N --from PAD --to PAD --through X,Y ...   one net through checkpoints (`route::guide`)
+//!     astar scoot ... --part REF | --net N --at X,Y  --by DX,DY       a part or a stretch of track moved aside (`io::scoot`)
 //!     astar egress SCENE.json [flags]              the egress plan of a scene, before any copper is laid
 //!     astar check SCENE.json PLAN.json             astar's own exact check of a plan: exit 0 clean, 1 findings
 //!     astar explain                                not built yet: it says whose it is
@@ -28,6 +29,15 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                                                run says so. A leg with no way is named with what stands in it, and
                                                                nothing is laid: exit 1 (astar: guide: ... lines). SCENE.json PLAN.json
                                                                in place of the board, as astar route
+       astar scoot IN.kicad_pcb -o OUT.kicad_pcb --part REF --by DX,DY [--lead MM]
+       astar scoot IN.kicad_pcb -o OUT.kicad_pcb --net NET --at X,Y[@LAYER] --by DX,DY [--over MM] [--lead MM]
+                                                               a part, or --over mm (2) of the track of NET at X,Y, moved aside by
+                                                               DX,DY mm with the copper on it kept joined. What moves moves as it
+                                                               is, and copper held by nothing else moves with it; a track held
+                                                               elsewhere is cut --lead mm back (twice the step, 1 at least; longer
+                                                               where that leaves no way) and laid again from what moved to the
+                                                               cut. Nothing else changes. No way, or what moved stands too near
+                                                               what stays: the lines say what, and OUT is not written: exit 1
        astar ties IN.kicad_pcb [--taps PIN=PAD[,...]]          the ties of the board (astar --passes), one a line: PAD PAD NET into|beside,
                                                                whatever copper the board has
        astar route SCENE.json PLAN.json [--pitch MM] [--weight W] [--weight-soft W] [--via MM] [--plane-via MM]
@@ -100,6 +110,7 @@ fn main() {
             let (cfg, rest) = guide_flags(&args);
             route_command(&rest, false, cfg)
         }
+        Some("scoot") => std::process::exit(astar::io::cli::scoot_command(&args[1..])),
         Some("scene") => std::process::exit(astar::io::cli::scene_command(&args[1..])),
         Some("ties") => std::process::exit(astar::io::cli::ties_command(&args[1..])),
         Some("lay") => std::process::exit(astar::io::cli::lay_command(&args[1..])),

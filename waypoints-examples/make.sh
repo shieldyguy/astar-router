@@ -1,6 +1,6 @@
 #!/bin/bash
-# make.sh: the before and after pictures of the three guide scenes (tests/scenes/guide_*.json), drawn from
-# astar's own plans by draw.py. Needs target/release/astar and rsvg-convert. Run from the repo's top.
+# make.sh: the before and after pictures of the three guide scenes (tests/scenes/guide_*.json) and of two
+# scoots on dock, drawn from astar's own copper by draw.py. Needs target/release/astar and rsvg-convert. Run from the repo's top.
 set -u
 A=target/release/astar; D=waypoints-examples; T=$(mktemp -d)
 pic() { # NAME SCENE TITLE [guide flags...]
@@ -23,4 +23,22 @@ pic 2-soft-after   guide_soft  "2 after: astar guide ... --through 5,6 8,6. Chec
 pic 2-soft-moved   guide_soft  "2 moved: astar guide ... --through 8,6.4@F.Cu. Given on X1 itself: moved 0.6 mm to where a track can come" --through 8,6.4@F.Cu
 pic 3-shut-before  guide_shut  "3 before: astar route --nets S. Round the ring of keep-out"
 pic 3-shut-after   guide_shut  "3 after: astar guide ... --through 5,4 10,6 15,8. Leg 2 has no way: said, nothing laid, exit 1" --through 5,4 10,6 15,8
+
+# scoot: dock as astar itself routes it, then a part and a stretch of a track moved aside (astar scoot).
+# What the scoot changed is green, with its middle line; the rest is the board as it was.
+$A route corpus/boards/dock/dock.kicad_pcb -o $T/dock.kicad_pcb 2> /dev/null
+echo '{"nets":[],"notes":[]}' > $T/none.json
+shot() { # NAME BOARD TITLE BOX ZOOM [BASE.scene.json]
+    $A scene $2 -o $T/$1.scene.json 2> /dev/null
+    python3 $D/draw.py $T/$1.scene.json $T/none.json $D/$1.svg --title "$3" --box $4 --zoom $5 ${6:+--base $6}
+    rsvg-convert -w 1100 $D/$1.svg -o $D/$1.png
+}
+shot 4-scoot-part-before $T/dock.kicad_pcb "4 before: dock as astar routes it, round C1" 16.5,13.5,23,18.5 150
+$A scoot $T/dock.kicad_pcb -o $T/c1.kicad_pcb --part C1 --by 0.5,0 2> $D/4-scoot-part-after.txt
+shot 4-scoot-part-after $T/c1.kicad_pcb "4 after: astar scoot --part C1 --by 0.5,0. Three tracks cut 1 mm back and laid again; its ground via went with it" 16.5,13.5,23,18.5 150 $T/4-scoot-part-before.scene.json
+shot 5-scoot-stretch-before $T/dock.kicad_pcb "5 before: HP_OUT_R on the back" 27,18.5,33,27.5 100
+$A scoot $T/dock.kicad_pcb -o $T/hpr.kicad_pcb --net HP_OUT_R --at 30.05,23@B.Cu --by 0.4,0 --over 4 2> $D/5-scoot-stretch-after.txt
+shot 5-scoot-stretch-after $T/hpr.kicad_pcb "5 after: astar scoot --net HP_OUT_R --at 30.05,23@B.Cu --by 0.4,0 --over 4" 27,18.5,33,27.5 100 $T/5-scoot-stretch-before.scene.json
+$A scoot $T/dock.kicad_pcb -o $T/u1.kicad_pcb --part U1 --by 0.5,0 2> $D/6-scoot-refused.txt
+sed -i '' "s|$T/||g" $D/4-scoot-part-after.txt $D/5-scoot-stretch-after.txt $D/6-scoot-refused.txt
 rm -r "${T:?}"

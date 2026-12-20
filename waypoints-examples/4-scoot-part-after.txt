@@ -1,0 +1,7 @@
+astar: 1 of 1 nets joined (27 not asked for), 3.7 mm, 0 vias; 0.017 s (read 0.000, build 0.016, route 0.000); 3 searches, 38 expanded, 0 rounds, 0 routed again
+astar: note: the scene carries 3 fab floors (of clearance, hole to hole and edge): not used yet
+astar: guide: +5V: C1.1 to its copper at (19.71, 16.76): laid as one track
+astar: guide: +5V: C1.1 to its copper at (19.20, 14.80): laid as one track
+astar: guide: +5V: C1.1 to its copper at (18.00, 16.00): laid as one track
+astar: scoot: C1 moved 0.5, 0 mm: 3 tracks cut 1.00 mm back and laid again, 4 pieces of copper moved with it
+astar: REFILL: c1.kicad_pcb has pours, and astar fills none: their fill is as the board came, not round what moved. Refill before the board is judged or made

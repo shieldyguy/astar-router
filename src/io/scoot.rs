@@ -1,0 +1,831 @@
+//! Scoot: a thing on the board moved aside, and the copper on it kept joined.
+//!
+//! The thing is a part, or a stretch of one track. One behaviour serves both:
+//!
+//! 1. What is asked to move moves as it is, by the step given: a part with its pads, a stretch of
+//!    track with its own shape.
+//! 2. Copper held by nothing but what moves, moves with it as it is: a track between two pads of the
+//!    part, a via in a pad, a track from a pad to a via nothing else is on (a drop to a pour), a track
+//!    that ends loose.
+//! 3. A track held somewhere that stays (a pad of another part, a via with more on it, a place where
+//!    tracks meet) is cut a lead back from what moved, or where it is held when that is nearer. What
+//!    is cut is lifted, and laid again by the router from what moved to where the track was cut, as one
+//!    track by the router's own rules (`route::guide`, between two ends).
+//! 4. Everything else is left byte for byte.
+//!
+//! This file is the board's side of it: what moves, what is cut and where, as edits to the board's
+//! text, and the tracks to lay again as guides. `cli::scoot_command` routes them, with a longer lead
+//! where the short one leaves no way, and writes nothing when none does.
+
+use super::num::{arc_pts, mm};
+use super::scene::Read;
+use super::sexpr::{Edits, Id};
+use super::write::num;
+use crate::geom::{hypot, seg_dist2};
+use crate::route::Guide;
+use crate::scene::PathPiece;
+use crate::Scene;
+
+type Pt = (f64, f64);
+const EPS: f64 = 1e-6;
+
+/// What is to move.
+pub enum What {
+    Part(String),
+    /// the track of `net` at `at`, `over` mm of it
+    Stretch { net: String, at: Pt, layer: Option<String>, over: f64 },
+}
+
+/// Copper that moved as it is: (net, layer; None: a via, on every layer, the middle line, half its width).
+pub struct Rigid {
+    pub net: String,
+    pub layer: Option<usize>,
+    pub a: Pt,
+    pub b: Pt,
+    pub half: f64,
+}
+
+/// A scoot as edits: the board's text with the thing moved and the copper on it cut, and what is to be
+/// laid again.
+pub struct Scooted {
+    pub text: String,
+    pub guides: Vec<Guide>,
+    /// the nets that get copper
+    pub nets: Vec<String>,
+    pub rigid: Vec<Rigid>,
+    /// every cut is where its track is held: a longer lead cuts no more
+    pub whole: bool,
+    /// tracks cut and to be laid again, pieces of copper moved as they are
+    pub cut: usize,
+    pub moved: usize,
+}
+
+struct Pc {
+    id: Id,
+    net: String,
+    layer: usize,
+    a: Pt,
+    b: Pt,
+    mid: Option<Pt>,
+    w: f64,
+}
+
+struct Via {
+    id: Id,
+    net: String,
+    at: Pt,
+    size: f64,
+    lo: usize,
+    hi: usize,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Fate {
+    Keep,
+    Lift,
+    Move,
+}
+
+/// A piece of a track, or a part of a straight one, in the order a walk came along it.
+#[derive(Clone)]
+struct Bit {
+    src: usize,
+    a: Pt,
+    b: Pt,
+    mid: Option<Pt>,
+    fate: Fate,
+    /// a via the walk went through, in place of a piece: `src` is the piece that came to it
+    via: Option<usize>,
+}
+
+/// What a track is held by where a walk along it ends.
+#[derive(Clone, Copy)]
+enum Hold {
+    Pad(usize),
+    Via(usize),
+    /// a place where tracks meet
+    Branch,
+    /// nothing: the track ends loose
+    Loose,
+}
+
+struct Work<'a> {
+    rd: &'a Read,
+    sc: &'a Scene,
+    pcs: Vec<Pc>,
+    vias: Vec<Via>,
+}
+
+fn line(p: &Pc) -> Vec<Pt> {
+    match p.mid {
+        Some(m) => arc_pts(p.a, m, p.b, 0.002),
+        None => vec![p.a, p.b],
+    }
+}
+
+fn poly_len(pts: &[Pt]) -> f64 {
+    pts.windows(2).map(|w| hypot(w[1].0 - w[0].0, w[1].1 - w[0].1)).sum()
+}
+
+fn bit_len(b: &Bit) -> f64 {
+    if b.via.is_some() {
+        return 0.0;
+    }
+    match b.mid {
+        Some(m) => poly_len(&arc_pts(b.a, m, b.b, 0.002)),
+        None => hypot(b.b.0 - b.a.0, b.b.1 - b.a.1),
+    }
+}
+
+fn dist_line(p: Pt, pts: &[Pt]) -> f64 {
+    pts.windows(2).map(|w| seg_dist2(p.0, p.1, w[0].0, w[0].1, w[1].0, w[1].1)).fold(f64::MAX, f64::min).sqrt()
+}
+
+fn near(a: Pt, b: Pt) -> f64 {
+    hypot(a.0 - b.0, a.1 - b.1)
+}
+
+/// A place as a guide's end: X,Y or X,Y@LAYER.
+fn place(p: Pt, layer: Option<&str>) -> String {
+    match layer {
+        Some(l) => format!("{:.6},{:.6}@{}", p.0, p.1, l),
+        None => format!("{:.6},{:.6}", p.0, p.1),
+    }
+}
+
+/// An id for a piece a cut made of another's: the same piece and place give the same id.
+fn new_id(old: &str, nth: usize) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in old.bytes().chain((nth as u64).to_le_bytes()) {
+        h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+    }
+    let mut word = || {
+        h = h.wrapping_add(0x9e3779b97f4a7c15);
+        let mut z = h;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        z ^ (z >> 31)
+    };
+    let (a, b) = (word(), word());
+    format!("{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}", a >> 32, (a >> 16) & 0xffff, a & 0xfff, 0x8000 | (b >> 48) & 0x3fff, b & 0xffff_ffff_ffff)
+}
+
+/// Cut a walk at `s` mm along it: a straight bit is split there; a cut within `snap` of where two bits
+/// meet, or in an arc, is made where they meet. Where it was made.
+fn cut(bits: &mut Vec<Bit>, s: f64, snap: f64) -> f64 {
+    let mut acc = 0.0;
+    for i in 0..bits.len() {
+        let len = bit_len(&bits[i]);
+        if s <= acc + snap {
+            return acc;
+        }
+        if s < acc + len - snap {
+            if bits[i].mid.is_some() {
+                return acc + len;
+            }
+            let u = (s - acc) / len;
+            let (a, b) = (bits[i].a, bits[i].b);
+            let x = (a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u);
+            let mut second = bits[i].clone();
+            second.a = x;
+            bits[i].b = x;
+            bits.insert(i + 1, second);
+            return s;
+        }
+        acc += len;
+    }
+    acc
+}
+
+/// The place `s` mm along a walk, where two of its bits meet.
+fn point_at(bits: &[Bit], s: f64) -> Pt {
+    let mut acc = 0.0;
+    for b in bits {
+        if s <= acc + EPS {
+            return b.a;
+        }
+        acc += bit_len(b);
+    }
+    bits.last().map_or((0.0, 0.0), |b| b.b)
+}
+
+fn set_fates(bits: &mut [Bit], fate: impl Fn(f64) -> Fate) {
+    let mut acc = 0.0;
+    for b in bits.iter_mut() {
+        let len = bit_len(b);
+        b.fate = fate(acc + len / 2.0);
+        acc += len;
+    }
+}
+
+impl<'a> Work<'a> {
+    fn new(rd: &'a Read, sc: &'a Scene) -> Work<'a> {
+        let b = &rd.board;
+        let d = &b.doc;
+        let (mut pcs, mut vias) = (Vec::new(), Vec::new());
+        let last = b.copper.len() - 1;
+        for k in d.lists(b.root) {
+            match d.head(k) {
+                "segment" | "arc" => {
+                    let (Some(a), Some(e), Some(w)) = (b.xy(k, "start"), b.xy(k, "end"), b.len(k, "width")) else { continue };
+                    let (Some(layer), net) = (b.cu(&b.layer_of(k)), b.net_of(k)) else { continue };
+                    if w <= 0 || net.is_empty() {
+                        continue;
+                    }
+                    let f = |p: (i64, i64)| (mm(p.0), mm(p.1));
+                    pcs.push(Pc { id: k, net, layer, a: f(a), b: f(e), mid: b.xy(k, "mid").map(f), w: mm(w) });
+                }
+                "via" => {
+                    let (Some(at), Some(size)) = (b.xy(k, "at"), b.len(k, "size")) else { continue };
+                    let net = b.net_of(k);
+                    if size <= 0 || net.is_empty() {
+                        continue;
+                    }
+                    let span = b.cu_layers(k);
+                    let (lo, hi) = (span.first().copied().unwrap_or(0), span.last().copied().unwrap_or(last));
+                    vias.push(Via { id: k, net, at: (mm(at.0), mm(at.1)), size: mm(size), lo, hi });
+                }
+                _ => {}
+            }
+        }
+        Work { rd, sc, pcs, vias }
+    }
+
+    fn pad_net(&self, p: usize) -> &str {
+        &self.sc.nets[self.sc.pads[p].net as usize].name
+    }
+
+    fn pad_on(&self, p: usize, l: usize) -> bool {
+        let pad = &self.sc.pads[p];
+        pad.tht || if pad.back { l == self.sc.layers.len() - 1 } else { l == 0 }
+    }
+
+    fn pad_name(&self, p: usize) -> String {
+        format!("{}.{}", self.sc.pads[p].ref_, self.sc.pads[p].num)
+    }
+
+    /// The pad of the net a track's end at `f` lies on.
+    fn pad_at(&self, f: Pt, net: &str, l: usize, half: f64) -> Option<usize> {
+        (0..self.sc.pads.len()).find(|&p| self.sc.pads[p].net != 0 && self.pad_net(p) == net && self.pad_on(p, l) && self.sc.pads[p].shape.dist(f.0, f.1) < half - EPS)
+    }
+
+    fn via_at(&self, f: Pt, net: &str, l: usize, half: f64) -> Option<usize> {
+        (0..self.vias.len()).find(|&v| self.vias[v].net == net && self.vias[v].lo <= l && l <= self.vias[v].hi && near(f, self.vias[v].at) < self.vias[v].size / 2.0 + half - EPS)
+    }
+
+    /// The other pieces of the net that end where piece `pi` ends at `f`: (the piece, whether by its start).
+    fn ends_at(&self, f: Pt, pi: usize) -> Vec<(usize, bool)> {
+        let p = &self.pcs[pi];
+        let mut out = Vec::new();
+        for (qi, q) in self.pcs.iter().enumerate().filter(|(qi, q)| *qi != pi && q.net == p.net && q.layer == p.layer) {
+            let reach = (p.w + q.w) / 2.0 - EPS;
+            if near(f, q.a) < reach {
+                out.push((qi, true));
+            } else if near(f, q.b) < reach {
+                out.push((qi, false));
+            }
+        }
+        out
+    }
+
+    /// Does another piece of the net run past where piece `pi` ends at `f`, not ending there?
+    fn mid_at(&self, f: Pt, pi: usize) -> bool {
+        let p = &self.pcs[pi];
+        self.pcs.iter().enumerate().any(|(qi, q)| {
+            let reach = (p.w + q.w) / 2.0 - EPS;
+            qi != pi && q.net == p.net && q.layer == p.layer && near(f, q.a) >= reach && near(f, q.b) >= reach && dist_line(f, &line(q)) < reach
+        })
+    }
+
+    /// What holds straight piece `pi` between `p0` and `e`, not at either: the nearest to `p0` of the
+    /// pieces that end on it, the vias on it and the pads it runs over. (How far along, what.)
+    fn tee(&self, pi: usize, p0: Pt, e: Pt) -> Option<(f64, Hold)> {
+        let p = &self.pcs[pi];
+        let len = near(p0, e);
+        if len < EPS {
+            return None;
+        }
+        let along = |q: Pt| ((q.0 - p0.0) * (e.0 - p0.0) + (q.1 - p0.1) * (e.1 - p0.1)) / len;
+        let off = |q: Pt| seg_dist2(q.0, q.1, p0.0, p0.1, e.0, e.1).sqrt();
+        let mut best: Option<(f64, Hold)> = None;
+        let mut take = |t: f64, room: f64, h: Hold| {
+            if t > room && t < len - room && best.map_or(true, |b| t < b.0) {
+                best = Some((t, h));
+            }
+        };
+        for (_, q) in self.pcs.iter().enumerate().filter(|(qi, q)| *qi != pi && q.net == p.net && q.layer == p.layer) {
+            let reach = (p.w + q.w) / 2.0;
+            for end in [q.a, q.b] {
+                if off(end) < reach - EPS {
+                    take(along(end), reach, Hold::Branch);
+                }
+            }
+        }
+        for (vi, v) in self.vias.iter().enumerate().filter(|(_, v)| v.net == p.net && v.lo <= p.layer && p.layer <= v.hi) {
+            let reach = v.size / 2.0 + p.w / 2.0;
+            if off(v.at) < reach - EPS {
+                take(along(v.at), reach, Hold::Via(vi));
+            }
+        }
+        for q in (0..self.sc.pads.len()).filter(|&q| self.sc.pads[q].net != 0 && self.pad_net(q) == p.net && self.pad_on(q, p.layer)) {
+            let (s, half) = (&self.sc.pads[q].shape, p.w / 2.0);
+            if s.dist_seg(p0, e) < half - EPS && s.dist(p0.0, p0.1) >= half - EPS && s.dist(e.0, e.1) >= half - EPS {
+                take(along((self.sc.pads[q].x, self.sc.pads[q].y)).clamp(EPS * 2.0, len - EPS * 2.0), EPS, Hold::Pad(q));
+            }
+        }
+        best
+    }
+
+    /// Along a track from `p0` on piece `start` toward its end `e`, piece by piece, to where it is held:
+    /// the bits walked, what a piece held part way has left past there, what holds it, and where.
+    fn walk(&self, start: usize, p0: Pt, e: Pt, seen: &mut Vec<usize>) -> (Vec<Bit>, Vec<Bit>, Hold, Pt) {
+        let (mut cur, mut p0, mut e) = (start, p0, e);
+        let (mut bits, mut rest) = (Vec::new(), Vec::new());
+        loop {
+            seen.push(cur);
+            let pc = &self.pcs[cur];
+            if pc.mid.is_none() {
+                if let Some((t, hold)) = self.tee(cur, p0, e) {
+                    let u = t / near(p0, e);
+                    let x = (p0.0 + (e.0 - p0.0) * u, p0.1 + (e.1 - p0.1) * u);
+                    bits.push(Bit { src: cur, a: p0, b: x, mid: None, fate: Fate::Keep, via: None });
+                    rest.push(Bit { src: cur, a: x, b: e, mid: None, fate: Fate::Keep, via: None });
+                    return (bits, rest, hold, x);
+                }
+            }
+            bits.push(Bit { src: cur, a: p0, b: e, mid: pc.mid, fate: Fate::Keep, via: None });
+            let half = pc.w / 2.0;
+            if let Some(p) = self.pad_at(e, &pc.net, pc.layer, half) {
+                return (bits, rest, Hold::Pad(p), e);
+            }
+            if let Some(v) = self.via_at(e, &pc.net, pc.layer, half) {
+                // a via with one track more on it and nothing else is a place the track goes on through
+                let (others, more) = self.on_via(v, cur);
+                if others.len() == 1 && !more && !seen.contains(&others[0].0) {
+                    let (q, by_start) = others[0];
+                    bits.push(Bit { src: cur, a: self.vias[v].at, b: self.vias[v].at, mid: None, fate: Fate::Keep, via: Some(v) });
+                    cur = q;
+                    (p0, e) = if by_start { (self.pcs[q].a, self.pcs[q].b) } else { (self.pcs[q].b, self.pcs[q].a) };
+                    continue;
+                }
+                return (bits, rest, Hold::Via(v), e);
+            }
+            let ends = self.ends_at(e, cur);
+            let mid = self.mid_at(e, cur);
+            if ends.is_empty() && !mid {
+                return (bits, rest, Hold::Loose, e);
+            }
+            if ends.len() == 1 && !mid && !seen.contains(&ends[0].0) {
+                let (q, by_start) = ends[0];
+                cur = q;
+                (p0, e) = if by_start { (self.pcs[q].a, self.pcs[q].b) } else { (self.pcs[q].b, self.pcs[q].a) };
+                continue;
+            }
+            return (bits, rest, Hold::Branch, e);
+        }
+    }
+
+    /// What is on a via besides the piece that came to it: the pieces that end on it (the piece, whether
+    /// by its start), and whether anything more is (a track that runs past, a pad).
+    fn on_via(&self, v: usize, came: usize) -> (Vec<(usize, bool)>, bool) {
+        let via = &self.vias[v];
+        let (mut ends, mut more) = (Vec::new(), false);
+        for (qi, q) in self.pcs.iter().enumerate().filter(|(qi, q)| *qi != came && q.net == via.net && via.lo <= q.layer && q.layer <= via.hi) {
+            let reach = via.size / 2.0 + q.w / 2.0 - EPS;
+            if near(q.a, via.at) < reach {
+                ends.push((qi, true));
+            } else if near(q.b, via.at) < reach {
+                ends.push((qi, false));
+            } else if dist_line(via.at, &line(q)) < reach {
+                more = true;
+            }
+        }
+        more |= (0..self.sc.pads.len()).any(|p| self.sc.pads[p].net != 0 && self.pad_net(p) == via.net && (via.lo..=via.hi).any(|l| self.pad_on(p, l)) && self.sc.pads[p].shape.dist(via.at.0, via.at.1) < via.size / 2.0 - EPS);
+        (ends, more)
+    }
+
+    /// Is the via on nothing but the piece that came to it: no other track, no pad?
+    fn alone(&self, v: usize, came: usize) -> bool {
+        let (ends, more) = self.on_via(v, came);
+        ends.is_empty() && !more
+    }
+
+    /// The layer of the piece of a walk that ends (or, `after`, starts) `s` mm along it.
+    fn layer_near(&self, bits: &[Bit], s: f64, after: bool) -> usize {
+        let (mut acc, mut found) = (0.0, None);
+        for b in bits.iter().filter(|b| b.via.is_none()) {
+            let len = bit_len(b);
+            if after && acc >= s - EPS {
+                return self.pcs[b.src].layer;
+            }
+            if !after && acc + len <= s + EPS {
+                found = Some(self.pcs[b.src].layer);
+            }
+            acc += len;
+        }
+        found.unwrap_or_else(|| self.pcs[bits.iter().rfind(|b| b.via.is_none()).map_or(0, |b| b.src)].layer)
+    }
+
+    /// The end of what a cut `s` mm along a walk leaves standing, as a guide's end: the via the cut
+    /// is at, or the end of the piece before it (`after`: the start of the piece after it).
+    fn kept_end(&self, bits: &[Bit], s: f64, after: bool) -> String {
+        let mut acc = 0.0;
+        for b in bits {
+            if let Some(v) = b.via {
+                if (acc - s).abs() <= EPS && b.fate == Fate::Keep {
+                    return place(self.vias[v].at, None);
+                }
+            }
+            acc += bit_len(b);
+        }
+        place(point_at(bits, s), Some(&self.sc.layers[self.layer_near(bits, s, after)]))
+    }
+
+    /// Where a track that is held ends, as a guide's end.
+    fn end_of(&self, hold: Hold, at: Pt, layer: usize) -> String {
+        match hold {
+            Hold::Pad(p) => self.pad_name(p),
+            Hold::Via(v) => place(self.vias[v].at, None),
+            _ => place(at, Some(&self.sc.layers[layer])),
+        }
+    }
+
+    /// One piece's text with its ends where they are now, and an id of its own when it is not the first
+    /// made of that piece.
+    fn item(&self, pc: &Pc, a: Pt, b: Pt, mid: Option<Pt>, nth: usize) -> String {
+        let d = &self.rd.board.doc;
+        let (s0, _) = d.span(pc.id);
+        let mut text = d.raw(pc.id).to_string();
+        let mut subs: Vec<(usize, usize, String)> = Vec::new();
+        for (name, p) in [("start", Some(a)), ("end", Some(b)), ("mid", mid)] {
+            if let (Some(k), Some(p)) = (d.find(pc.id, name), p) {
+                let (x, y) = d.span(k);
+                subs.push((x - s0, y - s0, format!("({} {} {})", name, num(p.0), num(p.1))));
+            }
+        }
+        if nth > 0 {
+            for name in ["uuid", "tstamp"] {
+                if let (Some(k), Some(old)) = (d.find(pc.id, name), d.str_of(pc.id, name)) {
+                    let (x, y) = d.span(k);
+                    subs.push((x - s0, y - s0, d.raw(k).replace(old.as_ref(), &new_id(&old, nth))));
+                }
+            }
+        }
+        subs.sort_by(|p, q| q.0.cmp(&p.0));
+        for (x, y, with) in subs {
+            text.replace_range(x..y, &with);
+        }
+        text
+    }
+
+    /// The white space a node's line starts with.
+    fn indent(&self, id: Id) -> String {
+        let d = &self.rd.board.doc;
+        let (s, _) = d.span(id);
+        let t = d.text().as_bytes();
+        let mut k = s;
+        while k > 0 && matches!(t[k - 1], b' ' | b'\t') {
+            k -= 1;
+        }
+        d.text()[k..s].to_string()
+    }
+
+    /// `(name x y ...)` moved by `by`, the rest of it kept.
+    fn shifted(&self, id: Id, by: Pt) -> Option<String> {
+        let d = &self.rd.board.doc;
+        let (x, y) = (d.arg_num(id, 0)?, d.arg_num(id, 1)?);
+        let more: String = d.kids(id).skip(3).map(|k| format!(" {}", d.raw(k))).collect();
+        Some(format!("({} {} {}{})", d.head(id), num(x + by.0), num(y + by.1), more))
+    }
+
+    /// The edits the bits come to, and the copper that moved as it is.
+    fn write(&self, all: &[Bit], vias: &[usize], by: Pt, edits: &mut Edits, rigid: &mut Vec<Rigid>) {
+        let d = &self.rd.board.doc;
+        let mut srcs: Vec<usize> = Vec::new();
+        let mut vias: Vec<usize> = vias.to_vec();
+        for b in all {
+            if let Some(v) = b.via {
+                match b.fate {
+                    Fate::Lift => edits.remove(d, self.vias[v].id),
+                    Fate::Move if !vias.contains(&v) => vias.push(v),
+                    _ => {}
+                }
+                continue;
+            }
+            if !srcs.contains(&b.src) {
+                srcs.push(b.src);
+            }
+        }
+        for src in srcs {
+            let pc = &self.pcs[src];
+            // the piece's bits, those that lie on one line and share a fate as one
+            let mut bs: Vec<Bit> = Vec::new();
+            for b in all.iter().filter(|b| b.src == src && b.via.is_none()) {
+                match bs.last_mut() {
+                    Some(l) if l.fate == b.fate && l.mid.is_none() && b.mid.is_none() && near(l.b, b.a) < 1e-9 => l.b = b.b,
+                    _ => bs.push(b.clone()),
+                }
+            }
+            if bs.len() == 1 && bs[0].fate == Fate::Keep {
+                continue;
+            }
+            let mut items = Vec::new();
+            for b in bs.iter().filter(|b| b.fate != Fate::Lift && bit_len(b) > EPS) {
+                let sh = |p: Pt| if b.fate == Fate::Move { (p.0 + by.0, p.1 + by.1) } else { p };
+                items.push(self.item(pc, sh(b.a), sh(b.b), b.mid.map(sh), items.len()));
+                if b.fate == Fate::Move {
+                    for w in match b.mid {
+                        Some(m) => arc_pts(sh(b.a), sh(m), sh(b.b), 0.01),
+                        None => vec![sh(b.a), sh(b.b)],
+                    }
+                    .windows(2)
+                    {
+                        rigid.push(Rigid { net: pc.net.clone(), layer: Some(pc.layer), a: w[0], b: w[1], half: pc.w / 2.0 });
+                    }
+                }
+            }
+            if items.is_empty() {
+                edits.remove(d, pc.id);
+            } else {
+                edits.replace(d, pc.id, items.join(&format!("\n{}", self.indent(pc.id))));
+            }
+        }
+        for &v in &vias {
+            let via = &self.vias[v];
+            if let Some(with) = d.find(via.id, "at").and_then(|at| self.shifted(at, by).map(|w| (at, w))) {
+                edits.replace(d, with.0, with.1);
+            }
+            let at = (via.at.0 + by.0, via.at.1 + by.1);
+            rigid.push(Rigid { net: via.net.clone(), layer: None, a: at, b: at, half: via.size / 2.0 });
+        }
+    }
+
+    fn part(&self, name: &str, by: Pt, lead: f64) -> Result<Scooted, String> {
+        let d = &self.rd.board.doc;
+        let pads: Vec<usize> = (0..self.sc.pads.len()).filter(|&p| self.sc.pads[p].ref_ == name).collect();
+        let fp = d.lists(self.rd.board.root).filter(|k| matches!(d.head(*k), "footprint" | "module")).find(|&fp| {
+            let r = d.all(fp, "property").find(|p| d.arg_str(*p, 0).as_deref() == Some("Reference")).and_then(|p| d.arg_str(p, 1)).or_else(|| d.all(fp, "fp_text").find(|t| d.arg_str(*t, 0).as_deref() == Some("reference")).and_then(|t| d.arg_str(t, 1)));
+            r.as_deref() == Some(name)
+        });
+        let Some(fp) = fp else { return Err(format!("the board has no part {}", name)) };
+        let mut edits = Edits::new();
+        let at = d.find(fp, "at").or_else(|| d.find(fp, "transform").and_then(|t| d.find(t, "translate")));
+        match at.and_then(|at| self.shifted(at, by).map(|w| (at, w))) {
+            Some((at, with)) => edits.replace(d, at, with),
+            None => return Err(format!("{} has no place on the board to move from", name)),
+        }
+        // what moves with the part: its pads, and the vias in them
+        let in_pad = |v: &Via| pads.iter().any(|&p| self.sc.pads[p].net != 0 && self.pad_net(p) == v.net && (v.lo..=v.hi).any(|l| self.pad_on(p, l)) && self.sc.pads[p].shape.dist(v.at.0, v.at.1) <= 0.0);
+        let mut vias: Vec<usize> = (0..self.vias.len()).filter(|&v| in_pad(&self.vias[v])).collect();
+        // the tracks that leave them: (the piece, from which of its ends, the end of the guide there)
+        let mut starts: Vec<(usize, Pt, Pt, String)> = Vec::new();
+        let mut all: Vec<Bit> = Vec::new();
+        let mut seen: Vec<usize> = Vec::new();
+        for (pi, pc) in self.pcs.iter().enumerate() {
+            let half = pc.w / 2.0;
+            let on = |f: Pt| -> Option<String> {
+                if let Some(&p) = pads.iter().find(|&&p| self.sc.pads[p].net != 0 && self.pad_net(p) == pc.net && self.pad_on(p, pc.layer) && self.sc.pads[p].shape.dist(f.0, f.1) < half - EPS) {
+                    return Some(self.pad_name(p));
+                }
+                vias.iter().map(|&v| &self.vias[v]).find(|v| v.net == pc.net && v.lo <= pc.layer && pc.layer <= v.hi && near(f, v.at) < v.size / 2.0 + half - EPS).map(|v| place((v.at.0 + by.0, v.at.1 + by.1), None))
+            };
+            match (on(pc.a), on(pc.b)) {
+                (Some(_), Some(_)) => {
+                    seen.push(pi);
+                    all.push(Bit { src: pi, a: pc.a, b: pc.b, mid: pc.mid, fate: Fate::Move, via: None });
+                }
+                (Some(from), None) => starts.push((pi, pc.a, pc.b, from)),
+                (None, Some(from)) => starts.push((pi, pc.b, pc.a, from)),
+                _ => {
+                    // a track that runs over a pad of the part and on: it leaves the pad both ways
+                    if let Some(&p) = pads.iter().find(|&&p| self.sc.pads[p].net != 0 && self.pad_net(p) == pc.net && self.pad_on(p, pc.layer) && line(pc).windows(2).any(|w| self.sc.pads[p].shape.dist_seg(w[0], w[1]) < half - EPS)) {
+                        if pc.mid.is_some() {
+                            return Err(format!("an arc of {} runs over {} and does not end on it: it is not cut there", pc.net, self.pad_name(p)));
+                        }
+                        let c = (self.sc.pads[p].x, self.sc.pads[p].y);
+                        let len2 = (pc.b.0 - pc.a.0).powi(2) + (pc.b.1 - pc.a.1).powi(2);
+                        let u = (((c.0 - pc.a.0) * (pc.b.0 - pc.a.0) + (c.1 - pc.a.1) * (pc.b.1 - pc.a.1)) / len2).clamp(0.0, 1.0);
+                        let q = (pc.a.0 + (pc.b.0 - pc.a.0) * u, pc.a.1 + (pc.b.1 - pc.a.1) * u);
+                        starts.push((pi, q, pc.a, self.pad_name(p)));
+                        starts.push((pi, q, pc.b, self.pad_name(p)));
+                    }
+                }
+            }
+        }
+        let (mut guides, mut nets, mut whole, mut cut_n) = (Vec::new(), Vec::new(), true, 0);
+        for (pi, p0, e, from) in starts {
+            let pc = &self.pcs[pi];
+            // (a piece a walk from another pad of the part came along already)
+            if seen.contains(&pi) && (near(p0, pc.a) < EPS || near(p0, pc.b) < EPS) {
+                continue;
+            }
+            let (mut bits, rest, hold, at) = self.walk(pi, p0, e, &mut seen);
+            let total: f64 = bits.iter().map(bit_len).sum();
+            let came = bits.last().map_or(pi, |b| b.src);
+            // held by nothing that stays: it moves as it is
+            let with = match hold {
+                Hold::Pad(p) => pads.contains(&p),
+                Hold::Via(v) => vias.contains(&v) || self.alone(v, came),
+                Hold::Loose => true,
+                Hold::Branch => false,
+            };
+            if with {
+                if let Hold::Via(v) = hold {
+                    if !vias.contains(&v) {
+                        vias.push(v);
+                    }
+                }
+                set_fates(&mut bits, |_| Fate::Move);
+                all.extend(bits);
+                continue;
+            }
+            if !nets.contains(&pc.net) {
+                nets.push(pc.net.clone());
+            }
+            // a net with a plane has no track to lay again: what the pad had to where it was held is
+            // lifted, and the pad goes down to its plane as every pad of the net does
+            if self.sc.nets.iter().any(|n| n.name == pc.net && n.plane.is_some()) {
+                for b in bits.iter_mut().filter(|b| b.via.is_none()) {
+                    b.fate = Fate::Lift;
+                }
+                all.extend(bits);
+                all.extend(rest);
+                continue;
+            }
+            let snap = pc.w.min(lead / 4.0);
+            let c = if lead >= total - snap { total } else { cut(&mut bits, lead, snap) };
+            set_fates(&mut bits, |m| if m < c { Fate::Lift } else { Fate::Keep });
+            let last = bits.iter().rfind(|b| b.via.is_none()).map_or(pc.layer, |b| self.pcs[b.src].layer);
+            let to = if c >= total - EPS { self.end_of(hold, at, last) } else { self.kept_end(&bits, c, true) };
+            whole &= c >= total - EPS;
+            all.extend(bits);
+            all.extend(rest);
+            guides.push(Guide { net: pc.net.clone(), from, to, through: Vec::new() });
+            cut_n += 1;
+        }
+        let mut rigid = Vec::new();
+        self.write(&all, &vias, by, &mut edits, &mut rigid);
+        let moved = rigid.len();
+        Ok(Scooted { text: edits.apply(d)?, guides, nets, rigid, whole, cut: cut_n, moved })
+    }
+
+    fn stretch(&self, net: &str, at: Pt, layer: Option<&str>, over: f64, by: Pt, lead: f64) -> Result<Scooted, String> {
+        let d = &self.rd.board.doc;
+        if !self.sc.nets.iter().any(|n| n.name == net) {
+            return Err(format!("the board has no net {}", net));
+        }
+        let l = match layer {
+            Some(l) => Some(self.sc.layers.iter().position(|n| n == l).ok_or_else(|| format!("the board has no copper layer {} (it has {})", l, self.sc.layers.join(", ")))?),
+            None => None,
+        };
+        let found = self.pcs.iter().enumerate().filter(|(_, p)| p.net == net && l.map_or(true, |l| p.layer == l)).map(|(i, p)| (dist_line(at, &line(p)), i)).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        let Some((_, pi)) = found.filter(|f| f.0 <= 1.0) else {
+            return Err(format!("{} has no track within 1 mm of ({}, {}){}", net, at.0, at.1, found.map_or(String::new(), |f| format!(": the nearest is {:.2} mm off", f.0))));
+        };
+        let pc = &self.pcs[pi];
+        if self.sc.nets.iter().any(|n| n.name == net && n.plane.is_some()) {
+            return Err(format!("{} has a plane, and its pads go down to it: no track of it is scooted", net));
+        }
+        let mut seen = Vec::new();
+        // the track through the place, from where it is held on the one side to where on the other
+        let (mut bits, mut rests, hl, pl, hr, pr);
+        if pc.mid.is_some() {
+            // (the place is on an arc: the walk starts where the arc starts)
+            let (b, r, h, p) = self.walk(pi, pc.a, pc.b, &mut seen);
+            (bits, rests, hr, pr) = (b, r, h, p);
+            let back = self.ends_at(pc.a, pi);
+            let half = pc.w / 2.0;
+            if let Some(p) = self.pad_at(pc.a, &pc.net, pc.layer, half) {
+                (hl, pl) = (Hold::Pad(p), pc.a);
+            } else if let Some(v) = self.via_at(pc.a, &pc.net, pc.layer, half) {
+                (hl, pl) = (Hold::Via(v), pc.a);
+            } else if back.len() == 1 && !self.mid_at(pc.a, pi) {
+                let (q, by_start) = back[0];
+                let (p0, e) = if by_start { (self.pcs[q].a, self.pcs[q].b) } else { (self.pcs[q].b, self.pcs[q].a) };
+                let (b, r, h, p) = self.walk(q, p0, e, &mut seen);
+                let mut left: Vec<Bit> = b.into_iter().rev().map(|x| Bit { a: x.b, b: x.a, ..x }).collect();
+                left.extend(bits);
+                bits = left;
+                rests.extend(r);
+                (hl, pl) = (h, p);
+            } else {
+                (hl, pl) = (if back.is_empty() { Hold::Loose } else { Hold::Branch }, pc.a);
+            }
+        } else {
+            let len2 = (pc.b.0 - pc.a.0).powi(2) + (pc.b.1 - pc.a.1).powi(2);
+            let u = if len2 < 1e-18 { 0.0 } else { (((at.0 - pc.a.0) * (pc.b.0 - pc.a.0) + (at.1 - pc.a.1) * (pc.b.1 - pc.a.1)) / len2).clamp(0.0, 1.0) };
+            let q = (pc.a.0 + (pc.b.0 - pc.a.0) * u, pc.a.1 + (pc.b.1 - pc.a.1) * u);
+            let (lb, lr, h0, p0) = self.walk(pi, q, pc.a, &mut seen);
+            let (rb, rr, h1, p1) = self.walk(pi, q, pc.b, &mut seen);
+            bits = lb.into_iter().rev().map(|x| Bit { a: x.b, b: x.a, ..x }).collect();
+            bits.extend(rb);
+            bits.retain(|b| bit_len(b) > EPS);
+            rests = lr;
+            rests.extend(rr);
+            (hl, pl, hr, pr) = (h0, p0, h1, p1);
+        }
+        let total: f64 = bits.iter().map(bit_len).sum();
+        // how far along it the place is
+        let mut q = 0.0;
+        {
+            let (mut acc, mut best) = (0.0, f64::MAX);
+            for b in &bits {
+                let pts = match b.mid {
+                    Some(m) => arc_pts(b.a, m, b.b, 0.002),
+                    None => vec![b.a, b.b],
+                };
+                for w in pts.windows(2) {
+                    let len = near(w[0], w[1]);
+                    let u = if len < EPS { 0.0 } else { (((at.0 - w[0].0) * (w[1].0 - w[0].0) + (at.1 - w[0].1) * (w[1].1 - w[0].1)) / (len * len)).clamp(0.0, 1.0) };
+                    let dd = near(at, (w[0].0 + (w[1].0 - w[0].0) * u, w[0].1 + (w[1].1 - w[0].1) * u));
+                    if dd < best {
+                        (best, q) = (dd, acc + u * len);
+                    }
+                    acc += len;
+                }
+            }
+        }
+        // the stretch that moves, and a lead each side of it that is cut (none on a side that ends loose:
+        // the track moves to its end there)
+        let loose = |h: Hold| matches!(h, Hold::Loose);
+        let snap = pc.w.min(lead / 4.0);
+        let mut s0 = if loose(hl) { 0.0 } else { (q - over / 2.0).max(lead.min(q)) };
+        let mut s1 = if loose(hr) { total } else { (q + over / 2.0).min(total - lead.min(total - q)) };
+        s0 = cut(&mut bits, s0, snap);
+        s1 = cut(&mut bits, s1, snap);
+        if s1 - s0 < snap.max(EPS) {
+            return Err(format!("the track of {} at ({}, {}) is {:.2} mm between what holds it: too short for a stretch of it to move with {} mm cut each side. Scoot what holds it", net, at.0, at.1, total, lead));
+        }
+        let c0 = if loose(hl) || s0 - lead <= snap { 0.0 } else { cut(&mut bits, s0 - lead, snap) };
+        let c1 = if loose(hr) || s1 + lead >= total - snap { total } else { cut(&mut bits, s1 + lead, snap) };
+        set_fates(&mut bits, |m| if m > s0 && m < s1 { Fate::Move } else if m > c0 && m < c1 { Fate::Lift } else { Fate::Keep });
+        let sh = |p: Pt| (p.0 + by.0, p.1 + by.1);
+        let mut guides = Vec::new();
+        let name = |l: usize| self.sc.layers[l].clone();
+        if !loose(hl) {
+            let to = if c0 <= EPS { self.end_of(hl, pl, self.layer_near(&bits, 0.0, true)) } else { self.kept_end(&bits, c0, false) };
+            guides.push(Guide { net: net.to_string(), from: place(sh(point_at(&bits, s0)), Some(&name(self.layer_near(&bits, s0, true)))), to, through: Vec::new() });
+        }
+        if !loose(hr) {
+            let to = if c1 >= total - EPS { self.end_of(hr, pr, self.layer_near(&bits, total, false)) } else { self.kept_end(&bits, c1, true) };
+            guides.push(Guide { net: net.to_string(), from: place(sh(point_at(&bits, s1)), Some(&name(self.layer_near(&bits, s1, false)))), to, through: Vec::new() });
+        }
+        let whole = c0 <= EPS && c1 >= total - EPS;
+        let mut all = bits;
+        all.extend(rests);
+        let (mut edits, mut rigid) = (Edits::new(), Vec::new());
+        self.write(&all, &[], by, &mut edits, &mut rigid);
+        let (cut_n, moved) = (guides.len(), rigid.len());
+        Ok(Scooted { text: edits.apply(d)?, guides, nets: vec![net.to_string()], rigid, whole, cut: cut_n, moved })
+    }
+}
+
+/// The scoot as edits to the board that was read, with tracks cut `lead` mm back from what moves.
+pub fn edit(rd: &Read, sc: &Scene, what: &What, by: Pt, lead: f64) -> Result<Scooted, String> {
+    let w = Work::new(rd, sc);
+    match what {
+        What::Part(name) => w.part(name, by, lead),
+        What::Stretch { net, at, layer, over } => w.stretch(net, *at, layer.as_deref(), *over, by, lead),
+    }
+}
+
+/// Where a part that moved stands too near what stays: its pads against the other nets' copper and
+/// the other parts' pads, one line a place.
+pub fn pads_stand(sc: &Scene, part: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let nl = sc.layers.len();
+    let mask = |p: &crate::scene::Pad| if p.tht { (1u32 << nl) - 1 } else if p.back { 1 << (nl - 1) } else { 1 };
+    for p in sc.pads.iter().filter(|p| p.ref_ == part) {
+        let clr = sc.rules.clearance.max(p.clearance).max(sc.nets[p.net as usize].clearance);
+        let name = format!("{}.{}", p.ref_, p.num);
+        for t in sc.copper.tracks.iter().filter(|t| (t.net != p.net || p.net == 0) && mask(p) & (1 << t.layer) != 0) {
+            let near = t.path.iter().any(|piece| {
+                let pts = match piece {
+                    PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
+                    PathPiece::Arc(v) => crate::geom::arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.005),
+                };
+                pts.windows(2).any(|w| p.shape.dist_seg(w[0], w[1]) - t.width / 2.0 < clr - 1e-4)
+            });
+            if near {
+                out.push(format!("{} stands within {} mm of a track of {} on {}", name, clr, sc.nets[t.net as usize].name, sc.layers[t.layer]));
+            }
+        }
+        for v in sc.copper.vias.iter().filter(|v| v.net != p.net || p.net == 0) {
+            if p.shape.dist(v.x, v.y) - v.size / 2.0 < clr - 1e-4 {
+                out.push(format!("{} stands within {} mm of a via of {} at ({:.2}, {:.2})", name, clr, sc.nets[v.net as usize].name, v.x, v.y));
+            }
+        }
+        for o in sc.pads.iter().filter(|o| o.ref_ != part && (o.net != p.net || p.net == 0) && mask(o) & mask(p) != 0) {
+            let (a, b) = (p.shape.bbox(), o.shape.bbox());
+            if a.0 - clr > b.2 || b.0 - clr > a.2 || a.1 - clr > b.3 || b.1 - clr > a.3 {
+                continue;
+            }
+            if p.shape.gap(&o.shape) < clr - 1e-4 {
+                out.push(format!("{} stands within {} mm of pad {}.{}", name, clr, o.ref_, o.num));
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
