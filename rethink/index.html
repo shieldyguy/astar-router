@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free the pin</title>
+<style>
+  body { font: 17px/1.55 Georgia, serif; color: #1c1c1c; background: #fbfaf7; max-width: 860px; margin: 40px auto; padding: 0 22px 80px; }
+  h1 { font-size: 34px; line-height: 1.15; margin: 0 0 6px; }
+  h2 { font-size: 22px; margin: 44px 0 8px; }
+  .sub { color: #555; margin: 0 0 28px; }
+  .lead { font-size: 20px; }
+  table { border-collapse: collapse; width: 100%; font: 14px/1.4 -apple-system, Helvetica, sans-serif; margin: 14px 0; }
+  th, td { text-align: left; padding: 6px 9px; border-bottom: 1px solid #ddd8cc; vertical-align: top; }
+  th { background: #efece3; }
+  td.n, th.n { text-align: right; white-space: nowrap; }
+  figure { margin: 20px 0; }
+  figure img { width: 100%; border: 1px solid #cfc9b8; display: block; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  figcaption { font: 14px/1.45 -apple-system, Helvetica, sans-serif; color: #444; margin-top: 7px; }
+  .rule { background: #fff; border-left: 4px solid #b8452c; padding: 10px 16px; margin: 16px 0; font-size: 19px; }
+  code { font: 14px Menlo, monospace; background: #efece3; padding: 1px 4px; }
+  .small { font: 14px/1.5 -apple-system, Helvetica, sans-serif; color: #444; }
+  @media (max-width: 640px) { .pair { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<h1>Free the pin</h1>
+<p class="sub">What stood between 337 and 345 on the USB audio interface, and what to build because of it. 20 December 2026.</p>
+
+<p class="lead">The last eight nets were not eight routes that needed a lane. They were pins of three chips, each walled in by a piece of copper the same job had laid a few minutes earlier, and no tool or agent was allowed to take that piece back. The idea: <b>when a pin is shut in, the router lifts everything standing within a few millimetres of it, whoever laid it, and routes that small patch again with the pin in it.</b></p>
+
+<div class="rule">Copper laid in this job is the job's to lift. A pin that is shut in gets its neighbourhood back.</div>
+
+<p>I tried it on the trial board with a 40-line script and the router as it is installed today. Lifting 3 mm round the shut-in pads and running <code>astar route</code> once took the board from 338 nets joined to <b>344 of 345 in 25 seconds</b>, and KiCad's DRC agrees (14 open connections down to 2). The one net left sits on two chip sides that astar's own egress plan had called short of room in 0.3 seconds, before any copper existed. That one is placement.</p>
+
+<h2>What was actually in the way</h2>
+
+<p>The router's own report on the trial board names every blocker. None of them is a lane.</p>
+
+<table>
+<tr><th>Open net</th><th>Pin that could not be left</th><th>What walled it (measured with <code>pcb near</code>)</th></tr>
+<tr><td>LINEOUT_AOUTA<br>LINEOUT_AOUTB<br>LINEOUT_VCPFN</td><td>U26.14, U26.16, U26.18<br>(0.4 mm pitch, each between two ground pins)</td><td>Ground vias dropped straight out of pins 15 and 19, and the two ground taps on 13 and 17. A track fits between them with room to spare; one via beside the lane leaves it 0.09 mm short. Pins 15 and 19 were also joined inward to the ground pad, so those vias bought nothing.</td></tr>
+<tr><td>+1V8<br>DAC_SDIN18</td><td>U26.4, U26.2</td><td>One short run: pin 5's filter capacitor C200 sits in front of pins 1 to 3, so its track crosses the mouths of pins 4, 3 and 2 (5.7 mil from pin 4).</td></tr>
+<tr><td>DAC_RSTN</td><td>U26.28</td><td>One VP_DAC1 via, 7.4 mil from the pad's end.</td></tr>
+<tr><td>DAC_SDIN18</td><td>U34.2</td><td>A +1V8 track across its mouth, 16.7 mil out.</td></tr>
+<tr><td>ADC_PDN</td><td>U9.20</td><td>A 20 mil +3V3 track 5.9 mil to one side, DAC_RST's stub 7.8 mil to the other.</td></tr>
+<tr><td>+5V_BUS</td><td>R375.1, R378.1</td><td>The rail's pour did not reach them. Fixed by redrawing the pour; today's router joins it by a 12 mm track.</td></tr>
+</table>
+
+<div class="pair">
+<figure><img src="u26n-before.png" alt="U26 north side on the trial board"><figcaption><b>Trial board, U26 north, bottom copper.</b> Pins 14, 16 and 18 have no copper. The round vias on 15 and 19 and the fenced taps on 13 and 17 were laid before the router ran, so the router called them "copper the board came with".</figcaption></figure>
+<figure><img src="u26n-after.png" alt="U26 north side after lift and reroute"><figcaption><b>Same board after lift and one router run.</b> Nobody drew anything. Pins 15 and 19 go into the ground pad, and 14, 16 and 18 walk straight out.</figcaption></figure>
+</div>
+
+<figure style="max-width:430px"><img src="u26w-before.png" alt="U26 west side"><figcaption><b>U26 west.</b> The run from pin 5 to C200 crosses in front of pins 4, 3 and 2. This is where the one remaining net lives, and it is a capacitor in the wrong place, not a routing problem.</figcaption></figure>
+
+<h2>Where the background's diagnosis is wrong</h2>
+
+<p><b>"Three 50 mm control lines needing a lane through dense copper."</b> They are 50 mm long, but the lane was never the difficulty. With 2 mm cleared round their end pins, the router laid all seven open nets, 276 mm of track, in 0.64 seconds with no guidance. What stopped them was the last half millimetre at U26.28, U34.2 and U9.20.</p>
+
+<p><b>What the agents did with two hours.</b> The second attempt ran the whole-board router four times and got the same seven open nets with word-for-word the same messages each time. Across every attempt, zero parts moved and no neighbour's copper was lifted. The hand attempt did join all eight, and shorted ADC_PDN to +3V3 doing it. Chris's line that nothing works if the neighbours are fixed is exactly right. The tools made the neighbours fixed: each stage of <code>pcb astar</code> (thermal vias, near runs, taps, plane vias, then the route) freezes its copper for the next, and <code>pcb reroute</code> lifts whole nets by name, never the thing in the way.</p>
+
+<h2>The proof, with its costs</h2>
+
+<table>
+<tr><th>What was done to the trial board</th><th class="n">Nets joined</th><th class="n">Time</th></tr>
+<tr><td>Nothing; route again (control)</td><td class="n">338 of 345</td><td class="n">15 s</td></tr>
+<tr><td>Lift 1 mm round the shut-in pads, route once</td><td class="n">341</td><td class="n">18 s</td></tr>
+<tr><td>Lift 2 mm (226 track pieces, 29 vias), route once</td><td class="n">343</td><td class="n">9 s</td></tr>
+<tr><td>Lift 3 mm (415 track pieces, 60 vias), route once</td><td class="n"><b>344</b></td><td class="n">25 s</td></tr>
+<tr><td>Lift 2 mm, route only the seven open nets</td><td class="n">7 of 7</td><td class="n">0.64 s</td></tr>
+<tr><td>...then lay the lifted neighbours back afterwards</td><td class="n">340</td><td class="n">9 s</td></tr>
+</table>
+
+<p>The last two rows matter. Routing the losers first and the neighbours second just moves the problem next door (five different nets open). The patch has to be negotiated together, which is what astar's route already does; it only needs permission to include the old copper in the patch.</p>
+
+<p class="small">Costs seen in the proof, not hidden: the script is crude and left 23 dangling stubs; the router's relay produced one 0.002 mm clearance fault (an arc against a via); the U26.13 and U26.17 ground taps came back joined to the ground pad as well, which breaks what a tap is for; and capacitor runs laid by the near stage were relaid by the general router, so some are longer. A built version has to relay lifted taps and near runs as taps and near runs, which astar learned to take as facts in commit 5015918. KiCad judged the result through <code>pcb drc</code>; the two via-in-pad errors at U25 were on the trial board already.</p>
+
+<h2>Why this beats the ideas on the table</h2>
+
+<p><b>Waypoints</b> steer the middle of a route. On this board no middle needed steering; the prototype's own finding (a checkpoint cannot open a path the search could not find) is the same fact seen from the other side. Rejected for this problem.</p>
+
+<p><b>Scoot and push-and-shove.</b> Scoot is the right instinct aimed at the wrong mechanism. Shoving a track sideways is a new geometric engine. In a router that renegotiates a patch in about a second, lifting the patch and routing it again <i>is</i> scoot, and it is already written. It also does what a shove cannot: it deleted two ground vias that had no reason to exist.</p>
+
+<p><b>Less scaffolding, let the model route by hand.</b> The hand attempt took over 40 minutes and left a short. An agent editing track coordinates is doing slowly what the router does in a second. The agent's judgement is worth spending on the one thing left over, which is moving C200.</p>
+
+<p><b>Small clearance utilities.</b> They exist. <code>pcb near</code> and <code>pcb egress</code> answered every question on this page in two seconds each. The answers were available; nothing acted on them.</p>
+
+<h2>What to build</h2>
+
+<p><b>1. Free, inside astar (the idea).</b> After the route, for each pad left open: lift the tracks and vias within 1 mm of it, old or new, put their nets back as jobs with the pad's net, renegotiate that patch, and widen to 2 then 3 mm if it is still open. Taps and near runs go back as taps and near runs. Report what was lifted. The work is in <code>src/route/old.rs</code>, which today treats an island of old copper as one unliftable thing, and in the job list. A few hundred lines and fixtures; days, not weeks. The same thing as a verb for an agent: <code>pcb free BOARD U26.14</code>.</p>
+
+<p><b>2. Read the egress plan before routing (a day).</b> <code>astar egress</code> on the unrouted board took 0.28 s and said <i>U26 side W on B.Cu: need 9, have 6, short by 3</i> and <i>U34 side W: need 9, have 7, short by 2</i>. Those are the two sides where the last net is still open after everything else. The plan is finished as a report (T4.1 to T4.5) and the route does not use it (T4.6 and T4.7 are not built). Printing its deficits as the first lines of <code>pcb astar</code>, with the move it suggests, turns the hardest leftover into a placement fix made before the first track.</p>
+
+<h2>What would prove this wrong</h2>
+
+<ul>
+<li>Open nets on other boards that are not shut-in pins: a full channel in the middle of the board, where no small lift helps. Then waypoints and shove are back in play.</li>
+<li>The lift not converging: here 1, 2, 3 mm gave 341, 343, 344. If other boards need the radius to keep growing, this is just a slow whole-board reroute.</li>
+<li>The relaid patch being worse copper than what was lifted (longer capacitor runs, broken taps) often enough that Chris would not accept it.</li>
+<li>The last net here not falling to a small move of C200 and a little more room at U34's west side.</li>
+</ul>
+
+<h2>The smallest experiment</h2>
+
+<p>No Rust needed to decide. Two steps, about half an hour:</p>
+<ol>
+<li>On this board, move C200 to face pin 5 (and at U34 make the room its west side lacks; the egress plan names a move), run the chain, then <code>lift.py</code> at 3 mm and one <code>astar route</code>. If KiCad says 345 of 345, the whole finish took under a minute of machine time and one placement decision.</li>
+<li>Run the same script on every corpus board that ends with nets open and count how many opens are shut-in pins and how many fall. If most do, build Free. If most are lanes, do not.</li>
+</ol>
+<p class="small">The script is <code>rethink/lift.py</code> beside this page: <code>lift.py IN OUT RADIUS X,Y ...</code>. All work was done on copies; nothing in the project or in <code>~/tools</code> was changed.</p>
+
+</body>
+</html>
