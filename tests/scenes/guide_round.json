@@ -1,0 +1,244 @@
+{
+ "version": 2,
+ "units": "mm",
+ "source": {
+  "board": "guide_round",
+  "note": "S1 and S2 stand either side of a wall of W's copper on the front; the way round its foot is shorter than two vias cost, so the plain route goes round; a checkpoint on the back, under the wall, takes it straight across"
+ },
+ "stack": {
+  "copper": [
+   "F.Cu",
+   "B.Cu"
+  ]
+ },
+ "outline": [
+  {
+   "line": [
+    0,
+    0,
+    20,
+    0
+   ]
+  },
+  {
+   "line": [
+    20,
+    0,
+    20,
+    12
+   ]
+  },
+  {
+   "line": [
+    20,
+    12,
+    0,
+    12
+   ]
+  },
+  {
+   "line": [
+    0,
+    12,
+    0,
+    0
+   ]
+  }
+ ],
+ "rules": {
+  "track": 0.2,
+  "clearance": 0.15,
+  "via": 0.6,
+  "drill": 0.3,
+  "edge": 0.3,
+  "hole_clearance": 0.25
+ },
+ "nets": [
+  {
+   "name": "S"
+  },
+  {
+   "name": "W"
+  }
+ ],
+ "pads": [
+  {
+   "ref": "S1",
+   "num": "1",
+   "net": "S",
+   "at": [
+    2,
+    3
+   ],
+   "fp": [
+    2,
+    3
+   ],
+   "size": [
+    0.5,
+    0.5
+   ],
+   "tht": false,
+   "shape": {
+    "poly": [
+     [
+      1.75,
+      2.75
+     ],
+     [
+      2.25,
+      2.75
+     ],
+     [
+      2.25,
+      3.25
+     ],
+     [
+      1.75,
+      3.25
+     ]
+    ],
+    "r": 0
+   }
+  },
+  {
+   "ref": "S2",
+   "num": "1",
+   "net": "S",
+   "at": [
+    18,
+    3
+   ],
+   "fp": [
+    18,
+    3
+   ],
+   "size": [
+    0.5,
+    0.5
+   ],
+   "tht": false,
+   "shape": {
+    "poly": [
+     [
+      17.75,
+      2.75
+     ],
+     [
+      18.25,
+      2.75
+     ],
+     [
+      18.25,
+      3.25
+     ],
+     [
+      17.75,
+      3.25
+     ]
+    ],
+    "r": 0
+   }
+  },
+  {
+   "ref": "W1",
+   "num": "1",
+   "net": "W",
+   "at": [
+    10,
+    0.7
+   ],
+   "fp": [
+    10,
+    0.7
+   ],
+   "size": [
+    0.5,
+    0.5
+   ],
+   "tht": false,
+   "shape": {
+    "poly": [
+     [
+      9.75,
+      0.44999999999999996
+     ],
+     [
+      10.25,
+      0.44999999999999996
+     ],
+     [
+      10.25,
+      0.95
+     ],
+     [
+      9.75,
+      0.95
+     ]
+    ],
+    "r": 0
+   }
+  },
+  {
+   "ref": "W2",
+   "num": "1",
+   "net": "W",
+   "at": [
+    10,
+    7
+   ],
+   "fp": [
+    10,
+    7
+   ],
+   "size": [
+    0.5,
+    0.5
+   ],
+   "tht": false,
+   "shape": {
+    "poly": [
+     [
+      9.75,
+      6.75
+     ],
+     [
+      10.25,
+      6.75
+     ],
+     [
+      10.25,
+      7.25
+     ],
+     [
+      9.75,
+      7.25
+     ]
+    ],
+    "r": 0
+   }
+  }
+ ],
+ "keepouts": [],
+ "copper": {
+  "tracks": [
+   {
+    "net": "W",
+    "layer": "F.Cu",
+    "width": 0.4,
+    "path": [
+     {
+      "line": [
+       10,
+       0.7,
+       10,
+       7
+      ]
+     }
+    ]
+   }
+  ],
+  "vias": [],
+  "zones": []
+ }
+}

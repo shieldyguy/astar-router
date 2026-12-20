@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="784" font-family="Helvetica, Arial, sans-serif">
+<defs><pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#f3e9c6"/><line x1="0" y1="0" x2="0" y2="8" stroke="#b89a2e" stroke-width="2"/></pattern></defs>
+<rect width="100%" height="100%" fill="white"/>
+<text x="20" y="28" font-size="18" fill="#222">3 before: astar route --nets S. Round the ring of keep-out</text>
+<rect x="20" y="44" width="1200" height="720" fill="#f7f7f4" stroke="#444" stroke-width="2"/>
+<polygon points="440.0,194.0 800.0,194.0 800.0,212.0 440.0,212.0" fill="url(#hatch)" stroke="#b89a2e"/>
+<polygon points="440.0,596.0 800.0,596.0 800.0,614.0 440.0,614.0" fill="url(#hatch)" stroke="#b89a2e"/>
+<polygon points="440.0,194.0 458.0,194.0 458.0,614.0 440.0,614.0" fill="url(#hatch)" stroke="#b89a2e"/>
+<polygon points="782.0,194.0 800.0,194.0 800.0,614.0 782.0,614.0" fill="url(#hatch)" stroke="#b89a2e"/>
+<polygon points="125.0,389.0 155.0,389.0 155.0,419.0 125.0,419.0" fill="#9a9a9a" stroke="#555"/>
+<text x="140.0" y="383.0" font-size="13" text-anchor="middle" fill="#333">S1 (S)</text>
+<polygon points="1085.0,389.0 1115.0,389.0 1115.0,419.0 1085.0,419.0" fill="#9a9a9a" stroke="#555"/>
+<text x="1100.0" y="383.0" font-size="13" text-anchor="middle" fill="#333">S2 (S)</text>
+<path d="M 1100.00 404.00 L 895.57 608.43 A 60.00 60.00 0 0 1 853.15 626.00 L 386.85 626.00 A 60.00 60.00 0 0 1 344.43 608.43 L 140.00 404.00 " fill="none" stroke="#d0342c" stroke-width="12.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+</svg>

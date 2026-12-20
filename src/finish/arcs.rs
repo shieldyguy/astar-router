@@ -242,6 +242,8 @@ impl Router {
                     // the cut-off tip may be what carries a branch, a via or a pad of the net
                     let mut ok = !near(ends.get(&(net, layer)), c.p, t + 1e-3) && !near(vias.get(&net), c.p, t + 1e-3) && !self.statics.own_pad_within(c.p, lmask, net, t + 1e-3);
                     let chords = arc_points(s, m, e, CHORD);
+                    // nor is a track taken off a checkpoint it passes (`route::guide`)
+                    ok = ok && self.arc_keeps_marks(net, layer, s, c.p, e, &chords);
                     if ok {
                         for w in chords.windows(2) {
                             if !self.statics.track_clear(w[0], w[1], half, clr[net as usize] + EPS, lmask, net) || !idx.clear(w[0], w[1], half, net, lmask, &clr) {

@@ -49,6 +49,13 @@ pub struct Cfg {
     /// near pairs (`--near PAD=TO`): PAD is joined to the copper TO stands in by a track on their own
     /// layer, over the scene's own
     pub near: Vec<(String, String)>,
+    /// guides (`astar guide`, `route::guide`): a net taken from one pad to another through checkpoints
+    pub guides: Vec<super::guide::Guide>,
+    /// how near a checkpoint the track passes, mm: the checkpoint is the round of this radius. The path is
+    /// found and pulled tight within half of it, and an arc that cuts its corner there stays within all of it
+    pub guide_mm: f64,
+    /// how far a checkpoint no track can come to may be moved to a place one can, mm
+    pub guide_reach_mm: f64,
     /// how far a stub reaches from the copper of the pad it stands on: a net kept to layers may run that
     /// far on another layer, to reach a via, and a net may be drawn narrower than it asks that far, where
     /// its full width does not fit (`stub`)
@@ -103,6 +110,9 @@ impl Default for Cfg {
             route_on: Vec::new(),
             taps: Vec::new(),
             near: Vec::new(),
+            guides: Vec::new(),
+            guide_mm: 0.5,
+            guide_reach_mm: 2.0,
             stub_mm: 2.5,
             rip_mm: 8.0,
             rip_drop_mm: 3.0,
@@ -150,9 +160,11 @@ impl Cfg {
             ("--pressure", self.pressure),
             ("--radius", self.radius_mm),
             ("--seconds", self.budget_s),
+            ("--within", self.guide_mm),
+            ("--reach", self.guide_reach_mm),
         ] {
             let top = match name {
-                "--weight" | "--weight-soft" | "--inner" | "--pressure" | "--radius" | "--lane" | "--fence" => 100.0,
+                "--weight" | "--weight-soft" | "--inner" | "--pressure" | "--radius" | "--lane" | "--fence" | "--within" | "--reach" => 100.0,
                 "--seconds" => 1e9,
                 _ => 10_000.0,
             };

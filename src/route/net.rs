@@ -253,6 +253,28 @@ impl Router {
             self.commit(j, &path, Some(b), Some(t));
             links.push((ib, it, path));
         }
+        // The guides next (`guide`): the net taken from one pad to another through its checkpoints, as one
+        // track, before anything else of it is routed. A guide that has no way is not laid another way:
+        // the net is left as it stands, and the report says which leg and what is in the way.
+        let mine: Vec<usize> = (0..self.guided.len()).filter(|&gi| self.guided[gi].net == net).collect();
+        for gi in mine {
+            let (a, b) = (self.guided[gi].from, self.guided[gi].to);
+            let (Some(ia), Some(ib)) = (pads.iter().position(|&p| p == a), pads.iter().position(|&p| p == b)) else { continue };
+            match self.lay_guide(j, gi) {
+                Some(path) => {
+                    let (first, last) = (path[0], *path.last().unwrap());
+                    stubbed.push((a, first.2, first.1));
+                    stubbed.push((b, last.2, last.1));
+                    links.push((ia, ib, path));
+                }
+                None => {
+                    self.jobs[j].open = pads.iter().copied().filter(|&p| p != a).collect();
+                    self.jobs[j].walled = self.jobs[j].open.clone();
+                    self.jobs[j].done = true;
+                    return;
+                }
+            }
+        }
         // the net's islands of old copper (`old`), and for each the pieces of the pour its copper lies in:
         // (a cell of the piece, the piece's group)
         let isle_of: Vec<Option<usize>> = pads.iter().map(|p| self.old.of_pad.get(p).copied()).collect();

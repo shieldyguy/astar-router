@@ -4,6 +4,7 @@
 //!                                                  3 a stub narrower than asked under --strict, 4 its own check
 //!                                                  found fault with the plan
 //!     astar SCENE.json PLAN.json [flags]           the same, the old way: exit 0 whenever a plan was written
+//!     astar guide ... --net N --from PAD --to PAD --through X,Y ...   one net through checkpoints (`route::guide`)
 //!     astar egress SCENE.json [flags]              the egress plan of a scene, before any copper is laid
 //!     astar check SCENE.json PLAN.json             astar's own exact check of a plan: exit 0 clean, 1 findings
 //!     astar explain                                not built yet: it says whose it is
@@ -17,6 +18,16 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                           a board in, the routed board out, its .kicad_pro, .kicad_dru and .kicad_prl copied beside it
        astar scene IN.kicad_pcb [-o SCENE.json]                the board as a scene (docs/scene.md)
        astar lay BOARD.kicad_pcb PLAN.json -o OUT.kicad_pcb    a plan laid on the board it was made for
+       astar guide IN.kicad_pcb -o OUT.kicad_pcb --net NET --from REF.NUM --to REF.NUM --through X,Y[@LAYER] [X,Y ...]
+             [--within MM] [--reach MM] [flags as astar route]
+                                                               one net laid from one pad to the other through checkpoints, in order
+                                                               (mm), as one track; the rest of the net is joined to it, and no other
+                                                               net gets copper. A checkpoint is a place to pass, not a point: the
+                                                               track passes within --within of it (0.5). One no track can come to is
+                                                               moved to the nearest place one can, at most --reach away (2), and the
+                                                               run says so. A leg with no way is named with what stands in it, and
+                                                               nothing is laid: exit 1 (astar: guide: ... lines). SCENE.json PLAN.json
+                                                               in place of the board, as astar route
        astar ties IN.kicad_pcb [--taps PIN=PAD[,...]]          the ties of the board (astar --passes), one a line: PAD PAD NET into|beside,
                                                                whatever copper the board has
        astar route SCENE.json PLAN.json [--pitch MM] [--weight W] [--weight-soft W] [--via MM] [--plane-via MM]
@@ -82,7 +93,12 @@ fn main() {
     match args.first().map(|a| a.as_str()) {
         Some("route") => {
             args.remove(0);
-            route_command(&args, false)
+            route_command(&args, false, Cfg::default())
+        }
+        Some("guide") => {
+            args.remove(0);
+            let (cfg, rest) = guide_flags(&args);
+            route_command(&rest, false, cfg)
         }
         Some("scene") => std::process::exit(astar::io::cli::scene_command(&args[1..])),
         Some("ties") => std::process::exit(astar::io::cli::ties_command(&args[1..])),
@@ -91,14 +107,71 @@ fn main() {
         Some("explain") => refuse("explain is not built yet. It is T12's: why a pad or a net could not be joined."),
         Some("egress") => std::process::exit(astar::passes::egress::command(&args[1..])),
         // the old form has no command and never exits 1
-        _ => route_command(&args, true),
+        _ => route_command(&args, true, Cfg::default()),
     }
 }
 
-/// `astar route`: flags into a `Cfg`, the scene read, routed, the plan written.
-fn route_command(args: &[String], old_form: bool) -> ! {
-    let t0 = Instant::now();
+/// `astar guide`: its own flags into a `Cfg` that routes the one net through its checkpoints; what is
+/// left is `astar route`'s (the board or the scene, where the result goes, the router's own flags).
+fn guide_flags(args: &[String]) -> (Cfg, Vec<String>) {
+    const HOW: &str = "astar guide takes --net NET --from REF.NUM --to REF.NUM --through X,Y[@LAYER] [X,Y[@LAYER] ...] (mm, in order from the first pad), and --within MM, --reach MM";
     let mut cfg = Cfg::default();
+    let (mut net, mut from, mut to): (Option<String>, Option<String>, Option<String>) = (None, None, None);
+    let mut through: Vec<(f64, f64, Option<String>)> = Vec::new();
+    let mut rest: Vec<String> = Vec::new();
+    // a checkpoint: X,Y or X,Y@LAYER
+    let point = |s: &str| -> Option<(f64, f64, Option<String>)> {
+        let (at, layer) = match s.split_once('@') {
+            Some((at, l)) if !l.is_empty() => (at, Some(l.to_string())),
+            Some(_) => return None,
+            None => (s, None),
+        };
+        let (x, y) = at.split_once(',')?;
+        Some((x.trim().parse().ok()?, y.trim().parse().ok()?, layer))
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        match a {
+            "--net" | "--from" | "--to" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) if !v.starts_with("--") => *(if a == "--net" { &mut net } else if a == "--from" { &mut from } else { &mut to }) = Some(v.clone()),
+                    _ => refuse(HOW),
+                }
+            }
+            "--through" => {
+                let before = through.len();
+                while let Some(p) = args.get(i + 1).and_then(|s| point(s)) {
+                    through.push(p);
+                    i += 1;
+                }
+                if through.len() == before {
+                    refuse(HOW);
+                }
+            }
+            "--within" | "--reach" => {
+                i += 1;
+                match args.get(i).and_then(|s| s.parse::<f64>().ok()) {
+                    Some(v) => *(if a == "--within" { &mut cfg.guide_mm } else { &mut cfg.guide_reach_mm }) = v,
+                    None => refuse(HOW),
+                }
+            }
+            _ => rest.push(args[i].clone()),
+        }
+        i += 1;
+    }
+    let (Some(net), Some(from), Some(to)) = (net, from, to) else { refuse(HOW) };
+    // (the one net is routed, and nothing else: copper the board has stays, and no other net gets any)
+    cfg.nets.push(net.clone());
+    cfg.guides.push(astar::route::Guide { net, from, to, through });
+    (cfg, rest)
+}
+
+/// `astar route`: flags into a `Cfg`, the scene read, routed, the plan written.
+fn route_command(args: &[String], old_form: bool, cfg: Cfg) -> ! {
+    let t0 = Instant::now();
+    let mut cfg = cfg;
     let mut files: Vec<String> = Vec::new();
     let mut strict = false;
     // the board form: IN.kicad_pcb -o OUT.kicad_pcb, the plan and the scene written too when asked

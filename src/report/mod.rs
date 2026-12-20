@@ -143,6 +143,9 @@ impl Router {
         if off > 0 {
             self.note("ends", 0, None, format!("{} of {} track ends at pads are laid as the grid found them, a step beside the pad's own line, where that line was not clear", off, on + off));
         }
+        for (net, at, said) in self.guides_said() {
+            self.note("guide", net, at, said);
+        }
         for (n, got, all) in self.open_nets() {
             let pad = self.jobs.iter().filter(|j| j.net == n).find_map(|j| j.open.first().copied().or(if j.done { None } else { j.pad }));
             let at = pad.map(|p| (self.sc.pads[p].x, self.sc.pads[p].y));
@@ -166,6 +169,11 @@ impl Router {
             walled.dedup();
             crowded.dedup();
             let mut why = String::new();
+            // a guide that has no way: the net is left as it stood, and the guide's own note says why
+            if self.guided.iter().any(|g| g.net == n && g.failed.is_some()) {
+                self.note("open", n, at, format!("{} of {} pads joined; its guide has no way, and the net is not laid another way", got, all));
+                continue;
+            }
             // a net that cannot pass at its width is not squeezed through: where, and how much room is
             // missing (`stub::Pinch`), for each pad the board itself leaves no way to, a place once
             let mut pinched: Vec<crate::route::stub::Pinch> = Vec::new();

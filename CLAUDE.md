@@ -49,6 +49,17 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   open and says so; it can also cost a neighbour its way on a tight board, which the run reports like any
   open net. The plan's notes say how much runs where, and astar's check holds the plan to the rule.
   KiCad's DRC knows nothing of this rule.
+- One net by hand, through checkpoints (a prototype, on its branch):
+
+      astar guide IN.kicad_pcb -o OUT.kicad_pcb --net NET --from REF.NUM --to REF.NUM --through X,Y[@LAYER] [X,Y ...]
+
+  The net is laid from the one pad to the other through the checkpoints in order (mm), as one track with
+  the router's own exits, widths, clearances and arcs; the rest of the net is joined to it and no other net
+  gets copper. A checkpoint is a place to pass, not a point: the track passes within `--within` of it (0.5).
+  One no track can come to is moved to the nearest place one can, at most `--reach` away (2), and the run
+  says so. A leg with no way is named with what stands in it, nothing of the guide is laid and the net is
+  not routed another way: exit 1. `astar: guide: NET: ...` says what became of it. Nothing is lifted for a
+  guide.
 - A net left open says what is in its way: `astar: open: NET: ...` names the pad or keep-out that shuts
   a pad in, or the nets whose copper the nearest way runs through, with the place.
 - **Pours are drawn on the board before the route.** A net's pour is a zone on the board: any layer, the

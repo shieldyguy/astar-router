@@ -123,6 +123,7 @@ impl Router {
         for i in 0..=m {
             bad[i + 1] = bad[i] + costs[i];
         }
+        let marks = self.marks_of(net);
         let sgn = |v: i32| v.signum();
         // one hop from node i to node j: straight, or an elbow tried both ways; the legs as (dx, dy, steps)
         // (`straight`: only a hop that begins in the heading `from`)
@@ -193,6 +194,22 @@ impl Router {
                     y += sy * n;
                 }
                 if necks > had {
+                    continue;
+                }
+                // nor is a track pulled off a checkpoint it passes (`route::guide`)
+                let drawn = || {
+                    let (mut x, mut y) = (ax, ay);
+                    let mut nodes = vec![run[i]];
+                    for &(sx, sy, n) in &legs {
+                        for _ in 0..n {
+                            x += sx;
+                            y += sy;
+                            nodes.push((l as u8, y as u16, x as u16));
+                        }
+                    }
+                    nodes
+                };
+                if !marks.is_empty() && !self.keeps_marks(&marks, &run[i..=j], drawn) {
                     continue;
                 }
                 return Some(legs);
