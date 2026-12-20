@@ -8,6 +8,7 @@ mod duo;
 mod ends;
 pub(crate) mod exact;
 pub(crate) mod fill;
+pub mod guide;
 mod job;
 mod lay;
 mod mend;
@@ -22,6 +23,7 @@ mod wall;
 
 pub use access::Access;
 pub use cfg::Cfg;
+pub use guide::{End, Guide, Guided};
 pub use drive::{route, unpoured, Routed};
 pub use job::{Job, JobKind, Piece, Track};
 pub use negotiate::PASS;
@@ -113,6 +115,8 @@ pub struct Router {
     pub ties: Vec<(u16, Track)>,
     /// how many of them take a pin into the pad it points at
     pub faced: usize,
+    /// the guides: a net taken from one pad to another through checkpoints (`guide`)
+    pub guided: Vec<Guided>,
     /// the pads each tie joins, and whether it is a pin into the pad it points at
     pub tie_pads: Vec<(usize, usize, bool)>,
     /// the ties are found as on a board with no copper yet: two pads the board's copper joins are tied
@@ -329,6 +333,43 @@ pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
             _ => return Err(format!("--taps {}={}: the board has no pad {} (REF.NUM)", pin, pad, pad)),
         }
     }
+    let (minx, miny, maxx, maxy) = extent(sc);
+    for g in &cfg.guides {
+        let said = format!("guide {} {} to {}", g.net, g.from, g.to);
+        let find = |name: &str| sc.pads.iter().find(|p| format!("{}.{}", p.ref_, p.num) == *name);
+        let Some(net) = sc.nets.iter().skip(1).position(|n| n.name == g.net) else { return Err(format!("{}: the board has no net of that name", said)) };
+        for pad in [&g.from, &g.to] {
+            // (a place on the net's own copper, X,Y[@LAYER], in place of a pad)
+            if let Some((x, y, layer)) = guide::place_of(pad) {
+                if !(x >= minx && x <= maxx && y >= miny && y <= maxy) {
+                    return Err(format!("{}: ({}, {}) is not on the board", said, x, y));
+                }
+                if let Some(l) = layer.as_ref().filter(|l| !sc.layers.contains(l)) {
+                    return Err(format!("{}: the board has no copper layer {} (it has {})", said, l, sc.layers.join(", ")));
+                }
+                continue;
+            }
+            match find(pad) {
+                Some(p) if p.net as usize == net + 1 => {}
+                Some(_) => return Err(format!("{}: {} is not a pad of {}", said, pad, g.net)),
+                None => return Err(format!("{}: the board has no pad {} (REF.NUM)", said, pad)),
+            }
+        }
+        if g.from == g.to {
+            return Err(format!("{}: a guide runs between two ends", said));
+        }
+        if sc.nets[net + 1].plane.is_some() {
+            return Err(format!("{}: {} has a plane, and its pads go down to it: no track of it is guided", said, g.net));
+        }
+        for (x, y, layer) in &g.through {
+            if !(*x >= minx && *x <= maxx && *y >= miny && *y <= maxy) {
+                return Err(format!("{}: the checkpoint ({}, {}) is not on the board, which is {} to {} across and {} to {} down", said, x, y, minx, maxx, miny, maxy));
+            }
+            if let Some(l) = layer.as_ref().filter(|l| !sc.layers.contains(l)) {
+                return Err(format!("{}: the board has no copper layer {} (it has {})", said, l, sc.layers.join(", ")));
+            }
+        }
+    }
     for (name, layers) in &cfg.route_on {
         if !sc.nets.iter().skip(1).any(|n| like(name, &n.name)) {
             return Err(format!("--route-on {}: the board has no net of that name", name));
@@ -346,7 +387,6 @@ pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
     for n in asked.nets.iter().skip(1).filter(|n| n.keep != 0 && n.plane.is_none() && n.keep & !planes == 0) {
         return Err(format!("{} is kept to layers that are all another net's plane: it has nowhere to run", n.name));
     }
-    let (minx, miny, maxx, maxy) = extent(sc);
     let (_, _, w, h) = Field::grid(minx, miny, maxx, maxy, cfg.pitch, (0.0, 0.0));
     let cells = w.saturating_mul(h).saturating_mul(sc.layers.len());
     if w > MAX_NODES_ACROSS || h > MAX_NODES_ACROSS || cells > cfg.max_cells {
@@ -706,6 +746,7 @@ impl Router {
             old: old::Old::default(),
             ties: Vec::new(),
             faced: 0,
+            guided: Vec::new(),
             tie_pads: Vec::new(),
             ties_bare: false,
             hosted,
@@ -744,6 +785,7 @@ impl Router {
             r.keeps.insert(ni as u16, crate::search::Keep { layers: r.sc.nets[ni].keep, pads, reach: r.cfg.stub_mm });
         }
         r.wear = vec![0u8; r.f.cells.len()];
+        r.find_guides();
         Ok(r)
     }
 }

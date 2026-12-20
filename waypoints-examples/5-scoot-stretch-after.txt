@@ -1,0 +1,6 @@
+astar: 1 of 1 nets joined (27 not asked for), 2.3 mm, 0 vias; 0.017 s (read 0.000, build 0.017, route 0.000); 2 searches, 30 expanded, 0 rounds, 0 routed again
+astar: note: the scene carries 3 fab floors (of clearance, hole to hole and edge): not used yet
+astar: guide: HP_OUT_R: its copper at (30.45, 21.00) to its copper at (30.05, 20.00): laid as one track
+astar: guide: HP_OUT_R: its copper at (30.45, 25.00) to its copper at (30.05, 26.00): laid as one track
+astar: scoot: HP_OUT_R at (30.05, 23): a stretch of its track moved 0.4, 0 mm (1 pieces), cut 1.00 mm back at 2 ends and laid again
+astar: REFILL: hpr.kicad_pcb has pours, and astar fills none: their fill is as the board came, not round what moved. Refill before the board is judged or made

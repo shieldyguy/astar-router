@@ -1,0 +1,1 @@
+astar: 1 of 1 nets joined, 19.0 mm, 0 vias; 0.001 s (read 0.000, build 0.000, route 0.000); 1 searches, 1789 expanded, 0 rounds, 0 routed again

@@ -11,7 +11,7 @@ use crate::json::J;
 use std::fmt::Write as _;
 
 /// A number as KiCad writes it: six decimals at most, no trailing zeros.
-fn num(v: f64) -> String {
+pub(super) fn num(v: f64) -> String {
     let t = format!("{:.6}", v);
     let t = t.trim_end_matches('0').trim_end_matches('.');
     if t == "-0" || t.is_empty() {

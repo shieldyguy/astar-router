@@ -1,0 +1,2 @@
+astar: 1 of 1 nets joined (1 not asked for), 12.7 mm, 0 vias; 0.006 s (read 0.000, build 0.000, route 0.006); 3 searches, 44995 expanded, 0 rounds, 0 routed again
+astar: guide: S: S1.1 to S2.1 through 1 checkpoint: laid as one track; 1 given (8.00, 6.40), passed at (8.00, 5.80), 0.60 mm off, the checkpoint moved 0.60 mm to a place a track can come: pad X1.1 (X) stands where it was given

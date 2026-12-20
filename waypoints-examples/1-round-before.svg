@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="784" font-family="Helvetica, Arial, sans-serif">
+<defs><pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#f3e9c6"/><line x1="0" y1="0" x2="0" y2="8" stroke="#b89a2e" stroke-width="2"/></pattern></defs>
+<rect width="100%" height="100%" fill="white"/>
+<text x="20" y="28" font-size="18" fill="#222">1 before: astar route --nets S. Round the wall's foot, on the front: 19.6 mm</text>
+<rect x="20" y="44" width="1200" height="720" fill="#f7f7f4" stroke="#444" stroke-width="2"/>
+<path d="M 620.00 86.00 L 620.00 464.00 " fill="none" stroke="#7a4a1a" stroke-width="24.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.8"/>
+<polygon points="125.0,209.0 155.0,209.0 155.0,239.0 125.0,239.0" fill="#9a9a9a" fill-opacity="0.8" stroke="#555"/>
+<text x="140.0" y="203.0" font-size="13" text-anchor="middle" fill="#333">S1 (S)</text>
+<polygon points="1085.0,209.0 1115.0,209.0 1115.0,239.0 1085.0,239.0" fill="#9a9a9a" fill-opacity="0.8" stroke="#555"/>
+<text x="1100.0" y="203.0" font-size="13" text-anchor="middle" fill="#333">S2 (S)</text>
+<polygon points="605.0,71.0 635.0,71.0 635.0,101.0 605.0,101.0" fill="#9a9a9a" fill-opacity="0.8" stroke="#555"/>
+<text x="620.0" y="65.0" font-size="13" text-anchor="middle" fill="#333">W1 (W)</text>
+<polygon points="605.0,449.0 635.0,449.0 635.0,479.0 605.0,479.0" fill="#9a9a9a" fill-opacity="0.8" stroke="#555"/>
+<text x="620.0" y="443.0" font-size="13" text-anchor="middle" fill="#333">W2 (W)</text>
+<path d="M 1100.00 224.00 L 847.57 476.43 A 60.00 60.00 0 0 1 805.15 494.00 L 434.85 494.00 A 60.00 60.00 0 0 1 392.43 476.43 L 140.00 224.00 " fill="none" stroke="#d0342c" stroke-width="12.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+</svg>

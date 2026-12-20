@@ -203,6 +203,9 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
     if opens.len() > 12 {
         out.push(format!("astar: open: and {} more nets (the plan's notes say which, and why)", opens.len() - 12));
     }
+    for n in r.notes.iter().filter(|n| n.kind == "guide") {
+        out.push(format!("astar: guide: {}: {}", r.sc.nets[n.net as usize].name, n.detail));
+    }
     // where a net cannot pass at its width: it is left open there, never narrowed to get through
     for n in r.notes.iter().filter(|n| n.kind == "pinch") {
         out.push(format!("astar: pinch: {}: {}", r.sc.nets[n.net as usize].name, n.detail));

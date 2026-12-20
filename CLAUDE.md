@@ -49,6 +49,31 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   open and says so; it can also cost a neighbour its way on a tight board, which the run reports like any
   open net. The plan's notes say how much runs where, and astar's check holds the plan to the rule.
   KiCad's DRC knows nothing of this rule.
+- One net by hand, through checkpoints (a prototype, on its branch):
+
+      astar guide IN.kicad_pcb -o OUT.kicad_pcb --net NET --from REF.NUM --to REF.NUM --through X,Y[@LAYER] [X,Y ...]
+
+  The net is laid from the one pad to the other through the checkpoints in order (mm), as one track with
+  the router's own exits, widths, clearances and arcs; the rest of the net is joined to it and no other net
+  gets copper. A checkpoint is a place to pass, not a point: the track passes within `--within` of it (0.5).
+  One no track can come to is moved to the nearest place one can, at most `--reach` away (2), and the run
+  says so. A leg with no way is named with what stands in it, nothing of the guide is laid and the net is
+  not routed another way: exit 1. `astar: guide: NET: ...` says what became of it. Nothing is lifted for a
+  guide.
+- A part, or a stretch of one track, moved aside with the copper on it kept joined (a prototype, on its branch):
+
+      astar scoot IN.kicad_pcb -o OUT.kicad_pcb --part REF --by DX,DY
+      astar scoot IN.kicad_pcb -o OUT.kicad_pcb --net NET --at X,Y[@LAYER] --by DX,DY [--over MM]
+
+  What moves moves as it is: the part with its pads, or `--over` mm (2) of the track of NET about X,Y.
+  Copper held by nothing else moves with it (a track between two of the part's pads, a via in a pad, a
+  pad's drop to a pour). A track held somewhere that stays is cut a lead back from what moved (twice the
+  step, 1 mm at least; `--lead MM`; longer where that leaves no way) and laid again by the router from
+  what moved to the cut. Nothing else on the board changes. Where a track has no way, or what moved
+  stands too near what stays, `astar: scoot: ...` and `astar: guide: ...` say what and where, OUT is
+  not written and the exit is 1: scoot that neighbour first (a line names its net and the place as
+  `X,Y@LAYER`, which is what `--net` and `--at` take). Taps and near runs are not known to it: one
+  it cuts comes back as a plain track. Refill and judge the board it writes, as after a route.
 - A net left open says what is in its way: `astar: open: NET: ...` names the pad or keep-out that shuts
   a pad in, or the nets whose copper the nearest way runs through, with the place.
 - **Pours are drawn on the board before the route.** A net's pour is a zone on the board: any layer, the
