@@ -38,6 +38,10 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                                                where that leaves no way) and laid again from what moved to the
                                                                cut. Nothing else changes. No way, or what moved stands too near
                                                                what stays: the lines say what, and OUT is not written: exit 1
+       astar free IN.kicad_pcb -o OUT.kicad_pcb [--pin REF.NUM[,...]] [--reach MM] [astar route's flags]
+                                                               the pads the route leaves shut in, freed: the copper within 1 mm of
+                                                               each (then 2, then 3) lifted, whichever net's, and that patch routed
+                                                               again with the pad's net in it; what was lifted is said, a line a pad
        astar ties IN.kicad_pcb [--taps PIN=PAD[,...]]          the ties of the board (astar --passes), one a line: PAD PAD NET into|beside,
                                                                whatever copper the board has
        astar route SCENE.json PLAN.json [--pitch MM] [--weight W] [--weight-soft W] [--via MM] [--plane-via MM]
@@ -103,12 +107,17 @@ fn main() {
     match args.first().map(|a| a.as_str()) {
         Some("route") => {
             args.remove(0);
-            route_command(&args, false, Cfg::default())
+            route_command(&args, false, Cfg::default(), None)
         }
         Some("guide") => {
             args.remove(0);
             let (cfg, rest) = guide_flags(&args);
-            route_command(&rest, false, cfg)
+            route_command(&rest, false, cfg, None)
+        }
+        Some("free") => {
+            args.remove(0);
+            let (ask, rest) = free_flags(&args);
+            route_command(&rest, false, Cfg::default(), Some(ask))
         }
         Some("scoot") => std::process::exit(astar::io::cli::scoot_command(&args[1..])),
         Some("scene") => std::process::exit(astar::io::cli::scene_command(&args[1..])),
@@ -118,7 +127,7 @@ fn main() {
         Some("explain") => refuse("explain is not built yet. It is T12's: why a pad or a net could not be joined."),
         Some("egress") => std::process::exit(astar::passes::egress::command(&args[1..])),
         // the old form has no command and never exits 1
-        _ => route_command(&args, true, Cfg::default()),
+        _ => route_command(&args, true, Cfg::default(), None),
     }
 }
 
@@ -179,8 +188,37 @@ fn guide_flags(args: &[String]) -> (Cfg, Vec<String>) {
     (cfg, rest)
 }
 
+/// `astar free`: its own flags; what is left is `astar route`'s.
+fn free_flags(args: &[String]) -> (astar::io::free::Ask, Vec<String>) {
+    const HOW: &str = "astar free takes --pin REF.NUM[,REF.NUM] (the pads to free; none: the pads the route leaves open) and --reach MM (the longest reach, 3)";
+    let mut ask = astar::io::free::Ask::default();
+    let mut rest: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--pin" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) if !v.starts_with("--") => ask.pins.extend(v.split(',').filter(|s| !s.is_empty()).map(str::to_string)),
+                    _ => refuse(HOW),
+                }
+            }
+            "--reach" => {
+                i += 1;
+                match args.get(i).and_then(|s| s.parse::<f64>().ok()) {
+                    Some(v) if v > 0.0 => ask.reach = Some(v),
+                    _ => refuse(HOW),
+                }
+            }
+            _ => rest.push(args[i].clone()),
+        }
+        i += 1;
+    }
+    (ask, rest)
+}
+
 /// `astar route`: flags into a `Cfg`, the scene read, routed, the plan written.
-fn route_command(args: &[String], old_form: bool, cfg: Cfg) -> ! {
+fn route_command(args: &[String], old_form: bool, cfg: Cfg, free: Option<astar::io::free::Ask>) -> ! {
     let t0 = Instant::now();
     let mut cfg = cfg;
     let mut files: Vec<String> = Vec::new();
@@ -300,7 +338,13 @@ fn route_command(args: &[String], old_form: bool, cfg: Cfg) -> ! {
     }
     if let ([board], Some(out)) = (files.as_slice(), &out_board) {
         let run = astar::io::cli::BoardRun { board, out, plan: plan_out.as_deref(), scene: scene_out.as_deref(), seed, strict };
-        std::process::exit(astar::io::cli::route_board(&run, &cfg));
+        std::process::exit(match &free {
+            Some(ask) => astar::io::free::free_board(&run, &cfg, ask),
+            None => astar::io::cli::route_board(&run, &cfg),
+        });
+    }
+    if free.is_some() {
+        refuse("astar free takes a board: astar free IN.kicad_pcb -o OUT.kicad_pcb");
     }
     if files.len() != 2 || out_board.is_some() || plan_out.is_some() || scene_out.is_some() {
         usage();

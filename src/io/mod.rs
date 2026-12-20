@@ -16,6 +16,7 @@ mod board;
 pub mod cli;
 mod copper;
 mod foot;
+pub mod free;
 mod num;
 mod project;
 mod scene;
