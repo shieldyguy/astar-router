@@ -167,30 +167,12 @@ fn the_copper_within_a_reach_of_a_place_is_lifted_and_the_rest_stays() {
     assert_eq!(code, Some(0), "{}", said);
     assert!(said.contains("28 of 28 nets joined"), "{}", said);
 
-    // the tails (`trim_tails`): on the routed board a stump the route did not join at is taken off back
-    // to what it stands on, nothing else goes, and every net is joined as it was
-    let again = again.to_str().unwrap();
-    let rd2 = astar::io::read(again).unwrap();
-    let sc2 = rd2.to_scene().unwrap();
-    let t = astar::io::scoot::trim_tails(&rd2, &sc2, &l.nets, &l.stumps).unwrap();
-    let trimmed = dir.join("trimmed.kicad_pcb");
-    std::fs::write(&trimmed, &t.text).unwrap();
-    std::fs::copy(dir.join("dock.kicad_pro"), dir.join("trimmed.kicad_pro")).unwrap();
-    let last = scene(trimmed.to_str().unwrap());
-    assert_eq!(tracks(&sc2, &names, false), tracks(&last, &names, false));
-    assert!(last.copper.tracks.len() <= sc2.copper.tracks.len() && last.copper.vias.len() + t.vias == sc2.copper.vias.len());
-    let (code, said) = astar(&["route", trimmed.to_str().unwrap(), "-o", dir.join("last.kicad_pcb").to_str().unwrap()]);
-    assert_eq!(code, Some(0), "{}", said);
-    assert!(said.contains("28 of 28 nets joined, 0.0 mm, 0 vias"), "{}", said);
-    // with no stump given nothing is trimmed, and a second trim finds nothing more
-    assert_eq!(astar::io::scoot::trim_tails(&rd2, &sc2, &l.nets, &[]).unwrap().tracks, 0);
-    let rd3 = astar::io::read(trimmed.to_str().unwrap()).unwrap();
-    let again3 = astar::io::scoot::trim_tails(&rd3, &last, &l.nets, &l.stumps).unwrap();
-    assert_eq!((again3.tracks, again3.vias), (0, 0));
+    // the tails (`trim_tails`). What dangled on the board before the lift is spared
+    let spare = astar::io::scoot::loose_ends(&rd, &sc, &l.nets);
     // on the lifted board before any route every stump is a tail: each goes back to what holds it, no
     // track is left ending at a stump, and a route still joins the board
     let rd4 = astar::io::read(out.to_str().unwrap()).unwrap();
-    let bare = astar::io::scoot::trim_tails(&rd4, &after, &l.nets, &l.stumps).unwrap();
+    let bare = astar::io::scoot::trim_tails(&rd4, &after, &l.nets, &spare).unwrap();
     assert!(bare.tracks >= l.stumps.len() / 2, "{} tracks trimmed for {} stumps", bare.tracks, l.stumps.len());
     let cut = dir.join("cut.kicad_pcb");
     std::fs::write(&cut, &bare.text).unwrap();
@@ -208,8 +190,49 @@ fn the_copper_within_a_reach_of_a_place_is_lifted_and_the_rest_stays() {
         }
     }
     assert_eq!(tracks(&after, &names, false), tracks(&cut_sc, &names, false));
+    let rd5 = astar::io::read(cut.to_str().unwrap()).unwrap();
+    let more = astar::io::scoot::trim_tails(&rd5, &cut_sc, &l.nets, &spare).unwrap();
+    assert_eq!((more.tracks, more.vias, more.split), (0, 0, 0), "a second trim finds more");
     let (code, said) = astar(&["route", cut.to_str().unwrap(), "-o", dir.join("cut-routed.kicad_pcb").to_str().unwrap()]);
     assert_eq!(code, Some(0), "{}", said);
     assert!(said.contains("28 of 28 nets joined"), "{}", said);
+    // on the board routed again, a trim leaves every net joined
+    let again = again.to_str().unwrap();
+    let rd2 = astar::io::read(again).unwrap();
+    let sc2 = rd2.to_scene().unwrap();
+    let t = astar::io::scoot::trim_tails(&rd2, &sc2, &l.nets, &spare).unwrap();
+    let trimmed = dir.join("trimmed.kicad_pcb");
+    std::fs::write(&trimmed, &t.text).unwrap();
+    std::fs::copy(dir.join("dock.kicad_pro"), dir.join("trimmed.kicad_pro")).unwrap();
+    let last = scene(trimmed.to_str().unwrap());
+    assert_eq!(tracks(&sc2, &names, false), tracks(&last, &names, false));
+    let (code, said) = astar(&["route", trimmed.to_str().unwrap(), "-o", dir.join("last.kicad_pcb").to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("28 of 28 nets joined, 0.0 mm, 0 vias"), "{}", said);
+    // and a board nothing was lifted from loses nothing: all that dangles on it is spared
+    let same = astar::io::scoot::trim_tails(&rd, &sc, &l.nets, &spare).unwrap();
+    assert_eq!((same.tracks, same.vias, same.split), (0, 0, 0));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The part move on its own (`move_part`): the part and nothing else, with where its pads were and are.
+#[test]
+fn a_part_is_moved_in_the_text_and_no_track_is_touched() {
+    let (dir, board) = routed("move");
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    let m = astar::io::scoot::move_part(&rd, &sc, "C1", (0.5, -0.25)).unwrap();
+    let out = dir.join("moved.kicad_pcb");
+    std::fs::write(&out, &m.text).unwrap();
+    std::fs::copy(dir.join("dock.kicad_pro"), dir.join("moved.kicad_pro")).unwrap();
+    let after = scene(out.to_str().unwrap());
+    assert_eq!(m.pads.len(), 2);
+    for (name, was, is) in &m.pads {
+        assert_eq!(pad(&sc, name), *was);
+        let now = pad(&after, name);
+        assert!((now.0 - is.0).abs() < 1e-6 && (now.1 - is.1).abs() < 1e-6 && (is.0 - was.0 - 0.5).abs() < 1e-9 && (is.1 - was.1 + 0.25).abs() < 1e-9, "{} is at {:?}, said {:?}", name, now, is);
+    }
+    assert_eq!(tracks(&sc, &[], false), tracks(&after, &[], false));
+    assert!(astar::io::scoot::move_part(&rd, &sc, "Q99", (0.5, 0.0)).is_err());
     std::fs::remove_dir_all(&dir).ok();
 }
