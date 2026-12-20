@@ -216,6 +216,7 @@ impl Router {
             }
             None
         };
+        let first = out.len();
         out.push(run[0]);
         let mut i = 0;
         let mut prev: Option<(i32, i32)> = None;
@@ -269,5 +270,97 @@ impl Router {
             }
             i = j;
         }
+        let drawn = out.split_off(first);
+        out.extend(self.meet(net, l, h, from, to, &marks, drawn));
+    }
+
+    /// The bend goes where the lines meet. The hops are taken longest first, and a hop can end a step
+    /// past the place the next piece leaves from: then a short piece stands between two long ones, with a
+    /// corner at each end of it. Wherever three pieces in a row can be two, the first and the last each run
+    /// on along its own line to where the two lines cross, they are: when that is shorter, clear, no
+    /// tighter than it was, on every checkpoint the three passed, and turns no more than the pieces did.
+    #[allow(clippy::too_many_arguments)]
+    fn meet(&self, net: u16, l: usize, h: &Held, from: Option<(i32, i32)>, to: Option<(i32, i32)>, marks: &[(i32, i32, u32)], nodes: Vec<(u8, u16, u16)>) -> Vec<(u8, u16, u16)> {
+        if nodes.len() < 4 {
+            return nodes;
+        }
+        // the pieces: (dx, dy, steps)
+        let mut legs: Vec<(i32, i32, i32)> = Vec::new();
+        for w in nodes.windows(2) {
+            let d = (w[1].2 as i32 - w[0].2 as i32, w[1].1 as i32 - w[0].1 as i32);
+            match legs.last_mut() {
+                Some(last) if (last.0, last.1) == d => last.2 += 1,
+                _ => legs.push((d.0, d.1, 1)),
+            }
+        }
+        let p0 = (nodes[0].2 as i32, nodes[0].1 as i32);
+        let len = |g: &(i32, i32, i32)| g.2 as f64 * if g.0 != 0 && g.1 != 0 { std::f64::consts::SQRT_2 } else { 1.0 };
+        let walk = |at: (i32, i32), g: &[(i32, i32, i32)]| {
+            let (mut x, mut y) = at;
+            let mut v = vec![(l as u8, y as u16, x as u16)];
+            for &(sx, sy, n) in g {
+                for _ in 0..n {
+                    x += sx;
+                    y += sy;
+                    v.push((l as u8, y as u16, x as u16));
+                }
+            }
+            v
+        };
+        // how much of these pieces is too tight for the net's full width; None: not clear at all
+        let necks = |at: (i32, i32), g: &[(i32, i32, i32)]| -> Option<u32> {
+            let (mut x, mut y) = at;
+            let mut n = 0;
+            for &(sx, sy, k) in g {
+                n += self.line_stubs(net, l, x, y, sx, sy, k, h)?;
+                x += sx * k;
+                y += sy * k;
+            }
+            Some(n)
+        };
+        let mut changed = true;
+        while changed {
+            changed = false;
+            let mut at = p0;
+            for k in 0..legs.len().saturating_sub(2) {
+                let (a, b, c) = (legs[k], legs[k + 1], legs[k + 2]);
+                let here = at;
+                at = (at.0 + a.0 * a.2, at.1 + a.1 * a.2);
+                // where the first piece's line and the last one's cross: s steps along the first, t along the last
+                let det = a.0 * c.1 - a.1 * c.0;
+                if det == 0 || a.0 * c.0 + a.1 * c.1 < 0 {
+                    continue;
+                }
+                let d = (a.0 * a.2 + b.0 * b.2 + c.0 * c.2, a.1 * a.2 + b.1 * b.2 + c.1 * c.2);
+                let (sn, tn) = (d.0 * c.1 - d.1 * c.0, a.0 * d.1 - a.1 * d.0);
+                // (a crossing between two nodes is not one a path of nodes can turn at)
+                if sn % det != 0 || tn % det != 0 || sn / det < 0 || tn / det < 0 {
+                    continue;
+                }
+                let new: Vec<(i32, i32, i32)> = [(a.0, a.1, sn / det), (c.0, c.1, tn / det)].into_iter().filter(|g| g.2 > 0).collect();
+                if new.iter().map(len).sum::<f64>() > [a, b, c].iter().map(len).sum::<f64>() - 1e-9 {
+                    continue;
+                }
+                // a piece that is gone takes its heading with it: not at a pad, and no turn past 90 degrees
+                // where the one left meets its neighbour
+                let ahead = |g: (i32, i32, i32), o: Option<(i32, i32)>| o.map_or(true, |o| g.0 * o.0 + g.1 * o.1 >= 0);
+                let before = if k == 0 { None } else { Some((legs[k - 1].0, legs[k - 1].1)) };
+                let after = legs.get(k + 3).map(|g| (g.0, g.1));
+                if (sn == 0 && ((k == 0 && from.is_some()) || !ahead(c, before))) || (tn == 0 && ((k + 3 == legs.len() && to.is_some()) || !ahead(a, after))) {
+                    continue;
+                }
+                let Some(tight) = necks(here, &new) else { continue };
+                if necks(here, &[a, b, c]).map_or(false, |had| tight > had) {
+                    continue;
+                }
+                if !marks.is_empty() && !self.keeps_marks(marks, &walk(here, &[a, b, c]), || walk(here, &new)) {
+                    continue;
+                }
+                legs.splice(k..k + 3, new);
+                changed = true;
+                break;
+            }
+        }
+        walk(p0, &legs)
     }
 }

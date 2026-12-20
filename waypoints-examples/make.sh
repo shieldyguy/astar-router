@@ -16,7 +16,7 @@ pic() { # NAME SCENE TITLE [guide flags...]
     fi
     rsvg-convert -w 1100 $D/$name.svg -o $D/$name.png
 }
-pic 1-round-before guide_round "1 before: astar route --nets S. Round the wall's foot, on the front: 19.7 mm"
+pic 1-round-before guide_round "1 before: astar route --nets S. Round the wall's foot, on the front: 19.6 mm"
 pic 1-round-after  guide_round "1 after: astar guide ... --through 10,3@B.Cu. Under the wall on the back: 16 mm, two vias" --through 10,3@B.Cu
 pic 2-soft-before  guide_soft  "2 before: astar route --nets S. Below X1, across X1's way down to X2"
 pic 2-soft-after   guide_soft  "2 after: astar guide ... --through 5,6 8,6. Checkpoint 2 is 0.1 mm off X1, inside its clearance" --through 5,6 8,6

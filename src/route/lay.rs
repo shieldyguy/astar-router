@@ -273,6 +273,8 @@ impl Router {
                         }
                     }
                 }
+                // a short piece across to a line off the grid, between two legs whose lines cross: the legs meet there
+                self.meet_drawn(net, l as usize, &mut pts, &mut gone, w_nom, w_min);
                 // the nodes whose copper is not on them now, for the paths that will end there
                 for &(at, _, q) in &pts {
                     if q != NO_NODE && hypot(at.0 - grid[q].0, at.1 - grid[q].1) > 1e-9 {

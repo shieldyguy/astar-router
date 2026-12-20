@@ -52,6 +52,65 @@ pub(crate) const NO_NODE: usize = usize::MAX;
 pub(crate) type TrueEnd = (Vec<Pt>, Vec<(usize, P)>);
 
 impl Router {
+    /// The bend goes where the lines meet, on the grid or off it. A pad's own line is seldom on the grid,
+    /// so a run drawn on to it can be left with a short piece across, from the last node of one leg to the
+    /// line of the next, and a corner at each end of that piece. Where the two legs' own lines cross
+    /// ahead of both (they turn no more than 90 degrees, and the way through the crossing is the shorter),
+    /// the legs run on to the crossing and the short piece is gone: when the two new pieces are clear at
+    /// the width the old ones had. `gone`: the nodes that have no point any more, and where their copper is.
+    pub(crate) fn meet_drawn(&self, net: u16, l: usize, pts: &mut Vec<Pt>, gone: &mut Vec<(usize, P)>, w_nom: f64, w_min: f64) {
+        let most = 2.0 * self.cfg.pitch;
+        loop {
+            // the corners: the points where the heading changes, with the first and the last
+            let mut vs: Vec<usize> = vec![0];
+            let mut head: Option<P> = None;
+            for k in 1..pts.len() {
+                let Some(d) = unit(pts[k - 1].0, pts[k].0) else { continue };
+                if let Some(h) = head {
+                    if cross(h, d).abs() > 1e-9 || dot(h, d) < 0.0 {
+                        vs.push(k - 1);
+                    }
+                }
+                head = Some(d);
+            }
+            vs.push(pts.len() - 1);
+            vs.dedup();
+            let mut met = false;
+            for w in vs.windows(4) {
+                let (p0, p1, p2, p3) = (pts[w[0]].0, pts[w[1]].0, pts[w[2]].0, pts[w[3]].0);
+                let (Some(u), Some(v)) = (unit(p0, p1), unit(p2, p3)) else { continue };
+                let across = hypot(p2.0 - p1.0, p2.1 - p1.1);
+                if across > most || across < 1e-9 || dot(u, v) < -1e-9 {
+                    continue;
+                }
+                let Some(x) = meet(p1, u, p2, v) else { continue };
+                // ahead of where the first leg starts, and before where the last one ends
+                if dot(sub(x, p0), u) < 1e-6 || dot(sub(p3, x), v) < 1e-6 {
+                    continue;
+                }
+                let was = hypot(p1.0 - p0.0, p1.1 - p0.1) + across + hypot(p3.0 - p2.0, p3.1 - p2.1);
+                if hypot(x.0 - p0.0, x.1 - p0.1) + hypot(p3.0 - x.0, p3.1 - x.1) > was - 1e-6 {
+                    continue;
+                }
+                // the points that stay: those of the first leg before the crossing, those of the last after it
+                let Some(a) = (w[0]..=w[1]).rev().find(|&k| dot(sub(x, pts[k].0), u) > 1e-6) else { continue };
+                let Some(b) = (w[2]..=w[3]).find(|&k| dot(sub(pts[k].0, x), v) > 1e-6) else { continue };
+                let full = pts[a..=b].iter().all(|q| q.1);
+                let half = if full { w_nom } else { w_min } / 2.0;
+                if !self.piece_clear(pts[a].0, x, half, net, l) || !self.piece_clear(x, pts[b].0, half, net, l) {
+                    continue;
+                }
+                gone.extend(pts[a + 1..b].iter().filter(|q| q.2 != NO_NODE).map(|q| (q.2, x)));
+                pts.splice(a + 1..b, [(x, full, NO_NODE)]);
+                met = true;
+                break;
+            }
+            if !met {
+                break;
+            }
+        }
+    }
+
     /// One end of a run of net `net` on layer `l`, on its true line.
     ///
     /// `pts`: the run's points from this end on. `stub`: the true end, and, for a pad with a fence, the

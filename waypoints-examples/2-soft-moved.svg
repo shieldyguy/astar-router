@@ -11,7 +11,7 @@
 <text x="500.0" y="404.0" font-size="13" text-anchor="middle" fill="#333">X1 (X)</text>
 <polygon points="485.0,659.0 515.0,659.0 515.0,689.0 485.0,689.0" fill="#9a9a9a" stroke="#555"/>
 <text x="500.0" y="653.0" font-size="13" text-anchor="middle" fill="#333">X2 (X)</text>
-<path d="M 140.00 452.00 L 182.43 409.57 A 60.00 60.00 0 0 1 224.85 392.00 L 806.00 392.00 L 806.00 398.00 L 860.00 452.00 " fill="none" stroke="#d0342c" stroke-width="12.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+<path d="M 140.00 452.00 L 182.43 409.57 A 60.00 60.00 0 0 1 224.85 392.00 L 775.15 392.00 A 60.00 60.00 0 0 1 817.57 409.57 L 860.00 452.00 " fill="none" stroke="#d0342c" stroke-width="12.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
 <circle cx="500.0" cy="428.0" r="30.0" fill="#1a8f3c" fill-opacity="0.12" stroke="#1a8f3c" stroke-dasharray="5 4"/>
 <path d="M 493.0 421.0 L 507.0 435.0 M 493.0 435.0 L 507.0 421.0" stroke="#0d6b2a" stroke-width="2.5"/>
 <text x="534.0" y="402.0" font-size="13" fill="#0d6b2a">1</text>

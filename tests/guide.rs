@@ -104,6 +104,12 @@ fn a_checkpoint_takes_a_net_the_short_way_the_plain_route_goes_round() {
     assert_eq!((faults, code, vias(&p)), (0, 0, 0));
     let round = tracks(&p);
     assert!(round.iter().all(|t| t.0 == "F.Cu") && round.iter().any(|t| off(&t.1, (10.0, 7.7)) < 0.6), "{:?}", round);
+    // the bend goes where the lines meet: the run under the wall's foot turns up to each pad by one arc,
+    // and no short piece stands between the run and the diagonal
+    assert_eq!(round.len(), 1);
+    one_run(&round[0].1);
+    assert_eq!(round[0].1.iter().filter(|q| q.len() == 3).count(), 2, "{:?}", round);
+    assert!(round[0].1.iter().all(|q| q.len() == 3 || dist(q[0], q[1]) > 1.0), "{:?}", round);
 
     let (p, faults, code) = run("guide_round.json", &guide(&[(10.0, 3.0, Some("B.Cu"))]));
     assert_eq!((faults, code, vias(&p)), (0, 0, 2));
@@ -153,7 +159,7 @@ fn a_checkpoint_no_track_can_come_to_is_moved_to_the_nearest_place_one_can() {
     assert_eq!((faults, code), (0, 0));
     let t = tracks(&p);
     assert_eq!(t.len(), 1);
-    chained(&t[0].1);
+    one_run(&t[0].1);
     assert!(off(&t[0].1, (8.0, 5.8)) < 1e-6, "{:?}", t);
     let said = note(&p, "guide");
     assert!(said.contains("laid as one track") && said.contains("the checkpoint moved 0.60 mm to a place a track can come: pad X1.1 (X) stands where it was given"), "{}", said);
