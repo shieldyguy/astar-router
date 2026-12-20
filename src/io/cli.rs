@@ -229,7 +229,7 @@ fn rigid_stand(r: &crate::route::Router, rigid: &[super::scoot::Rigid]) -> Vec<S
             if !r.piece_clear(c.a, c.b, c.half - 1e-4, net as u16, l) {
                 let mid = ((c.a.0 + c.b.0) / 2.0, (c.a.1 + c.b.1) / 2.0);
                 let by = r.fixed_near(mid, l, net as u16, 2);
-                out.push(format!("copper of {} that moved with it stands too near {} at ({:.2}, {:.2}) on {}", c.net, if by.is_empty() { "other copper".to_string() } else { by.join(" and ") }, mid.0, mid.1, r.sc.layers[l]));
+                out.push(format!("copper of {} that moved with it stands too near {} at {:.2},{:.2}@{}", c.net, if by.is_empty() { "other copper".to_string() } else { by.join(" and ") }, mid.0, mid.1, r.sc.layers[l]));
             }
         }
     }

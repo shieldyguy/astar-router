@@ -799,20 +799,31 @@ pub fn pads_stand(sc: &Scene, part: &str) -> Vec<String> {
         let clr = sc.rules.clearance.max(p.clearance).max(sc.nets[p.net as usize].clearance);
         let name = format!("{}.{}", p.ref_, p.num);
         for t in sc.copper.tracks.iter().filter(|t| (t.net != p.net || p.net == 0) && mask(p) & (1 << t.layer) != 0) {
-            let near = t.path.iter().any(|piece| {
+            // the place on the track nearest the pad, where it is too near: a place to scoot the track at
+            let mut at: Option<(f64, (f64, f64))> = None;
+            for piece in &t.path {
                 let pts = match piece {
                     PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
                     PathPiece::Arc(v) => crate::geom::arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.005),
                 };
-                pts.windows(2).any(|w| p.shape.dist_seg(w[0], w[1]) - t.width / 2.0 < clr - 1e-4)
-            });
-            if near {
-                out.push(format!("{} stands within {} mm of a track of {} on {}", name, clr, sc.nets[t.net as usize].name, sc.layers[t.layer]));
+                for w in pts.windows(2).filter(|w| p.shape.dist_seg(w[0], w[1]) - t.width / 2.0 < clr - 1e-4) {
+                    let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+                    let len2 = dx * dx + dy * dy;
+                    let u = if len2 < 1e-18 { 0.0 } else { (((p.x - w[0].0) * dx + (p.y - w[0].1) * dy) / len2).clamp(0.0, 1.0) };
+                    let q = (w[0].0 + u * dx, w[0].1 + u * dy);
+                    let d = hypot(q.0 - p.x, q.1 - p.y);
+                    if at.map_or(true, |a| d < a.0) {
+                        at = Some((d, q));
+                    }
+                }
+            }
+            if let Some((_, q)) = at {
+                out.push(format!("{} stands within {} mm of a track of {} at {:.2},{:.2}@{}", name, clr, sc.nets[t.net as usize].name, q.0, q.1, sc.layers[t.layer]));
             }
         }
         for v in sc.copper.vias.iter().filter(|v| v.net != p.net || p.net == 0) {
             if p.shape.dist(v.x, v.y) - v.size / 2.0 < clr - 1e-4 {
-                out.push(format!("{} stands within {} mm of a via of {} at ({:.2}, {:.2})", name, clr, sc.nets[v.net as usize].name, v.x, v.y));
+                out.push(format!("{} stands within {} mm of a via of {} at {:.2},{:.2}", name, clr, sc.nets[v.net as usize].name, v.x, v.y));
             }
         }
         for o in sc.pads.iter().filter(|o| o.ref_ != part && (o.net != p.net || p.net == 0) && mask(o) & mask(p) != 0) {

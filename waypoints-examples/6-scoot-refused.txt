@@ -1,15 +1,20 @@
-astar: scoot: U1.1 stands within 0.14 mm of a track of +5V on F.Cu
-astar: scoot: U1.10 stands within 0.14 mm of a track of SUS on F.Cu
-astar: scoot: U1.10 stands within 0.14 mm of a via of SUS at (22.95, 12.40)
-astar: scoot: U1.15 stands within 0.14 mm of a track of +5V on F.Cu
-astar: scoot: U1.15 stands within 0.14 mm of a via of +5V at (21.75, 10.30)
-astar: scoot: U1.16 stands within 0.14 mm of a track of +5V on F.Cu
-astar: scoot: U1.16 stands within 0.14 mm of a via of +5V at (21.75, 10.30)
-astar: scoot: U1.29 stands within 0.14 mm of a track of +5V on F.Cu
-astar: scoot: U1.29 stands within 0.14 mm of a via of +5V at (21.75, 10.30)
-astar: scoot: U1.8 stands within 0.14 mm of a track of Net-(U1-PB12{slash}T1C4_{slash}T2C2N_) on F.Cu
-astar: scoot: U1.8 stands within 0.14 mm of a via of Net-(U1-PB12{slash}T1C4_{slash}T2C2N_) at (22.95, 13.10)
-astar: scoot: U1.9 stands within 0.14 mm of a track of Net-(U1-PB12{slash}T1C4_{slash}T2C2N_) on F.Cu
-astar: scoot: U1.9 stands within 0.14 mm of a via of Net-(U1-PB12{slash}T1C4_{slash}T2C2N_) at (22.95, 13.10)
-astar: scoot: U1.9 stands within 0.14 mm of a via of SUS at (22.95, 12.40)
+astar: scoot: U1.1 stands within 0.14 mm of a track of +5V at 19.20,14.70@F.Cu
+astar: scoot: U1.10 stands within 0.14 mm of a track of SUS at 22.80,12.15@F.Cu
+astar: scoot: U1.10 stands within 0.14 mm of a track of SUS at 22.95,12.40@F.Cu
+astar: scoot: U1.10 stands within 0.14 mm of a via of SUS at 22.95,12.40
+astar: scoot: U1.15 stands within 0.14 mm of a track of +5V at 21.66,9.41@F.Cu
+astar: scoot: U1.15 stands within 0.14 mm of a track of +5V at 21.75,10.00@F.Cu
+astar: scoot: U1.15 stands within 0.14 mm of a track of +5V at 21.75,9.62@F.Cu
+astar: scoot: U1.15 stands within 0.14 mm of a via of +5V at 21.75,10.30
+astar: scoot: U1.16 stands within 0.14 mm of a track of +5V at 21.66,9.41@F.Cu
+astar: scoot: U1.16 stands within 0.14 mm of a track of +5V at 21.75,10.00@F.Cu
+astar: scoot: U1.16 stands within 0.14 mm of a track of +5V at 21.75,9.62@F.Cu
+astar: scoot: U1.16 stands within 0.14 mm of a via of +5V at 21.75,10.30
+astar: scoot: U1.29 stands within 0.14 mm of a track of +5V at 21.75,10.30@F.Cu
+astar: scoot: U1.29 stands within 0.14 mm of a via of +5V at 21.75,10.30
+astar: scoot: U1.8 stands within 0.14 mm of a track of Net-(U1-PB12{slash}T1C4_{slash}T2C2N_) at 22.95,13.10@F.Cu
+astar: scoot: U1.8 stands within 0.14 mm of a via of Net-(U1-PB12{slash}T1C4_{slash}T2C2N_) at 22.95,13.10
+astar: scoot: U1.9 stands within 0.14 mm of a track of Net-(U1-PB12{slash}T1C4_{slash}T2C2N_) at 22.95,13.10@F.Cu
+astar: scoot: U1.9 stands within 0.14 mm of a via of Net-(U1-PB12{slash}T1C4_{slash}T2C2N_) at 22.95,13.10
+astar: scoot: U1.9 stands within 0.14 mm of a via of SUS at 22.95,12.40
 astar: scoot: not done: u1.kicad_pcb is not written

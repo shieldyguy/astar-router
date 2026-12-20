@@ -71,7 +71,8 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   step, 1 mm at least; `--lead MM`; longer where that leaves no way) and laid again by the router from
   what moved to the cut. Nothing else on the board changes. Where a track has no way, or what moved
   stands too near what stays, `astar: scoot: ...` and `astar: guide: ...` say what and where, OUT is
-  not written and the exit is 1: scoot that neighbour first. Taps and near runs are not known to it: one
+  not written and the exit is 1: scoot that neighbour first (a line names its net and the place as
+  `X,Y@LAYER`, which is what `--net` and `--at` take). Taps and near runs are not known to it: one
   it cuts comes back as a plain track. Refill and judge the board it writes, as after a route.
 - A net left open says what is in its way: `astar: open: NET: ...` names the pad or keep-out that shuts
   a pad in, or the nets whose copper the nearest way runs through, with the place.
