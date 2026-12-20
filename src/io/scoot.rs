@@ -283,6 +283,263 @@ impl<'a> Work<'a> {
         })
     }
 
+    /// The trim (`trim_tails`): each piece of the named nets as it stands once its tails are off (None:
+    /// gone), and which vias stay. With `list`, nothing is taken: the loose ends as the board is are
+    /// listed.
+    #[allow(clippy::type_complexity)]
+    fn tails(&self, nets: &[String], spare: &[(String, f64, f64, String)], mut list: Option<&mut Vec<(String, f64, f64, String)>>) -> (Vec<Option<(Pt, Pt)>>, Vec<bool>, Vec<(usize, Pt)>) {
+        let sc = self.sc;
+        let taps: Vec<(f64, f64, f64, f64)> = sc.keepouts.iter().filter(|k| k.name.starts_with("tap ")).filter_map(|k| super::shapes::bbox(&k.poly)).collect();
+        let in_tap = |p: Pt| taps.iter().any(|b| p.0 >= b.0 - 0.05 && p.0 <= b.2 + 0.05 && p.1 >= b.1 - 0.05 && p.1 <= b.3 + 0.05);
+        // each piece as it now stands: its ends, or None once it is gone
+        let mut now: Vec<Option<(Pt, Pt)>> = self.pcs.iter().map(|p| Some((p.a, p.b))).collect();
+        let mut via_on: Vec<bool> = vec![true; self.vias.len()];
+        // where a straight piece is made two: (the piece, the place)
+        let mut cuts: Vec<(usize, Pt)> = Vec::new();
+        let mine: Vec<usize> = (0..self.pcs.len()).filter(|&i| nets.contains(&self.pcs[i].net)).collect();
+        let fixed = |i: usize| self.rd.board.locked(self.pcs[i].id) || (in_tap(self.pcs[i].a) && in_tap(self.pcs[i].b));
+        let pts = |i: usize, e: (Pt, Pt)| match self.pcs[i].mid {
+            Some(_) => line(&self.pcs[i]),
+            None => vec![e.0, e.1],
+        };
+        let t_of = |e: (Pt, Pt), q: Pt| {
+            let (dx, dy) = (e.1 .0 - e.0 .0, e.1 .1 - e.0 .1);
+            (((q.0 - e.0 .0) * dx + (q.1 - e.0 .1) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0)
+        };
+        let at = |e: (Pt, Pt), t: f64| (e.0 .0 + (e.1 .0 - e.0 .0) * t, e.0 .1 + (e.1 .1 - e.0 .1) * t);
+        loop {
+            let mut changed = false;
+            for &i in &mine {
+                let Some(e) = now[i] else { continue };
+                if fixed(i) {
+                    continue;
+                }
+                let p = &self.pcs[i];
+                let spared = |f: Pt| spare.iter().any(|s| s.0 == p.net && s.3 == sc.layers[p.layer] && near((s.1, s.2), f) < 1e-3);
+                // (KiCad's reach for an end: half the width of a straight track, nothing for an arc)
+                let ha = if p.mid.is_some() { 0.0 } else { p.w / 2.0 };
+                let within = |d: f64, more: f64| d == 0.0 || d < more + ha - EPS;
+                // what the piece stands on, as places along it (0 its start, 1 its end), and which other
+                // piece it is (None: a pad, a via, a pour)
+                let mut ts: Vec<(f64, Option<usize>)> = Vec::new();
+                let my = pts(i, e);
+                for q in 0..sc.pads.len() {
+                    let pad = &sc.pads[q];
+                    if pad.net == 0 || self.pad_net(q) != p.net || !self.pad_on(q, p.layer) || !my.windows(2).any(|s| within(pad.shape.dist_seg(s[0], s[1]), 0.0)) {
+                        continue;
+                    }
+                    for (f, t) in [(e.0, 0.0), (e.1, 1.0)] {
+                        if within(pad.shape.dist(f.0, f.1), 0.0) {
+                            ts.push((t, None));
+                        }
+                    }
+                    // (and along a straight piece: the first and the last place of it in the pad)
+                    if p.mid.is_none() {
+                        let inside: Vec<f64> = (0..=400).map(|k| k as f64 / 400.0).filter(|&t| within(pad.shape.dist(at(e, t).0, at(e, t).1), 0.0)).collect();
+                        ts.extend(inside.first().into_iter().chain(inside.last()).map(|t| (*t, None)));
+                    }
+                }
+                for (vi, v) in self.vias.iter().enumerate() {
+                    if via_on[vi] && v.net == p.net && v.lo <= p.layer && p.layer <= v.hi && within(dist_line(v.at, &my), v.size / 2.0) {
+                        for (f, t) in [(e.0, 0.0), (e.1, 1.0)] {
+                            if within(near(f, v.at), v.size / 2.0) {
+                                ts.push((t, None));
+                            }
+                        }
+                        if p.mid.is_none() {
+                            ts.push((t_of(e, v.at), None));
+                        }
+                    }
+                }
+                for &j in &mine {
+                    let (Some(f), q) = (now[j], &self.pcs[j]) else { continue };
+                    if j == i || q.net != p.net || q.layer != p.layer {
+                        continue;
+                    }
+                    let theirs = pts(j, f);
+                    // an end of this piece on their copper, or (an arc's) an end of a straight one of theirs on it
+                    for (c, t) in [(e.0, 0.0), (e.1, 1.0)] {
+                        if near(c, f.0).min(near(c, f.1)) < 1e-3 {
+                            // (end to end: held, whatever else)
+                            ts.push((t, None));
+                        } else if within(dist_line(c, &theirs), q.w / 2.0) || (q.mid.is_none() && (near(c, f.0).min(near(c, f.1)) < (p.w + q.w) / 2.0 - EPS)) {
+                            ts.push((t, Some(j)));
+                        }
+                    }
+                    if p.mid.is_some() {
+                        continue;
+                    }
+                    // an end of theirs on this piece's copper, and where the two middle lines cross
+                    for c in [f.0, f.1] {
+                        if dist_line(c, &my) < p.w / 2.0 + if q.mid.is_some() { 0.0 } else { q.w / 2.0 } - EPS {
+                            ts.push((t_of(e, c), Some(j)));
+                        }
+                    }
+                    for b in theirs.windows(2) {
+                        let (rx, ry, qx, qy) = (e.1 .0 - e.0 .0, e.1 .1 - e.0 .1, b[1].0 - b[0].0, b[1].1 - b[0].1);
+                        let den = rx * qy - ry * qx;
+                        if den.abs() > 1e-12 {
+                            let u = ((b[0].0 - e.0 .0) * qy - (b[0].1 - e.0 .1) * qx) / den;
+                            let v = ((b[0].0 - e.0 .0) * ry - (b[0].1 - e.0 .1) * rx) / den;
+                            if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) {
+                                ts.push((u, Some(j)));
+                            }
+                        }
+                    }
+                }
+                for (f, t) in [(e.0, 0.0), (e.1, 1.0)] {
+                    if self.in_pour(f, &p.net, p.layer) {
+                        ts.push((t, None));
+                    }
+                }
+                // which end is loose, as KiCad's DRC counts it (TestTrackEndpointDangling): each thing
+                // joined to the piece counts for the end it is on, within half the piece's width; a
+                // track that is on both ends counts for the one its own nearer end is at; a pad, a via
+                // or a pour on both ends holds the piece whole
+                let len = poly_len(&my).max(EPS);
+                let here = |x: f64, t: f64| (x - t).abs() * len < 1e-4;
+                let acc = p.w / 2.0;
+                let ends = [e.0, e.1];
+                let mut st = ([0usize; 2], [false; 2], false);
+                let mut both: Vec<usize> = Vec::new();
+                fn one(h: [bool; 2], st: &mut ([usize; 2], [bool; 2], bool)) {
+                    match h {
+                        [true, true] => st.2 = true,
+                        [true, false] => (st.0[0], st.1[0]) = (st.0[0] + 1, true),
+                        [false, true] => (st.0[1], st.1[1]) = (st.0[1] + 1, true),
+                        _ => {}
+                    }
+                }
+                for q in 0..sc.pads.len() {
+                    let pad = &sc.pads[q];
+                    if pad.net == 0 || self.pad_net(q) != p.net || !self.pad_on(q, p.layer) {
+                        continue;
+                    }
+                    let d = ends.map(|f| pad.shape.dist(f.0, f.1));
+                    // (joined to it: a straight track by its width, an arc by its end's own point)
+                    if d.iter().any(|d| *d == 0.0 || (p.mid.is_none() && *d < acc - EPS)) {
+                        one(d.map(|d| d == 0.0 || d < acc - EPS), &mut st);
+                    }
+                }
+                for (vi, v) in self.vias.iter().enumerate() {
+                    if via_on[vi] && v.net == p.net && v.lo <= p.layer && p.layer <= v.hi {
+                        let d = ends.map(|f| near(f, v.at) - v.size / 2.0);
+                        if d.iter().any(|d| *d < if p.mid.is_none() { acc } else { 0.0 } - EPS) {
+                            one(d.map(|d| d < acc - EPS), &mut st);
+                        }
+                    }
+                }
+                one(ends.map(|f| self.in_pour(f, &p.net, p.layer)), &mut st);
+                for &j in &mine {
+                    let (Some(f), q) = (now[j], &self.pcs[j]) else { continue };
+                    if j == i || q.net != p.net || q.layer != p.layer {
+                        continue;
+                    }
+                    let theirs = pts(j, f);
+                    let d = ends.map(|c| dist_line(c, &theirs) - q.w / 2.0);
+                    let (pa, qa) = (if p.mid.is_none() { acc } else { 0.0 }, if q.mid.is_none() { q.w / 2.0 } else { 0.0 });
+                    let joined = d.iter().any(|d| *d < pa - EPS) || [f.0, f.1].iter().any(|c| dist_line(*c, &my) - acc < qa - EPS);
+                    if !joined {
+                        continue;
+                    }
+                    let h = d.map(|d| d < acc - EPS);
+                    if h == [true, true] {
+                        let to = |c: Pt| [f.0, f.1].iter().chain(cuts.iter().filter(|x| x.0 == j).map(|x| &x.1)).map(|x| near(*x, c)).fold(f64::MAX, f64::min);
+                        let k = usize::from(to(e.0) >= to(e.1));
+                        (st.0[k], st.1) = (st.0[k] + 1, [true, true]);
+                        both.push(j);
+                    } else {
+                        one(h, &mut st);
+                    }
+                }
+                let (cnt, any, fine) = st;
+                let mut bare = [false; 2];
+                for k in 0..2 {
+                    if fine || cnt[k] > 0 || spared(ends[k]) {
+                        continue;
+                    }
+                    if !any[k] {
+                        bare[k] = true;
+                        continue;
+                    }
+                    // an end that is only on tracks counted for the other end
+                    if let Some(found) = list.as_mut() {
+                        found.push((p.net.clone(), ends[k].0, ends[k].1, sc.layers[p.layer].clone()));
+                        continue;
+                    }
+                    // on the middle of a straight track: that track is made two there, and the end is on an end
+                    let on = mine.iter().copied().find(|&j| {
+                        let (Some(f), q) = (now[j], &self.pcs[j]) else { return false };
+                        j != i && q.mid.is_none() && q.net == p.net && q.layer == p.layer && !fixed(j) && dist_line(ends[k], &[f.0, f.1]) < 1e-3 && [f.0, f.1].iter().chain(cuts.iter().filter(|x| x.0 == j).map(|x| &x.1)).all(|c| near(*c, ends[k]) > q.w)
+                    });
+                    if let Some(j) = on {
+                        cuts.push((j, ends[k]));
+                        changed = true;
+                    } else if both.iter().all(|&j| now[j].map_or(false, |f| [f.0, f.1].iter().chain(cuts.iter().filter(|x| x.0 == j).map(|x| &x.1)).any(|c| near(*c, ends[1 - k]) < 1e-3))) {
+                        // a spur back onto what it came from, all of which meets at its other end: it joins nothing
+                        now[i] = None;
+                        changed = true;
+                    }
+                }
+                if now[i].is_none() {
+                    continue;
+                }
+                let (la, lb) = (bare[0], bare[1]);
+                // (what a loose end is on does not hold the piece)
+                let ts: Vec<f64> = ts.iter().filter(|(x, _)| !(la && here(*x, 0.0)) && !(lb && here(*x, 1.0))).map(|(x, _)| *x).collect();
+                if !la && !lb {
+                    continue;
+                }
+                let (lo, hi) = (ts.iter().cloned().fold(f64::MAX, f64::min), ts.iter().cloned().fold(f64::MIN, f64::max));
+                let keep = if p.mid.is_some() || ts.is_empty() {
+                    None
+                } else {
+                    let (t0, t1) = (if la { lo } else { 0.0 }, if lb { hi } else { 1.0 });
+                    (near(at(e, t0), at(e, t1)) > p.w / 2.0).then(|| (at(e, t0), at(e, t1)))
+                };
+                if let Some(found) = list.as_mut() {
+                    for (l, f) in [(la, e.0), (lb, e.1)] {
+                        if l {
+                            found.push((p.net.clone(), f.0, f.1, sc.layers[p.layer].clone()));
+                        }
+                    }
+                    continue;
+                }
+                now[i] = keep;
+                changed = true;
+            }
+            for (vi, v) in self.vias.iter().enumerate() {
+                if !via_on[vi] || !nets.contains(&v.net) || self.rd.board.locked(v.id) || in_tap(v.at) || spare.iter().any(|s| s.0 == v.net && s.3 == "*" && near((s.1, s.2), v.at) < 1e-3) {
+                    continue;
+                }
+                let on_pad = (0..sc.pads.len()).any(|q| sc.pads[q].net != 0 && self.pad_net(q) == v.net && (v.lo..=v.hi).any(|l| self.pad_on(q, l)) && sc.pads[q].shape.dist(v.at.0, v.at.1) < v.size / 2.0 - EPS);
+                let on_pour = (v.lo..=v.hi).any(|l| self.in_pour(v.at, &v.net, l));
+                // (KiCad: a via is dangling when all that is on it is on one layer. It goes only where the
+                // tracks on it all end at its middle, so they stay joined without it)
+                let on: Vec<(usize, (Pt, Pt))> = mine.iter().filter_map(|&j| now[j].filter(|f| self.pcs[j].net == v.net && v.lo <= self.pcs[j].layer && self.pcs[j].layer <= v.hi && dist_line(v.at, &pts(j, *f)) < v.size / 2.0 + self.pcs[j].w / 2.0 - EPS).map(|f| (j, f))).collect();
+                let layers = on.iter().map(|(j, _)| self.pcs[*j].layer).fold(Vec::new(), |mut ls: Vec<usize>, l| {
+                    if !ls.contains(&l) {
+                        ls.push(l);
+                    }
+                    ls
+                });
+                if on_pad || on_pour || layers.len() > 1 || (on.len() > 1 && !on.iter().all(|(_, f)| near(f.0, v.at).min(near(f.1, v.at)) < 1e-3)) {
+                    continue;
+                }
+                if let Some(found) = list.as_mut() {
+                    found.push((v.net.clone(), v.at.0, v.at.1, "*".to_string()));
+                    continue;
+                }
+                via_on[vi] = false;
+                changed = true;
+            }
+            if !changed {
+                break;
+            }
+        }
+        (now, via_on, cuts)
+    }
+
     fn pad_name(&self, p: usize) -> String {
         format!("{}.{}", self.sc.pads[p].ref_, self.sc.pads[p].num)
     }
@@ -812,6 +1069,45 @@ pub fn edit(rd: &Read, sc: &Scene, what: &What, by: Pt, lead: f64) -> Result<Sco
     }
 }
 
+/// A part moved in the board's text and nothing else: where its pads were and are.
+pub struct Moved {
+    pub text: String,
+    /// (REF.NUM, where it was, where it is)
+    pub pads: Vec<(String, Pt, Pt)>,
+    /// vias that stood in its pads and went with it
+    pub vias: usize,
+}
+
+/// The part moved by `by`, with the vias that stand in its pads. No track is touched: the copper that
+/// came to it is left where it was, for a lift round the old and the new places and a route to see to.
+pub fn move_part(rd: &Read, sc: &Scene, name: &str, by: Pt) -> Result<Moved, String> {
+    let w = Work::new(rd, sc);
+    let d = &rd.board.doc;
+    let pads: Vec<usize> = (0..sc.pads.len()).filter(|&p| sc.pads[p].ref_ == name).collect();
+    let fp = d.lists(rd.board.root).filter(|k| matches!(d.head(*k), "footprint" | "module")).find(|&fp| {
+        let r = d.all(fp, "property").find(|p| d.arg_str(*p, 0).as_deref() == Some("Reference")).and_then(|p| d.arg_str(p, 1)).or_else(|| d.all(fp, "fp_text").find(|t| d.arg_str(*t, 0).as_deref() == Some("reference")).and_then(|t| d.arg_str(t, 1)));
+        r.as_deref() == Some(name)
+    });
+    let Some(fp) = fp else { return Err(format!("the board has no part {}", name)) };
+    if rd.board.locked(fp) {
+        return Err(format!("{} is locked", name));
+    }
+    let mut edits = Edits::new();
+    let at = d.find(fp, "at").or_else(|| d.find(fp, "transform").and_then(|t| d.find(t, "translate")));
+    match at.and_then(|at| w.shifted(at, by).map(|with| (at, with))) {
+        Some((at, with)) => edits.replace(d, at, with),
+        None => return Err(format!("{} has no place on the board to move from", name)),
+    }
+    let mut vias = 0;
+    for v in w.vias.iter().filter(|v| pads.iter().any(|&p| sc.pads[p].net != 0 && w.pad_net(p) == v.net && (v.lo..=v.hi).any(|l| w.pad_on(p, l)) && sc.pads[p].shape.dist(v.at.0, v.at.1) <= 0.0)) {
+        if let Some((at, with)) = d.find(v.id, "at").and_then(|at| w.shifted(at, by).map(|with| (at, with))) {
+            edits.replace(d, at, with);
+            vias += 1;
+        }
+    }
+    Ok(Moved { text: edits.apply(d)?, pads: pads.iter().map(|&p| (w.pad_name(p), (sc.pads[p].x, sc.pads[p].y), (sc.pads[p].x + by.0, sc.pads[p].y + by.1))).collect(), vias })
+}
+
 /// What a window lift took off the board.
 pub struct Lifted {
     /// the board's text with the copper lifted
@@ -933,174 +1229,66 @@ pub struct Trimmed {
     /// pieces of track taken off or cut shorter, and vias taken off
     pub tracks: usize,
     pub vias: usize,
+    /// places where a track was made two, a short piece's end being on its middle
+    pub split: usize,
 }
 
-/// The tails a lift left taken off, once the board is routed again. `stumps` is where the lift cut
-/// (`Lifted::stumps`), and only what hangs from those is trimmed: copper that ended loose on the board
-/// before stays as it was. A track of a named net with an end at a stump that stands on nothing of its
-/// net (no pad, no via, no other track, no pour) is taken off back to the nearest thing along it that
-/// it does stand on: a straight piece is cut there, an arc goes whole. What that leaves loose is
-/// trimmed the same way, until nothing is. A via the trim came to that is left with one track or none,
-/// and no pad and no pour of its net on it, goes too, and the trim goes on along its one track.
-/// Copper in a keep-out named "tap ..." and locked copper are never taken.
-pub fn trim_tails(rd: &Read, sc: &Scene, nets: &[String], stumps: &[(String, f64, f64, String)]) -> Result<Trimmed, String> {
+/// The ends of the named nets that KiCad would call dangling, as the board is: (net, x, y, layer), and
+/// a via with copper on one layer only as (net, x, y, "*"). Taken before a lift, it is what
+/// `trim_tails` spares.
+pub fn loose_ends(rd: &Read, sc: &Scene, nets: &[String]) -> Vec<(String, f64, f64, String)> {
+    let mut found = Vec::new();
+    let w = Work::new(rd, sc);
+    w.tails(nets, &[], Some(&mut found));
+    found
+}
+
+/// The tails a lift left taken off, once the board is routed again, by KiCad's own count of a dangling
+/// end (its DRC's TestTrackEndpointDangling): each thing joined to a track counts for the end of it
+/// that it is on, within half the track's width; a track that is on both ends counts only for the end
+/// its own nearer end is at; a pad, a via or a pour on both ends holds the track. An end with nothing
+/// on it is taken back to the nearest thing along the track that it does stand on: a straight piece is
+/// cut there, an arc goes whole. An end that is only on tracks counted for the other end is on the
+/// middle of a track, which is made two there so the end is on an end; or it is a spur back onto what
+/// it came from, which goes where all of that meets at its other end. What this leaves loose is
+/// trimmed the same way, until nothing is. A via left with copper on one layer only, no pad and no
+/// pour of its net on it, goes too where the tracks on it end at its middle. Never taken: an end or a
+/// via at a place in `spare` (the board's `loose_ends` before the lift: what dangled there before
+/// stays), copper in a keep-out named "tap ...", locked copper.
+pub fn trim_tails(rd: &Read, sc: &Scene, nets: &[String], spare: &[(String, f64, f64, String)]) -> Result<Trimmed, String> {
     let w = Work::new(rd, sc);
     let d = &rd.board.doc;
-    let taps: Vec<(f64, f64, f64, f64)> = sc.keepouts.iter().filter(|k| k.name.starts_with("tap ")).filter_map(|k| super::shapes::bbox(&k.poly)).collect();
-    let in_tap = |p: Pt| taps.iter().any(|b| p.0 >= b.0 - 0.05 && p.0 <= b.2 + 0.05 && p.1 >= b.1 - 0.05 && p.1 <= b.3 + 0.05);
-    // the places a trim may start from: (net, place, layer; None: every layer)
-    let mut seeds: Vec<(String, Pt, Option<usize>)> = stumps.iter().filter(|s| nets.contains(&s.0)).map(|s| (s.0.clone(), (s.1, s.2), sc.layers.iter().position(|l| *l == s.3))).collect();
-    // each piece as it now stands: its ends, or None once it is gone
-    let mut now: Vec<Option<(Pt, Pt)>> = w.pcs.iter().map(|p| Some((p.a, p.b))).collect();
-    let mut via_on: Vec<bool> = vec![true; w.vias.len()];
+    let (now, via_on, made_two) = w.tails(nets, spare, None);
     let mine: Vec<usize> = (0..w.pcs.len()).filter(|&i| nets.contains(&w.pcs[i].net)).collect();
-    let fixed = |i: usize| rd.board.locked(w.pcs[i].id) || (in_tap(w.pcs[i].a) && in_tap(w.pcs[i].b));
-    let pts = |i: usize, e: (Pt, Pt)| match w.pcs[i].mid {
-        Some(_) => line(&w.pcs[i]),
-        None => vec![e.0, e.1],
-    };
-    let t_of = |e: (Pt, Pt), q: Pt| {
-        let (dx, dy) = (e.1 .0 - e.0 .0, e.1 .1 - e.0 .1);
-        (((q.0 - e.0 .0) * dx + (q.1 - e.0 .1) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0)
-    };
-    let at = |e: (Pt, Pt), t: f64| (e.0 .0 + (e.1 .0 - e.0 .0) * t, e.0 .1 + (e.1 .1 - e.0 .1) * t);
-    loop {
-        let mut changed = false;
-        for &i in &mine {
-            let Some(e) = now[i] else { continue };
-            if fixed(i) {
-                continue;
-            }
-            let p = &w.pcs[i];
-            let seeded = |f: Pt, seeds: &[(String, Pt, Option<usize>)]| seeds.iter().any(|s| s.0 == p.net && s.2.map_or(true, |l| l == p.layer) && near(s.1, f) < p.w / 2.0 + 1e-3);
-            // what the piece stands on, as places along it (0 its start, 1 its end)
-            let mut ts: Vec<f64> = Vec::new();
-            for q in 0..sc.pads.len() {
-                let pad = &sc.pads[q];
-                if pad.net != 0 && w.pad_net(q) == p.net && w.pad_on(q, p.layer) && pts(i, e).windows(2).any(|s| pad.shape.dist_seg(s[0], s[1]) < p.w / 2.0 - EPS) {
-                    ts.push(if pad.shape.dist(e.0 .0, e.0 .1) < p.w / 2.0 - EPS {
-                        0.0
-                    } else if pad.shape.dist(e.1 .0, e.1 .1) < p.w / 2.0 - EPS {
-                        1.0
-                    } else {
-                        t_of(e, (pad.x, pad.y))
-                    });
-                }
-            }
-            for (vi, v) in w.vias.iter().enumerate() {
-                if via_on[vi] && v.net == p.net && v.lo <= p.layer && p.layer <= v.hi && dist_line(v.at, &pts(i, e)) < v.size / 2.0 + p.w / 2.0 - EPS {
-                    ts.push(t_of(e, v.at));
-                }
-            }
-            for &j in &mine {
-                let (Some(f), q) = (now[j], &w.pcs[j]) else { continue };
-                if j == i || q.net != p.net || q.layer != p.layer {
-                    continue;
-                }
-                let reach = (p.w + q.w) / 2.0 - EPS;
-                let (mine_pts, theirs) = (pts(i, e), pts(j, f));
-                for a in mine_pts.windows(2) {
-                    for b in theirs.windows(2) {
-                        if crate::geom::seg_seg_dist2(a[0], a[1], b[0], b[1]).sqrt() >= reach {
-                            continue;
-                        }
-                        // (where: an end of theirs on this piece, an end of this piece on theirs, else where they cross)
-                        let mut got = false;
-                        for c in [b[0], b[1]] {
-                            if dist_line(c, &[a[0], a[1]]) < reach {
-                                ts.push(t_of(e, c));
-                                got = true;
-                            }
-                        }
-                        for (c, t) in [(e.0, 0.0), (e.1, 1.0)] {
-                            if dist_line(c, &[b[0], b[1]]) < reach {
-                                ts.push(t);
-                                got = true;
-                            }
-                        }
-                        if !got {
-                            let (rx, ry, qx, qy) = (a[1].0 - a[0].0, a[1].1 - a[0].1, b[1].0 - b[0].0, b[1].1 - b[0].1);
-                            let den = rx * qy - ry * qx;
-                            if den.abs() > 1e-12 {
-                                let u = ((b[0].0 - a[0].0) * qy - (b[0].1 - a[0].1) * qx) / den;
-                                ts.push(t_of(e, (a[0].0 + rx * u, a[0].1 + ry * u)));
-                            }
-                        }
-                    }
-                }
-            }
-            for (f, t) in [(e.0, 0.0), (e.1, 1.0)] {
-                if w.in_pour(f, &p.net, p.layer) {
-                    ts.push(t);
-                }
-            }
-            let tol = p.w / 2.0 / poly_len(&pts(i, e)).max(EPS);
-            let loose = |t: f64| !ts.iter().any(|x| (x - t).abs() < tol.min(0.5) + 1e-9);
-            let (la, lb) = (loose(0.0) && seeded(e.0, &seeds), loose(1.0) && seeded(e.1, &seeds));
-            if !la && !lb {
-                continue;
-            }
-            let (lo, hi) = (ts.iter().cloned().fold(f64::MAX, f64::min), ts.iter().cloned().fold(f64::MIN, f64::max));
-            let keep = if p.mid.is_some() || ts.is_empty() {
-                None
-            } else {
-                let (t0, t1) = (if la { lo } else { 0.0 }, if lb { hi } else { 1.0 });
-                (near(at(e, t0), at(e, t1)) > p.w / 2.0).then(|| (at(e, t0), at(e, t1)))
-            };
-            // where copper came off, a trim may go on from
-            match keep {
-                Some(k) => {
-                    seeds.push((p.net.clone(), k.0, Some(p.layer)));
-                    seeds.push((p.net.clone(), k.1, Some(p.layer)));
-                }
-                None => {
-                    for t in ts.iter().chain([0.0, 1.0].iter()) {
-                        seeds.push((p.net.clone(), at(e, *t), Some(p.layer)));
-                    }
-                }
-            }
-            now[i] = keep;
-            changed = true;
-        }
-        for (vi, v) in w.vias.iter().enumerate() {
-            if !via_on[vi] || !nets.contains(&v.net) || rd.board.locked(v.id) || in_tap(v.at) || !seeds.iter().any(|s| s.0 == v.net && near(s.1, v.at) < v.size / 2.0 + 1e-3) {
-                continue;
-            }
-            let on_pad = (0..sc.pads.len()).any(|q| sc.pads[q].net != 0 && w.pad_net(q) == v.net && (v.lo..=v.hi).any(|l| w.pad_on(q, l)) && sc.pads[q].shape.dist(v.at.0, v.at.1) < v.size / 2.0 - EPS);
-            let on_pour = (v.lo..=v.hi).any(|l| w.in_pour(v.at, &v.net, l));
-            let tracks = mine.iter().filter(|&&j| now[j].map_or(false, |f| w.pcs[j].net == v.net && v.lo <= w.pcs[j].layer && w.pcs[j].layer <= v.hi && dist_line(v.at, &pts(j, f)) < v.size / 2.0 + w.pcs[j].w / 2.0 - EPS)).count();
-            if on_pad || on_pour || tracks > 1 {
-                continue;
-            }
-            via_on[vi] = false;
-            seeds.push((v.net.clone(), v.at, None));
-            changed = true;
-        }
-        if !changed {
-            break;
-        }
-    }
-    let mut out = Trimmed { text: String::new(), tracks: 0, vias: 0 };
-    let mut all: Vec<Bit> = Vec::new();
+    let mut out = Trimmed { text: String::new(), tracks: 0, vias: 0, split: 0 };
+    let mut edits = Edits::new();
     for &i in &mine {
         let p = &w.pcs[i];
-        match now[i] {
-            Some(k) if near(k.0, p.a) < EPS && near(k.1, p.b) < EPS => continue,
-            Some(k) => {
-                all.push(Bit { src: i, a: p.a, b: k.0, mid: None, fate: Fate::Lift, via: None });
-                all.push(Bit { src: i, a: k.0, b: k.1, mid: None, fate: Fate::Keep, via: None });
-                all.push(Bit { src: i, a: k.1, b: p.b, mid: None, fate: Fate::Lift, via: None });
-            }
-            None => all.push(Bit { src: i, a: p.a, b: p.b, mid: p.mid, fate: Fate::Lift, via: None }),
+        let Some(k) = now[i] else {
+            edits.remove(d, p.id);
+            out.tracks += 1;
+            continue;
+        };
+        let (dx, dy) = (k.1 .0 - k.0 .0, k.1 .1 - k.0 .1);
+        let len = hypot(dx, dy).max(EPS);
+        let mut cuts: Vec<f64> = made_two.iter().filter(|c| c.0 == i).map(|c| ((c.1 .0 - k.0 .0) * dx + (c.1 .1 - k.0 .1) * dy) / (len * len)).filter(|t| t * len > 1e-3 && (1.0 - t) * len > 1e-3).collect();
+        cuts.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let whole = near(k.0, p.a) < EPS && near(k.1, p.b) < EPS;
+        if whole && cuts.is_empty() {
+            continue;
         }
-        out.tracks += 1;
+        let mut ends = vec![k.0];
+        ends.extend(cuts.iter().map(|t| (k.0 .0 + (k.1 .0 - k.0 .0) * t, k.0 .1 + (k.1 .1 - k.0 .1) * t)));
+        ends.push(k.1);
+        let items: Vec<String> = ends.windows(2).enumerate().map(|(n, e)| w.item(p, e[0], e[1], None, n)).collect();
+        edits.replace(d, p.id, items.join(&format!("\n{}", w.indent(p.id))));
+        out.tracks += usize::from(!whole);
+        out.split += cuts.len();
     }
-    let mut edits = Edits::new();
     for vi in (0..w.vias.len()).filter(|&vi| !via_on[vi]) {
         edits.remove(d, w.vias[vi].id);
         out.vias += 1;
     }
-    w.write(&all, &[], (0.0, 0.0), &mut edits, &mut Vec::new());
     out.text = edits.apply(d)?;
     Ok(out)
 }
