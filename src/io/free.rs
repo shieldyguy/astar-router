@@ -145,6 +145,7 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
             Ok(l) => l,
             Err(e) => return fail(&format!("free: {}", e)),
         };
+        let stumps = lifted.stumps.clone();
         let (rd, sc) = match reread(lifted.text, run.board) {
             Ok(x) => x,
             Err(e) => return fail(&format!("free: the board as lifted: {}", e)),
@@ -177,12 +178,17 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
         if best.as_ref().map_or(open.len() < was_open || !ask.pins.is_empty(), |b| open.len() < b.open.len()) {
             let plan = routed.plan();
             let (said, faults) = crate::check::of_run(&rd.scene, &sc, &plan);
-            let text = match laid(&rd, &routed, run.seed) {
-                Ok(t) => t,
+            // the stumps the route did not come back to are tails, and a piece cut on both sides floats: off
+            let text = laid(&rd, &routed, run.seed).and_then(|t| reread(t, run.board)).and_then(|(rd2, sc2)| super::scoot::trim_tails(&rd2, &sc2, &patch.nets, &stumps));
+            let (text, trimmed) = match text {
+                Ok(t) => (t.text, (t.tracks, t.vias)),
                 Err(e) => return fail(&format!("free: {}", e)),
             };
             let mut lines = routed.lines(cfg.verbose);
             lines.extend(said);
+            if trimmed.0 + trimmed.1 > 0 {
+                lines.push(format!("astar: free: {} pieces of track and {} vias the new copper did not come back to are taken off", trimmed.0, trimmed.1));
+            }
             best = Some(Round { text, open: open.clone(), reach: reach.clone(), lines, faults, pours: sc.copper.zones.iter().any(|z| z.net != 0 && z.outline.len() >= 3) });
         }
         if open.is_empty() || !grew {
@@ -193,7 +199,7 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
 
     let (text, open, faults) = match &best {
         Some(b) => {
-            for l in &b.lines {
+            for l in b.lines.iter().filter(|l| l.starts_with("astar: free:")) {
                 eprintln!("{}", l);
             }
             // what was done, a line a pad
@@ -225,11 +231,32 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
             (base_text, reach.keys().copied().collect(), 0)
         }
     };
+    // the whole board routed once more as it now stands: a patch is routed with the other nets left out,
+    // and what the board as a whole still wants (a piece left apart, a drop to a plane) is laid here
+    let (text, open, faults) = if best.is_some() {
+        let done = reread(text, run.board).and_then(|(rd, sc)| {
+            let routed = crate::route(sc.clone(), cfg).map_err(|e| e.to_string())?;
+            let (said, found) = crate::check::of_run(&rd.scene, &sc, &routed.plan());
+            let text = laid(&rd, &routed, run.seed)?;
+            Ok((text, open_pads(&routed), found, routed.lines(false), said))
+        });
+        match done {
+            Ok((text, open2, found, lines, said)) => {
+                for l in lines.iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:")).chain(said.iter()) {
+                    eprintln!("{}", l);
+                }
+                (text, open2, faults + found)
+            }
+            Err(e) => return fail(&format!("free: the board as freed: {}", e)),
+        }
+    } else {
+        (text, open, faults)
+    };
     if let Err(e) = std::fs::write(run.out, text).map_err(|e| format!("cannot write {}: {}", run.out, e)).and_then(|_| copy_siblings(run.board, run.out).map(|_| ())) {
         return fail(&e);
     }
     for &p in &open {
-        eprintln!("astar: free: {} at {:.2},{:.2} is still open with the copper up to {:.0} mm round it lifted: more room is wanted there (a part or a track moved: astar scoot)", pad_name(&sc0, p), at(p).0, at(p).1, tried.get(&p).copied().unwrap_or(0.0));
+        eprintln!("astar: free: {} at {:.2},{:.2} is still open with the copper up to {:.0} mm round it lifted: more room is wanted there (a part or a track moved: astar scoot)", pad_name(&sc0, p), at(p).0, at(p).1, tried.get(&p).copied().unwrap_or(far));
     }
     eprintln!("astar: free: {} pad(s) were open, {} are", was_open, open.len());
     if faults > 0 {

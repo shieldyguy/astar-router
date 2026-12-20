@@ -74,6 +74,18 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   not written and the exit is 1: scoot that neighbour first (a line names its net and the place as
   `X,Y@LAYER`, which is what `--net` and `--at` take). Taps and near runs are not known to it: one
   it cuts comes back as a plain track. Refill and judge the board it writes, as after a route.
+- Pads the route left shut in, freed (a prototype, on its branch):
+
+      astar free IN.kicad_pcb -o OUT.kicad_pcb [--pin REF.NUM[,REF.NUM ...]] [--reach MM]
+
+  The board is routed as `astar route` routes it. Round each pad still open, the copper within 1 mm is
+  lifted, any net's, old or new, and those nets are routed again together with the pad's; a pad still
+  open gets 1 mm more, to `--reach` (3). Tracks are cut where they leave the reach, the tails the new
+  copper did not come back to are taken off, and the rest of the board is not touched. `--pin` frees
+  the pads named on the board as it is, with no route first (after a part is moved by hand, say).
+  `astar: free: ...` says what was lifted round each pad and what became of it; a pad still open at the
+  full reach wants room, not order: move a part there. Exit 0 all joined, 1 some open. About a minute
+  and a half on a 345-net board with 16 pads shut in; seconds with `--pin`. Refill and judge as after a route.
 - A net left open says what is in its way: `astar: open: NET: ...` names the pad or keep-out that shuts
   a pad in, or the nets whose copper the nearest way runs through, with the place.
 - **Pours are drawn on the board before the route.** A net's pour is a zone on the board: any layer, the

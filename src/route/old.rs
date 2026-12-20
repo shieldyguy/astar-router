@@ -4,7 +4,8 @@
 //! the pieces that touch each other, are one island, and an island comes into its net's tree whole, pads
 //! and copper. A new track may start or end anywhere on it. Two pieces touch as KiCad counts it: their
 //! copper overlaps on a layer both are on, by a nanometre or more. That is so of a track whose round end
-//! lies on a pad, of a track that runs over a pad, of two tracks that cross, and of two pads that lie on
+//! lies on a pad (of an arc only where its line comes onto the pad: KiCad 10.99 does not join an arc to a
+//! pad that only its width lies on), of a track that runs over a pad, of two tracks that cross, and of two pads that lie on
 //! each other with no track at all (a pin over the edge of a thermal pad, a hole's pad inside it): pads
 //! that touch are an island too. What a footprint draws in copper round a pad (a tab, an antenna) is not
 //! old copper in this sense: KiCad gives it no net and joins nothing through it, so a track of the pad's
@@ -60,6 +61,8 @@ struct Piece {
     b: (f64, f64),
     r: f64,
     via: bool,
+    /// a stretch of an arc: KiCad joins an arc to a pad by its line, not by its width
+    arc: bool,
 }
 
 /// How much two pieces of copper must overlap to be one: KiCad's unit of length, a nanometre.
@@ -74,7 +77,7 @@ impl Piece {
         seg_seg_dist2(self.a, self.b, o.a, o.b).sqrt() <= self.r + o.r - TOUCH
     }
     fn on(&self, pad: &Shape) -> bool {
-        pad.dist_seg(self.a, self.b) <= self.r - TOUCH
+        pad.dist_seg(self.a, self.b) <= if self.arc { 0.0 } else { self.r } - TOUCH
     }
 }
 
@@ -111,15 +114,16 @@ impl Router {
                     PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
                     PathPiece::Arc(v) => arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.005),
                 };
+                let arc = matches!(piece, PathPiece::Arc(_));
                 for w in pts.windows(2) {
-                    pieces.push(Piece { net: t.net, lmask: 1 << t.layer, a: w[0], b: w[1], r: t.width / 2.0, via: false });
+                    pieces.push(Piece { net: t.net, lmask: 1 << t.layer, a: w[0], b: w[1], r: t.width / 2.0, via: false, arc });
                 }
             }
         }
         for v in sc.copper.vias.iter().filter(|v| v.net != 0 && sc.nets[v.net as usize].pads.len() >= 2) {
             count.1 += 1;
             let lmask = v.span.map_or(all, |(a, z)| (a.min(z)..=a.max(z)).fold(0u32, |m, l| m | (1 << l)));
-            pieces.push(Piece { net: v.net, lmask, a: (v.x, v.y), b: (v.x, v.y), r: v.size / 2.0, via: true });
+            pieces.push(Piece { net: v.net, lmask, a: (v.x, v.y), b: (v.x, v.y), r: v.size / 2.0, via: true, arc: false });
         }
         let mut old = Old { pieces: count, ..Old::default() };
         // per net: its pieces, then its pads, joined where they touch

@@ -596,12 +596,15 @@ impl Router {
         let more = |net: u16| (sc.nets[net as usize].clearance - clr).max(0.0);
         for t in &sc.copper.tracks {
             for piece in &t.path {
-                let pts: Vec<(f64, f64)> = match piece {
-                    crate::scene::PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
-                    crate::scene::PathPiece::Arc(v) => crate::geom::arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.005),
+                // an arc stands as chords, each as much wider as a chord may stand inside the arc: new
+                // copper outside the bend keeps its clearance from the arc itself
+                const CHORD: f64 = 0.001;
+                let (pts, wider): (Vec<(f64, f64)>, f64) = match piece {
+                    crate::scene::PathPiece::Line(v) => (vec![(v[0], v[1]), (v[2], v[3])], 0.0),
+                    crate::scene::PathPiece::Arc(v) => (crate::geom::arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), CHORD), CHORD),
                 };
                 for w in pts.windows(2) {
-                    statics.add(StaticObj::fixed(Kind::Existing, Shape::Capsule { ax: w[0].0, ay: w[0].1, bx: w[1].0, by: w[1].1, r: t.width / 2.0 }, 1 << t.layer, t.net, more(t.net)));
+                    statics.add(StaticObj::fixed(Kind::Existing, Shape::Capsule { ax: w[0].0, ay: w[0].1, bx: w[1].0, by: w[1].1, r: t.width / 2.0 + wider }, 1 << t.layer, t.net, more(t.net)));
                 }
             }
         }
