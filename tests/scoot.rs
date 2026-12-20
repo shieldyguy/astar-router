@@ -125,3 +125,46 @@ fn a_scoot_into_a_neighbour_is_said_and_nothing_is_written() {
     assert!(said.contains("the board has no part Q99"), "{}", said);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The cutter on its own (`lift_window`): the copper within a reach of a place comes off, cut exactly
+/// where it crosses the reach, what is left stays as it was, and a route of the board joins it again.
+#[test]
+fn the_copper_within_a_reach_of_a_place_is_lifted_and_the_rest_stays() {
+    let (dir, board) = routed("window");
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    let at = pad(&sc, "C1.1");
+    let reach = 1.5;
+    let l = astar::io::scoot::lift_window(&rd, &sc, &[(at, reach)]).unwrap();
+    assert!(l.tracks > 0 && !l.nets.is_empty() && !l.stumps.is_empty(), "{} tracks, {:?}", l.tracks, l.nets);
+    assert_eq!(l.text, astar::io::scoot::lift_window(&rd, &sc, &[(at, reach)]).unwrap().text);
+    let out = dir.join("lifted.kicad_pcb");
+    std::fs::write(&out, &l.text).unwrap();
+    std::fs::copy(dir.join("dock.kicad_pro"), dir.join("lifted.kicad_pro")).unwrap();
+    let after = scene(out.to_str().unwrap());
+    // no straight track is left inside the reach, and each stump ends on it
+    let d = |p: (f64, f64)| ((p.0 - at.0).powi(2) + (p.1 - at.1).powi(2)).sqrt();
+    for t in &after.copper.tracks {
+        for p in &t.path {
+            if let PathPiece::Line(q) = p {
+                let (a, b) = ((q[0], q[1]), (q[2], q[3]));
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                let s = (((at.0 - a.0) * dx + (at.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                assert!(d((a.0 + dx * s, a.1 + dy * s)) > reach - 1e-4, "{} is left at {:?} to {:?}", after.nets[t.net as usize].name, a, b);
+            }
+        }
+    }
+    for (net, x, y, _) in &l.stumps {
+        assert!((d((*x, *y)) - reach).abs() < 1e-6, "the stump of {} at {}, {}", net, x, y);
+    }
+    // the nets it did not name keep every track
+    let names: Vec<&str> = l.nets.iter().map(|n| n.as_str()).collect();
+    assert_eq!(tracks(&sc, &names, false), tracks(&after, &names, false));
+    assert_eq!(after.copper.vias.len() + l.vias, sc.copper.vias.len());
+    // and the board is whole again when it is routed
+    let again = dir.join("again.kicad_pcb");
+    let (code, said) = astar(&["route", out.to_str().unwrap(), "-o", again.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("28 of 28 nets joined"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}
