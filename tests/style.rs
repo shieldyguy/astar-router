@@ -346,24 +346,3 @@ fn a_pin_goes_straight_into_the_pad_it_points_at() {
     assert!(piece("NEG", (23.4, 10.0), (22.74 - 0.1 - 1e-4, 10.0)), "{:?}", t.iter().filter(|t| t.0 == "NEG").collect::<Vec<_>>());
     assert!(parsed.get("notes").arr().iter().any(|n| n.get("kind").s() == Some("ties") && n.get("detail").s().unwrap().starts_with("11 pairs") && n.get("detail").s().unwrap().contains("9 a pin into")), "the plan does not say its ties");
 }
-
-#[test]
-fn a_pad_goes_for_the_copper_nearest_it_edge_to_edge() {
-    // Q's tab, 3 by 4.6 mm at (10, 10), and three pins of the same net at x = 12.8, y = 8.5, 10 and
-    // 11.5, pointing at it, their inner ends 0.9 mm off its edge (x = 11.5): too far for a tie. Edge
-    // to edge a pin is 0.9 mm from the tab and 1.22 mm from the next pin; centre to centre it is
-    // 2.8 mm from the tab and 1.5 mm from the next pin
-    let routed = route(Scene::load(&fixture("near_copper.json")).unwrap(), &Cfg { radius_mm: 0.0, ..Cfg::default() }).unwrap();
-    assert!(routed.open_nets().is_empty());
-    let plan = routed.plan();
-    let sig: Vec<_> = tracks(&plan).into_iter().filter(|t| t.0 == "SIG").collect();
-    // each pin has a track of its own that starts at its centre and ends in the tab's copper
-    let in_tab = |p: &(f64, f64)| p.0 < 11.5 && (p.1 - 10.0).abs() < 2.3;
-    for y in [8.5, 10.0, 11.5] {
-        let at_pin = |p: &(f64, f64)| (p.0 - 12.8).abs() < 1e-6 && (p.1 - y).abs() < 1e-6;
-        assert!(sig.iter().any(|t| (at_pin(&t.2[0]) && in_tab(t.2.last().unwrap())) || (at_pin(t.2.last().unwrap()) && in_tab(&t.2[0]))), "the pin at y = {} does not go to the tab: {:?}", y, sig);
-    }
-    // and no pin is joined to the next: nothing of the net runs up or down between the pins and the tab
-    assert_eq!(sig.len(), 3, "{:?}", sig);
-    assert!(sig.iter().all(|t| t.2.windows(2).all(|w| w[0].0 < 11.5 || w[1].0 < 11.5 || (w[0].1 - w[1].1).abs() < 1e-6)), "{:?}", sig);
-}

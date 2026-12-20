@@ -17,11 +17,8 @@ enum Come {
 /// A net's tree as it grows.
 struct Grown {
     joined: Vec<bool>,
-    /// per pad: how far the nearest joined pad is, copper edge to copper edge, and which pad that is
+    /// per pad: how far the nearest joined pad is
     mind: Vec<f64>,
-    near: Vec<usize>,
-    /// where the tree's copper that is no pad's stands: its tracks, its old copper
-    other: Vec<(f64, f64)>,
     /// every node the net's copper stands on (a later pad may join it anywhere)
     tree: Vec<(u8, u16, u16)>,
     /// the pour's groups the tree has, and their nodes with fill on all four sides
@@ -161,26 +158,7 @@ impl Router {
             cx += self.sc.pads[p].x / n as f64;
             cy += self.sc.pads[p].y / n as f64;
         }
-        // how far two pads are from each other: the room between their copper, edge to edge. A big pad is
-        // as near as its edge is, not as its middle
-        // (worked out once a net: the pads do not move)
-        let gaps: std::rc::Rc<Vec<f64>> = match self.gaps.get(&net) {
-            Some(g) => g.clone(),
-            None => {
-                let mut m = vec![0.0; n * n];
-                for a in 0..n {
-                    for b in a + 1..n {
-                        let d = self.sc.pads[pads[a]].shape.gap(&self.sc.pads[pads[b]].shape);
-                        m[a * n + b] = d;
-                        m[b * n + a] = d;
-                    }
-                }
-                let m = std::rc::Rc::new(m);
-                self.gaps.insert(net, m.clone());
-                m
-            }
-        };
-        let dist = |a: usize, b: usize, _sc: &Scene| gaps[a * n + b];
+        let dist = |a: usize, b: usize, sc: &Scene| hypot(sc.pads[pads[a]].x - sc.pads[pads[b]].x, sc.pads[pads[a]].y - sc.pads[pads[b]].y);
         let pour = self.pour(net);
         // With a pour the tree starts in the pour: in its largest piece (with the pieces and the pads
         // that piece is joined to). A pour is copper to go down into, as a plane is: every pad then
@@ -214,7 +192,7 @@ impl Router {
         };
         let mut failed = vec![false; n];
         // the tree as it grows
-        let mut g = Grown { joined: vec![false; n], mind: (0..n).map(|i| if self.jobs[j].trunk.is_some() { f64::MAX } else { dist(i, seed, &self.sc) }).collect(), near: vec![if self.jobs[j].trunk.is_some() { usize::MAX } else { seed }; n], other: Vec::new(), tree: Vec::new(), taken: Vec::new(), fill_t: Vec::new(), isles: Vec::new(), ends: Vec::new() };
+        let mut g = Grown { joined: vec![false; n], mind: (0..n).map(|i| if self.jobs[j].trunk.is_some() { f64::MAX } else { dist(i, seed, &self.sc) }).collect(), tree: Vec::new(), taken: Vec::new(), fill_t: Vec::new(), isles: Vec::new(), ends: Vec::new() };
         // pad access nodes whose stub to the pad's centre is drawn already
         let mut stubbed: Vec<(usize, u16, u16)> = Vec::new();
         let (fw, per) = (self.f.w, self.f.w * self.f.h);
@@ -261,7 +239,6 @@ impl Router {
                             let d = dist(k, i, &r.sc);
                             if d < g.mind[k] {
                                 g.mind[k] = d;
-                                g.near[k] = i;
                             }
                         }
                         if let Some(pm) = &pour {
@@ -300,7 +277,6 @@ impl Router {
                         }
                         g.isles.push(k);
                         g.tree.extend(r.old.isles[k].nodes.iter().copied());
-                        g.other.extend(r.old.isles[k].nodes.iter().map(|&(_, y, x)| (r.f.wx(x as usize), r.f.wy(y as usize))));
                         todo.extend(r.old.isles[k].pads.iter().filter_map(|p| pads.iter().position(|q| q == p)).map(Come::Pad));
                         // old copper that lies in the pour is one with it, and leans on that fill
                         for &(cell, grp) in isle_fill.get(&k).map_or(&[][..], |v| &v[..]) {
@@ -317,9 +293,8 @@ impl Router {
             _ if !trunk_ends.is_empty() => {
                 for &(node, at) in &trunk_ends {
                     g.tree.push(node);
-                    g.other.push(at);
                     for i in 0..n {
-                        g.mind[i] = g.mind[i].min(self.sc.pads[pads[i]].shape.dist(at.0, at.1));
+                        g.mind[i] = g.mind[i].min(hypot(self.sc.pads[pads[i]].x - at.0, self.sc.pads[pads[i]].y - at.1));
                     }
                 }
             }
@@ -376,107 +351,58 @@ impl Router {
                     continue;
                 }
             }
-            // The goal: the pad's nearest copper. Where that is a pad of the tree (nearer, edge to edge,
-            // than every track and every piece of old copper the tree has), the track goes to that pad;
-            // else, or where no way to it is found, to any node of the tree. The heuristic aims at the
-            // goal's node nearest the pad
+            // the goal is any node of the tree; the heuristic aims at the tree node nearest the pad
             let (ux, uy) = match next {
                 Some(u) => self.f.node_near(self.sc.pads[pads[u]].x, self.sc.pads[pads[u]].y),
                 None => (sources[0].2 as usize, sources[0].1 as usize),
             };
-            let to_pad: Option<usize> = next.and_then(|u| {
-                let i = g.near[u];
-                if pour.is_some() || i == usize::MAX || !g.joined[i] {
-                    return None;
+            let mut aim = g.tree.first().copied().unwrap_or((0, 0, 0));
+            let mut best = i64::MAX;
+            for &k in &g.fill_t {
+                let k = k as usize;
+                self.search.mark_target_at(k);
+                let (x, y) = ((k % per) % fw, (k % per) / fw);
+                let (dx, dy) = (x as i64 - ux as i64, y as i64 - uy as i64);
+                let d = dx * dx + dy * dy;
+                if d < best {
+                    best = d;
+                    aim = ((k / per) as u8, y as u16, x as u16);
                 }
-                let shape = &self.sc.pads[pads[u]].shape;
-                if g.other.iter().any(|&(x, y)| shape.dist(x, y) <= g.mind[u]) {
-                    return None;
-                }
-                Some(i)
-            });
-            let mut found = None;
-            let tries: Vec<Option<usize>> = if to_pad.is_some() { vec![to_pad, None] } else { vec![None] };
-            for only in tries {
-                if found.is_some() {
-                    break;
-                }
-                let mut aim = g.tree.first().copied().unwrap_or((0, 0, 0));
-                let mut best = i64::MAX;
-                let mut marked = false;
-                if let Some(i) = only {
-                    let mut nodes: Vec<(u8, u16, u16)> = Vec::new();
-                    for a in &self.acc[pads[i]] {
-                        for &l in &self.pad_layers(pads[i]) {
-                            nodes.push((l as u8, a.y, a.x));
-                        }
-                    }
-                    if let Some((x, y)) = pad_via[i] {
-                        for &l in &self.routable {
-                            nodes.push((l as u8, y, x));
-                        }
-                    }
-                    for (l, y, x) in nodes {
-                        self.search.mark_target(&self.f, l as usize, y as usize, x as usize);
-                        marked = true;
-                        let (dx, dy) = (x as i64 - ux as i64, y as i64 - uy as i64);
-                        let d = dx * dx + dy * dy;
-                        if d < best {
-                            best = d;
-                            aim = (l, y, x);
-                        }
-                    }
-                    if !marked {
-                        continue;
-                    }
-                } else {
-                    for &k in &g.fill_t {
-                        let k = k as usize;
-                        self.search.mark_target_at(k);
-                        let (x, y) = ((k % per) % fw, (k % per) / fw);
-                        let (dx, dy) = (x as i64 - ux as i64, y as i64 - uy as i64);
-                        let d = dx * dx + dy * dy;
-                        if d < best {
-                            best = d;
-                            aim = ((k / per) as u8, y as u16, x as u16);
-                        }
-                    }
-                    for &(l, y, x) in &g.tree {
-                        self.search.mark_target(&self.f, l as usize, y as usize, x as usize);
-                        let (dx, dy) = (x as i64 - ux as i64, y as i64 - uy as i64);
-                        let d = dx * dx + dy * dy;
-                        if d < best {
-                            best = d;
-                            aim = (l, y, x);
-                        }
-                    }
-                }
-                // (a pad with a front and a back is stood on at its centre and at each end of its middle
-                // line, `passes::exits`: the aim is whichever of them is nearest, one point, so a greedy search
-                // has no flat stretch of estimate to put its last bend off along)
-                let tbox = (aim.2 as i32, aim.1 as i32, aim.2 as i32, aim.1 as i32);
-                let ask = Ask {
-                    net,
-                    sources: sources.clone(),
-                    tbox,
-                    tlayers: 1 << aim.0,
-                    plane_goal: None,
-                    own_vias: self.net_vias[net as usize].clone(),
-                    own_pads: Vec::new(),
-                    via_mm: self.cfg.via_mm,
-                    rip_mm: self.cfg.rip_mm,
-                    hard: 30_000 + (self.f.w * self.f.h) as u64 / 40,
-                    cap: 400_000 + (self.f.w * self.f.h) as u64 / 4,
-                    shut: false,
-                    what: match next {
-                        _ if !self.cfg.verbose => String::new(),
-                        Some(u) => format!("net {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[pads[u]].ref_, self.sc.pads[pads[u]].num),
-                        None => format!("net {} old copper", self.sc.nets[net as usize].name),
-                    },
-                };
-                found = self.solve(&ask);
-                self.search.clear_targets();
             }
+            for &(l, y, x) in &g.tree {
+                self.search.mark_target(&self.f, l as usize, y as usize, x as usize);
+                let (dx, dy) = (x as i64 - ux as i64, y as i64 - uy as i64);
+                let d = dx * dx + dy * dy;
+                if d < best {
+                    best = d;
+                    aim = (l, y, x);
+                }
+            }
+            // (a pad with a front and a back is stood on at its centre and at each end of its middle
+            // line, `passes::exits`: the aim is whichever of them is nearest, one point, so a greedy search
+            // has no flat stretch of estimate to put its last bend off along)
+            let tbox = (aim.2 as i32, aim.1 as i32, aim.2 as i32, aim.1 as i32);
+            let ask = Ask {
+                net,
+                sources,
+                tbox,
+                tlayers: 1 << aim.0,
+                plane_goal: None,
+                own_vias: self.net_vias[net as usize].clone(),
+                own_pads: Vec::new(),
+                via_mm: self.cfg.via_mm,
+                rip_mm: self.cfg.rip_mm,
+                hard: 30_000 + (self.f.w * self.f.h) as u64 / 40,
+                cap: 400_000 + (self.f.w * self.f.h) as u64 / 4,
+                shut: false,
+                what: match next {
+                    _ if !self.cfg.verbose => String::new(),
+                    Some(u) => format!("net {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[pads[u]].ref_, self.sc.pads[pads[u]].num),
+                    None => format!("net {} old copper", self.sc.nets[net as usize].name),
+                },
+            };
+            let found = self.solve(&ask);
+            self.search.clear_targets();
             let Some((path, may_clash)) = found else {
                 match (next, isle) {
                     (Some(u), _) => {
@@ -534,7 +460,6 @@ impl Router {
                     g.ends.push((k as u32, pm.comp_group[c]));
                 }
             }
-            g.other.extend(path.iter().map(|&(_, y, x)| (self.f.wx(x as usize), self.f.wy(y as usize))));
             for (k, &(l, y, x)) in path.iter().enumerate() {
                 let change = (k > 0 && path[k - 1].0 != l) || (k + 1 < path.len() && path[k + 1].0 != l);
                 if change {
