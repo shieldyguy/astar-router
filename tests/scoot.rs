@@ -166,5 +166,50 @@ fn the_copper_within_a_reach_of_a_place_is_lifted_and_the_rest_stays() {
     let (code, said) = astar(&["route", out.to_str().unwrap(), "-o", again.to_str().unwrap()]);
     assert_eq!(code, Some(0), "{}", said);
     assert!(said.contains("28 of 28 nets joined"), "{}", said);
+
+    // the tails (`trim_tails`): on the routed board a stump the route did not join at is taken off back
+    // to what it stands on, nothing else goes, and every net is joined as it was
+    let again = again.to_str().unwrap();
+    let rd2 = astar::io::read(again).unwrap();
+    let sc2 = rd2.to_scene().unwrap();
+    let t = astar::io::scoot::trim_tails(&rd2, &sc2, &l.nets, &l.stumps).unwrap();
+    let trimmed = dir.join("trimmed.kicad_pcb");
+    std::fs::write(&trimmed, &t.text).unwrap();
+    std::fs::copy(dir.join("dock.kicad_pro"), dir.join("trimmed.kicad_pro")).unwrap();
+    let last = scene(trimmed.to_str().unwrap());
+    assert_eq!(tracks(&sc2, &names, false), tracks(&last, &names, false));
+    assert!(last.copper.tracks.len() <= sc2.copper.tracks.len() && last.copper.vias.len() + t.vias == sc2.copper.vias.len());
+    let (code, said) = astar(&["route", trimmed.to_str().unwrap(), "-o", dir.join("last.kicad_pcb").to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("28 of 28 nets joined, 0.0 mm, 0 vias"), "{}", said);
+    // with no stump given nothing is trimmed, and a second trim finds nothing more
+    assert_eq!(astar::io::scoot::trim_tails(&rd2, &sc2, &l.nets, &[]).unwrap().tracks, 0);
+    let rd3 = astar::io::read(trimmed.to_str().unwrap()).unwrap();
+    let again3 = astar::io::scoot::trim_tails(&rd3, &last, &l.nets, &l.stumps).unwrap();
+    assert_eq!((again3.tracks, again3.vias), (0, 0));
+    // on the lifted board before any route every stump is a tail: each goes back to what holds it, no
+    // track is left ending at a stump, and a route still joins the board
+    let rd4 = astar::io::read(out.to_str().unwrap()).unwrap();
+    let bare = astar::io::scoot::trim_tails(&rd4, &after, &l.nets, &l.stumps).unwrap();
+    assert!(bare.tracks >= l.stumps.len() / 2, "{} tracks trimmed for {} stumps", bare.tracks, l.stumps.len());
+    let cut = dir.join("cut.kicad_pcb");
+    std::fs::write(&cut, &bare.text).unwrap();
+    std::fs::copy(dir.join("dock.kicad_pro"), dir.join("cut.kicad_pro")).unwrap();
+    let cut_sc = scene(cut.to_str().unwrap());
+    // (a net with a pour aside: a track that ends in its pour stands on it)
+    for t in cut_sc.copper.tracks.iter().filter(|t| !cut_sc.copper.zones.iter().any(|z| z.net == t.net)) {
+        for p in &t.path {
+            if let PathPiece::Line(q) = p {
+                for (net, x, y, _) in &l.stumps {
+                    let ends = [(q[0], q[1]), (q[2], q[3])];
+                    assert!(*net != cut_sc.nets[t.net as usize].name || ends.iter().all(|e| (e.0 - x).hypot(e.1 - y) > 1e-3), "a tail of {} is left at {}, {}", net, x, y);
+                }
+            }
+        }
+    }
+    assert_eq!(tracks(&after, &names, false), tracks(&cut_sc, &names, false));
+    let (code, said) = astar(&["route", cut.to_str().unwrap(), "-o", dir.join("cut-routed.kicad_pcb").to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("28 of 28 nets joined"), "{}", said);
     std::fs::remove_dir_all(&dir).ok();
 }
