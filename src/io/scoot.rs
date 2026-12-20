@@ -789,6 +789,120 @@ pub fn edit(rd: &Read, sc: &Scene, what: &What, by: Pt, lead: f64) -> Result<Sco
     }
 }
 
+/// What a window lift took off the board.
+pub struct Lifted {
+    /// the board's text with the copper lifted
+    pub text: String,
+    /// the nets that lost copper, in the order they were met
+    pub nets: Vec<String>,
+    /// pieces of track taken off whole or in part, and vias taken off
+    pub tracks: usize,
+    pub vias: usize,
+    /// where a track was cut and what is left of it ends: (net, x, y, layer). Old copper of its net, which
+    /// a route of the board joins again
+    pub stumps: Vec<(String, f64, f64, String)>,
+}
+
+/// The copper within `reach` mm of each place lifted: every stretch of a track whose middle line is
+/// within the reach, and every via whose copper is. A straight piece is cut where it crosses the
+/// reach and what lies outside is kept as it is (a part of it shorter than the track is wide goes with
+/// what is lifted); an arc with any of it inside goes whole. Copper that lies in a keep-out named
+/// "tap ..." (both its ends in the keep-out's box; a via's middle) stays: a tap's run is the pin's
+/// only copper, and is not a route's to lay again. Nothing else on the board changes.
+pub fn lift_window(rd: &Read, sc: &Scene, windows: &[(Pt, f64)]) -> Result<Lifted, String> {
+    let w = Work::new(rd, sc);
+    let d = &rd.board.doc;
+    let taps: Vec<(f64, f64, f64, f64)> = sc.keepouts.iter().filter(|k| k.name.starts_with("tap ")).filter_map(|k| super::shapes::bbox(&k.poly)).collect();
+    let in_tap = |p: Pt| taps.iter().any(|b| p.0 >= b.0 - 0.05 && p.0 <= b.2 + 0.05 && p.1 >= b.1 - 0.05 && p.1 <= b.3 + 0.05);
+    let mut out = Lifted { text: String::new(), nets: Vec::new(), tracks: 0, vias: 0, stumps: Vec::new() };
+    let mut all: Vec<Bit> = Vec::new();
+    for (pi, pc) in w.pcs.iter().enumerate() {
+        if in_tap(pc.a) && in_tap(pc.b) {
+            continue;
+        }
+        let layer = sc.layers[pc.layer].clone();
+        if pc.mid.is_some() {
+            let pts = line(pc);
+            if windows.iter().any(|(c, r)| dist_line(*c, &pts) < *r) {
+                all.push(Bit { src: pi, a: pc.a, b: pc.b, mid: pc.mid, fate: Fate::Lift, via: None });
+                out.tracks += 1;
+                if !out.nets.contains(&pc.net) {
+                    out.nets.push(pc.net.clone());
+                }
+            }
+            continue;
+        }
+        // where along the piece (0 to 1) it is inside a window
+        let (dx, dy) = (pc.b.0 - pc.a.0, pc.b.1 - pc.a.1);
+        let len = hypot(dx, dy);
+        if len < EPS {
+            continue;
+        }
+        let mut inside: Vec<(f64, f64)> = Vec::new();
+        for (c, r) in windows {
+            // |a + t (b - a) - c| = r
+            let (fx, fy) = (pc.a.0 - c.0, pc.a.1 - c.1);
+            let (qa, qb, qc) = (len * len, 2.0 * (fx * dx + fy * dy), fx * fx + fy * fy - r * r);
+            let disc = qb * qb - 4.0 * qa * qc;
+            if disc <= 0.0 {
+                continue;
+            }
+            let (t0, t1) = ((-qb - disc.sqrt()) / (2.0 * qa), (-qb + disc.sqrt()) / (2.0 * qa));
+            if t1 > 0.0 && t0 < 1.0 {
+                inside.push((t0.max(0.0), t1.min(1.0)));
+            }
+        }
+        if inside.is_empty() {
+            continue;
+        }
+        inside.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap());
+        let mut spans: Vec<(f64, f64)> = Vec::new();
+        for (t0, t1) in inside {
+            match spans.last_mut() {
+                // (what would be left between two windows, or at an end, shorter than the track is wide, goes too)
+                Some(l) if t0 - l.1 < pc.w / len => l.1 = l.1.max(t1),
+                _ => spans.push((if t0 < pc.w / len { 0.0 } else { t0 }, t1)),
+            }
+        }
+        if let Some(l) = spans.last_mut() {
+            if 1.0 - l.1 < pc.w / len {
+                l.1 = 1.0;
+            }
+        }
+        let at = |t: f64| (pc.a.0 + dx * t, pc.a.1 + dy * t);
+        let mut t = 0.0;
+        for (t0, t1) in spans {
+            if t0 > t {
+                all.push(Bit { src: pi, a: at(t), b: at(t0), mid: None, fate: Fate::Keep, via: None });
+                out.stumps.push((pc.net.clone(), at(t0).0, at(t0).1, layer.clone()));
+            }
+            all.push(Bit { src: pi, a: at(t0), b: at(t1), mid: None, fate: Fate::Lift, via: None });
+            if t1 < 1.0 {
+                out.stumps.push((pc.net.clone(), at(t1).0, at(t1).1, layer.clone()));
+            }
+            t = t1;
+        }
+        if t < 1.0 {
+            all.push(Bit { src: pi, a: at(t), b: pc.b, mid: None, fate: Fate::Keep, via: None });
+        }
+        out.tracks += 1;
+        if !out.nets.contains(&pc.net) {
+            out.nets.push(pc.net.clone());
+        }
+    }
+    let mut edits = Edits::new();
+    for v in w.vias.iter().filter(|v| !in_tap(v.at) && windows.iter().any(|(c, r)| near(v.at, *c) < r + v.size / 2.0)) {
+        edits.remove(d, v.id);
+        out.vias += 1;
+        if !out.nets.contains(&v.net) {
+            out.nets.push(v.net.clone());
+        }
+    }
+    w.write(&all, &[], (0.0, 0.0), &mut edits, &mut Vec::new());
+    out.text = edits.apply(d)?;
+    Ok(out)
+}
+
 /// Where a part that moved stands too near what stays: its pads against the other nets' copper and
 /// the other parts' pads, one line a place.
 pub fn pads_stand(sc: &Scene, part: &str) -> Vec<String> {
