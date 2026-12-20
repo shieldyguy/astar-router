@@ -346,3 +346,40 @@ fn a_pin_goes_straight_into_the_pad_it_points_at() {
     assert!(piece("NEG", (23.4, 10.0), (22.74 - 0.1 - 1e-4, 10.0)), "{:?}", t.iter().filter(|t| t.0 == "NEG").collect::<Vec<_>>());
     assert!(parsed.get("notes").arr().iter().any(|n| n.get("kind").s() == Some("ties") && n.get("detail").s().unwrap().starts_with("11 pairs") && n.get("detail").s().unwrap().contains("9 a pin into")), "the plan does not say its ties");
 }
+
+#[test]
+fn a_tapped_pin_a_near_pad_a_lone_pin_and_a_wide_net_on_thin_pins() {
+    // tie_pad.json's parts, with: U.18 (the right row, pointing at the exposed pad) a sense tap of R3.2,
+    // its run from R3.2 on the board already; U.13, a ground corner pin with no ground pin beside it;
+    // U.21 and U.22, 0.28 mm pins side by side on VCC, a 0.5 mm net, with C2; C1.1 on NEG named near Q.2,
+    // whose tab is 0.26 mm off it, NEG a 0.5 mm net; Q.3, the pin beside Q.2, on S9
+    let routed = route(Scene::load(&fixture("tie_rules.json")).unwrap(), &Cfg { radius_mm: 0.0, ..Cfg::default() }).unwrap();
+    assert!(routed.open_nets().is_empty(), "{:?}", routed.open_nets());
+    let plan = routed.plan();
+    let t = tracks(&plan);
+    let same = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
+    let piece = |net: &str, w: f64, a: (f64, f64), b: (f64, f64)| t.iter().any(|t| t.0 == net && (t.1 - w).abs() < 1e-9 && t.2.len() == 2 && ((same(t.2[0], a) && same(t.2[1], b)) || (same(t.2[1], a) && same(t.2[0], b))));
+    let of = |net: &str| t.iter().filter(|t| t.0 == net).collect::<Vec<_>>();
+    let parsed = astar::json::parse(&plan).unwrap();
+    let vias = |net: &str| -> Vec<(f64, f64)> { parsed.get("nets").arr().iter().find(|n| n.get("name").s() == Some(net)).unwrap().get("vias").arr().iter().map(|v| (v.get("at").arr()[0].f().unwrap(), v.get("at").arr()[1].f().unwrap())).collect() };
+    // the tapped pin: no tie into the exposed pad, no via, no new copper at all
+    let tap = (15.4275, 12.25);
+    assert!(!of("GND").iter().any(|t| t.2.iter().any(|&p| (p.0 - tap.0).hypot(p.1 - tap.1) < 0.4)), "{:?}", of("GND"));
+    assert!(!vias("GND").iter().any(|v| (v.0 - tap.0).hypot(v.1 - tap.1) < 1.0), "{:?}", vias("GND"));
+    // the corner pin with no partner: one straight piece along its own line to a via of its own
+    let lone: Vec<_> = of("GND").into_iter().filter(|t| t.2.iter().any(|&p| same(p, (15.4275, 14.75)))).collect();
+    assert!(lone.len() == 1 && lone[0].2.len() == 2 && (lone[0].2[1].1 - 14.75).abs() < 1e-9 && vias("GND").iter().any(|&v| (v.0 - lone[0].2[1].0).hypot(v.1 - lone[0].2[1].1) < 0.11), "{:?}", lone);
+    // Q.2 into its tab at the pin's width, and the near pad C1.1 straight up into the tab at the net's
+    // width, ending in the tab's edge (its lower edge at y = 11.2): no via, nothing else on the net
+    assert!(piece("NEG", 0.28, (23.4, 10.0), (22.74 - 0.14 - 1e-4, 10.0)), "{:?}", of("NEG"));
+    assert!(piece("NEG", 0.5, (21.85, 14.0), (21.85, 11.2 - 0.25)), "{:?}", of("NEG"));
+    assert!(of("NEG").len() == 2 && vias("NEG").is_empty(), "{:?}", of("NEG"));
+    // the pin beside Q.2 is left along its own middle line, away from the part
+    assert!(of("S9").iter().any(|t| same(t.2[0], (23.4, 10.95)) && (t.2[1].1 - 10.95).abs() < 1e-9 && t.2[1].0 > 24.0), "{:?}", of("S9"));
+    // VCC's two pins tied at the pin's width; no piece of the net that stands on a pin is wider than
+    // the pin, and the run to C2 is at the net's width
+    assert!(piece("VCC", 0.28, (15.4275, 10.75), (15.4275, 10.25)), "{:?}", of("VCC"));
+    let on_pin = |p: (f64, f64)| (p.0 - 15.4275).abs() <= 0.35 && ((p.1 - 10.25).abs() <= 0.14 || (p.1 - 10.75).abs() <= 0.14);
+    assert!(of("VCC").iter().all(|t| !t.2.iter().any(|&p| on_pin(p)) || t.1 <= 0.28 + 1e-9), "{:?}", of("VCC"));
+    assert!(of("VCC").iter().any(|t| (t.1 - 0.5).abs() < 1e-9 && t.2.iter().any(|&p| same(p, (18.75, 9.0)))), "{:?}", of("VCC"));
+}

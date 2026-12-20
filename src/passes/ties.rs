@@ -9,7 +9,7 @@ use crate::scene::{OldTrack, PathPiece};
 
 pub const PASS: Pass = Pass {
     name: "ties",
-    about: "two pads of one part on one net are joined by one straight piece before anything is routed: a pin into the pad it points at, when no via could stand between them, and two pins side by side from centre to centre, when no track could pass between them",
+    about: "two pads of one part on one net are joined by one straight piece before anything is routed: a pin into the pad it points at, when no via could stand between them or the pad is one that holds a via, and two pins side by side from centre to centre, when no track could pass between them",
     step: Step::Plan(Router::build_ties),
 };
 
@@ -77,7 +77,8 @@ impl Router {
         let (room, room_via) = (2.0 * clr + narrow, 2.0 * clr + small);
         let mut of: std::collections::HashMap<(&str, u16, bool), Vec<usize>> = std::collections::HashMap::new();
         for (pi, p) in self.sc.pads.iter().enumerate() {
-            if p.net != 0 && !p.tht && self.sc.nets[p.net as usize].wanted() {
+            // (a tapped pin's only copper is its run: `Scene::taps`)
+            if p.net != 0 && !p.tht && self.sc.nets[p.net as usize].wanted() && !self.sc.taps.iter().any(|t| t.0 == pi) {
                 of.entry((p.ref_.as_str(), p.net, p.back)).or_default().push(pi);
             }
         }
@@ -93,7 +94,7 @@ impl Router {
             a
         }
         let mut first: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-        for (&pad, &isle) in &self.old.of_pad {
+        for (&pad, &isle) in self.old.of_pad.iter().filter(|_| !self.ties_bare) {
             let f = *first.entry(isle).or_insert(pad);
             let (ra, rb) = (find(&mut up, pad), find(&mut up, f));
             up[ra] = rb;
@@ -111,7 +112,10 @@ impl Router {
                         let net = pa.net;
                         let l = if pa.back { self.f.nl - 1 } else { 0 };
                         let ends = if pointing {
-                            self.points_at(a, b, room_via).or_else(|| self.points_at(b, a, room_via))
+                            // (a pad that holds a via, an exposed pad or a tab, is pointed at from as far as the
+                            // part is wide: the straight piece is laid where it is clear)
+                            let far = |q: usize| if self.holds_via(q) { 10.0 } else { room_via };
+                            self.points_at(a, b, far(b)).or_else(|| self.points_at(b, a, far(a)))
                         } else {
                             let (Some((ux, uy, la, sa)), Some((vx, vy, lb, sb))) = (long(&pa.shape), long(&pb.shape)) else { continue };
                             if la < 1.3 * sa || lb < 1.3 * sb || (ux * vx + uy * vy).abs() < 0.9999 {
@@ -134,6 +138,7 @@ impl Router {
                         let (ra, rb) = (find(&mut up, a), find(&mut up, b));
                         up[ra] = rb;
                         faced += pointing as usize;
+                        self.tie_pads.push((a, b, pointing));
                         made.push((net, l, 2.0 * half, p, q));
                     }
                 }
@@ -171,10 +176,13 @@ impl Router {
             let at = |t: f64| (pa.x + s * ux * t, pa.y + s * uy * t);
             let out = |t: f64| pb.shape.dist(at(t).0, at(t).1);
             // the pin's end is off the pad, and the line is in its copper before the room runs out
-            if out(la) <= 0.0 || out(la + room) > 0.0 {
+            if out(la) <= 0.0 {
                 continue;
             }
-            let (mut lo, mut hi) = (la, la + room);
+            // (the first place along the line that is in the pad, looked for a twentieth of a millimetre at a time)
+            let steps = (room / 0.05).ceil() as usize;
+            let Some(k) = (1..=steps).find(|&k| out(la + room * k as f64 / steps as f64) <= 0.0) else { continue };
+            let (mut lo, mut hi) = (la + room * (k - 1) as f64 / steps as f64, la + room * k as f64 / steps as f64);
             for _ in 0..40 {
                 let mid = (lo + hi) / 2.0;
                 if out(mid) > 0.0 {

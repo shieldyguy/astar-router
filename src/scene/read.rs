@@ -219,6 +219,8 @@ impl Scene {
             pairs: Vec::new(),
             matches: Vec::new(),
             groups: Vec::new(),
+            taps: Vec::new(),
+            near: Vec::new(),
         })
     }
 }

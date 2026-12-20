@@ -17,11 +17,13 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                           a board in, the routed board out, its .kicad_pro, .kicad_dru and .kicad_prl copied beside it
        astar scene IN.kicad_pcb [-o SCENE.json]                the board as a scene (docs/scene.md)
        astar lay BOARD.kicad_pcb PLAN.json -o OUT.kicad_pcb    a plan laid on the board it was made for
+       astar ties IN.kicad_pcb [--taps PIN=PAD[,...]]          the ties of the board (astar --passes), one a line: PAD PAD NET into|beside,
+                                                               whatever copper the board has
        astar route SCENE.json PLAN.json [--pitch MM] [--weight W] [--weight-soft W] [--via MM] [--plane-via MM]
              [--share MM] [--turn MM] [--inner X] [--rip MM] [--rip-drop MM] [--fence MM] [--lane MM] [--toll X]
              [--rounds N] [--pressure X] [--radius MM] [--seconds S] [--skip PASS] [--strict] [-v]
              [--cross X] [--drops NET[,NET]] [--nets NET[,NET]] [--except NET[,NET]]
-             [--route-on NET=LAYER[+LAYER][,...]] [--stub MM] [--tracks NET[,NET]]
+             [--route-on NET=LAYER[+LAYER][,...]] [--stub MM] [--tracks NET[,NET]] [--taps PIN=PAD[,...]] [--near PAD=TO[,...]]
          pours:       a net's pour is a zone drawn on the board, on any layer, over the board or a region,
                       several nets on one layer: pcb pour BOARD --add NET LAYER [--rect X,Y,W,H] draws
                       one, pcb via BOARD NET drops a via to it beside each pad. astar reads the zones,
@@ -40,6 +42,13 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
          --nets NET:  only these nets are routed (* stands for any run of letters: --nets 'SPI_*,CLK');
          --except NET: these are not. A net not routed gets no copper: its pads, its copper and the way
                       out of its pins are kept clear of, and it is not counted as open
+         --taps PIN=PAD: PIN's only copper is one run from PAD, a pad of its net (a sense pin at its
+                      capacitor), each REF.NUM. No tie is laid on PIN, and where the run stands on the board
+                      PIN gets no via of its own and nothing else of its net starts or ends on PIN or the run
+         --near PAD=TO: PAD is joined to the copper TO stands in (TO, and the pads a track or a tie joins to
+                      it on that layer) by a track on their own layer with no via: a bypass capacitor at
+                      its pin. It goes to the pad of that copper whose edge is nearest its own. Where the
+                      board joins the two so already, nothing is laid
          --drops NET: the net is joined off this board (a block laid out alone, its ground the host's pour):
                       its pads go down by vias (a pad may share one) and nothing joins the vias here
          exit: 0 every net joined, 1 nets open, 2 the input could not be taken, 3 a stub at a pad narrower than its net asks (with --strict),
@@ -76,6 +85,7 @@ fn main() {
             route_command(&args, false)
         }
         Some("scene") => std::process::exit(astar::io::cli::scene_command(&args[1..])),
+        Some("ties") => std::process::exit(astar::io::cli::ties_command(&args[1..])),
         Some("lay") => std::process::exit(astar::io::cli::lay_command(&args[1..])),
         Some("check") => std::process::exit(astar::check::command(&args[1..])),
         Some("explain") => refuse("explain is not built yet. It is T12's: why a pad or a net could not be joined."),
@@ -137,6 +147,22 @@ fn route_command(args: &[String], old_form: bool) -> ! {
                         for one in spec.split(',').filter(|s| !s.is_empty()) {
                             match one.rsplit_once('=') {
                                 Some((net, layers)) if !net.is_empty() && !layers.is_empty() => cfg.route_on.push((net.to_string(), layers.split('+').map(str::to_string).collect())),
+                                _ => bad(),
+                            }
+                        }
+                    }
+                    _ => bad(),
+                }
+            }
+            "--taps" | "--near" => {
+                let flag = a.to_string();
+                i += 1;
+                let bad = || refuse(&format!("{} takes PAD=PAD, each REF.NUM, with commas between: {} U3.1=C9.2,U5.9=C27.1", flag, flag));
+                match args.get(i) {
+                    Some(spec) if !spec.starts_with("--") => {
+                        for one in spec.split(',').filter(|s| !s.is_empty()) {
+                            match one.split_once('=') {
+                                Some((pin, pad)) if !pin.is_empty() && !pad.is_empty() => (if flag == "--taps" { &mut cfg.taps } else { &mut cfg.near }).push((pin.to_string(), pad.to_string())),
                                 _ => bad(),
                             }
                         }

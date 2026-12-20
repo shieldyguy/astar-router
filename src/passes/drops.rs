@@ -28,7 +28,8 @@ fn plan(r: &mut Router) {
                     let at = (a.x, a.y);
                     r.net_tht[ni].push(at);
                 }
-            } else if !r.pad_in_plane(p) && !r.old_reaches_plane(p) {
+            } else if !r.pad_in_plane(p) && !r.old_reaches_plane(p) && !r.old.tapped.contains(&p) {
+                // (a tapped pin whose run stands is joined by that run and nothing else: `Scene::taps`)
                 r.add_job(Job::new(DROP, ni as u16, Some(p)));
             }
         }
@@ -95,7 +96,7 @@ impl Router {
         let mut own_pads: Vec<(u8, u16, u16)> = Vec::new();
         let mut own_pad_ids: Vec<usize> = Vec::new();
         for &q in &self.sc.nets[net as usize].pads {
-            if q == p || self.sc.pads[q].tht {
+            if q == p || self.sc.pads[q].tht || self.old.tapped.contains(&q) {
                 continue;
             }
             let Some(&jq) = self.drop_of.get(&q) else { continue };

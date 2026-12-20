@@ -321,6 +321,12 @@ pub struct Scene {
     pub pairs: Vec<Pair>,
     pub matches: Vec<MatchGroup>,
     pub groups: Vec<Group>,
+    /// taps: (a pin, the pad its one run comes from), as indices into `pads`. The pin's only copper is
+    /// that run (`route::tap`)
+    pub taps: Vec<(usize, usize)>,
+    /// near pairs: (a pad, the pad it is joined to), as indices into `pads`: the two are joined by a
+    /// track on their own layer, with no via between (`route::net`)
+    pub near: Vec<(usize, usize)>,
 }
 
 /// A pour drawn the house way (`Scene::draw_pour`): what it keeps from other nets, its least width,

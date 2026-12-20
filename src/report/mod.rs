@@ -238,7 +238,7 @@ impl Router {
             if !n.wanted() {
                 continue;
             }
-            let missing = if n.plane.is_some() { n.pads.iter().filter(|&&p| !self.pad_in_plane(p) && !self.old_reaches_plane(p) && !self.drop_of.contains_key(&p)).count() } else if has_job[ni] { 0 } else { n.pads.len() - 1 };
+            let missing = if n.plane.is_some() { n.pads.iter().filter(|&&p| !self.pad_in_plane(p) && !self.old_reaches_plane(p) && !self.drop_of.contains_key(&p) && !self.old.tapped.contains(&p)).count() } else if has_job[ni] { 0 } else { n.pads.len() - 1 };
             if missing > 0 {
                 *m.entry(ni as u16).or_insert(0) += missing;
             }

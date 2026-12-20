@@ -27,6 +27,65 @@ impl Router {
         ((lo * 100.0 + 1e-9).floor() / 100.0).max(t.width)
     }
 
+    /// A pad's width: across its length where it has one, else its least extent.
+    pub(crate) fn pad_width(&self, p: usize) -> f64 {
+        match &self.sc.pads[p].shape {
+            crate::geom::Shape::Poly { pts, r } if pts.len() == 4 => hypot(pts[1].0 - pts[0].0, pts[1].1 - pts[0].1).min(hypot(pts[2].0 - pts[1].0, pts[2].1 - pts[1].1)) + 2.0 * r,
+            crate::geom::Shape::Capsule { r, .. } | crate::geom::Shape::Circle { r, .. } => 2.0 * r,
+            s => {
+                let b = s.bbox();
+                (b.2 - b.0).min(b.3 - b.1)
+            }
+        }
+    }
+
+    /// Is the pad big enough to hold a via well inside its copper (`Cfg::vip_mm` both ways)? An exposed
+    /// pad, a tab: a pad that joins whatever touches it, where a pin is a place a track ends on.
+    pub(crate) fn holds_via(&self, p: usize) -> bool {
+        let (x0, y0, x1, y1) = self.sc.pads[p].shape.bbox();
+        (x1 - x0).min(y1 - y0) >= self.cfg.vip_mm
+    }
+
+    /// A track that runs into one of these pads of its own net (`holds_via`) ends where its round end
+    /// lies wholly inside the pad's copper: the pad joins everything that touches it, so the piece on
+    /// to its middle, or to a via in it, is copper inside copper. False for a track that lies wholly
+    /// inside one: it is not drawn.
+    fn enter_only(&self, big: &[usize], t: &mut Track) -> bool {
+        let half = t.width / 2.0;
+        for &p in big {
+            let pad = &self.sc.pads[p];
+            if !self.pad_layers(p).contains(&(t.layer as usize)) {
+                continue;
+            }
+            let inside = |q: (f64, f64)| pad.shape.depth(q.0, q.1) >= half - 1e-9;
+            for _ in 0..2 {
+                t.pts.reverse();
+                let m = t.pts.len();
+                if m < 2 || !inside(t.pts[m - 1]) {
+                    continue;
+                }
+                // the last point that is not wholly inside, and from it the first place that is
+                let Some(k) = (0..m - 1).rev().find(|&k| !inside(t.pts[k])) else { return false };
+                let (a, b) = (t.pts[k], t.pts[k + 1]);
+                let (mut lo, mut hi) = (0.0f64, 1.0f64);
+                for _ in 0..40 {
+                    let mid = (lo + hi) / 2.0;
+                    if inside((a.0 + (b.0 - a.0) * mid, a.1 + (b.1 - a.1) * mid)) {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                let len = hypot(b.0 - a.0, b.1 - a.1);
+                // (rounded up to a tenth of a micron, which KiCad keeps)
+                let u = (((hi * len) * 1e4).ceil() / 1e4 / len.max(1e-12)).min(1.0);
+                t.pts.truncate(k + 1);
+                t.pts.push((a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u));
+            }
+        }
+        t.pts.len() >= 2 && t.pts.windows(2).any(|s| hypot(s[0].0 - s[1].0, s[0].1 - s[1].1) > 1e-7)
+    }
+
     /// Tracks of job j into the field.
     pub(crate) fn stand(&mut self, j: usize, tracks: &[Track]) {
         let net = self.jobs[j].net;
@@ -64,7 +123,26 @@ impl Router {
         let lands = m >= 2 && n.plane == Some(path[m - 1].0 as usize) && path[m - 2].0 != path[m - 1].0 && self.jobs[j].pad.is_some();
         let end_k = if lands { m - 2 } else { (0..m).rev().find(|&k| self.costs.step[path[k].0 as usize][0] != 0).unwrap_or(m - 1) };
         // where the track is narrow: in a stub (`stub`), and nowhere else
-        let narrow = self.narrow_nodes(net, path);
+        let mut narrow = self.narrow_nodes(net, path);
+        // on a pad narrower than the net's track the track is no wider than the pad: its nodes in that
+        // pad's copper are a stub's, whatever room the search found beside the pad
+        // (the pad an end stands on: the one it was sent from or to, or the pad of the net the end node
+        // lies in, where the path left from copper that lies on a pad: a tie)
+        let on = |p: usize, n: (u8, u16, u16)| self.pad_layers(p).contains(&(n.0 as usize)) && self.sc.pads[p].shape.dist(self.f.wx(n.2 as usize), self.f.wy(n.1 as usize)) <= 0.0;
+        let thin = |p: usize| !self.sc.pads[p].tht && self.pad_width(p) < w_nom - 1e-9;
+        let stands = |given: Option<usize>, n: (u8, u16, u16)| if !wide { None } else { self.sc.nets[net as usize].pads.iter().copied().find(|&p| thin(p) && on(p, n)).or(given.filter(|&p| thin(p))) };
+        let (thin_from, thin_to) = (stands(from_pad, path[0]), stands(to_pad, path[end_k]));
+        let thin_pads: Vec<usize> = [thin_from, thin_to].into_iter().flatten().collect();
+        if let Some(p) = thin_from {
+            for k in (0..m).take_while(|&k| on(p, path[k])) {
+                narrow[k] = true;
+            }
+        }
+        if let Some(p) = thin_to {
+            for k in (0..=end_k).rev().take_while(|&k| on(p, path[k])) {
+                narrow[k] = true;
+            }
+        }
         // split into runs on one layer
         let mut i = 0;
         while i < path.len() {
@@ -204,6 +282,12 @@ impl Router {
                 for (q, at) in gone {
                     moved.push((run[q], at));
                 }
+                // (on a pad narrower than the net's track, at most the pad's width: wherever the ends were drawn)
+                for q in pts.iter_mut() {
+                    if thin_pads.iter().any(|&p| self.pad_layers(p).contains(&(l as usize)) && self.sc.pads[p].shape.dist(q.0 .0, q.0 .1) <= 0.0) {
+                        q.1 = false;
+                    }
+                }
                 // steps of one width into one polyline, straight runs merged
                 let mut cur: Option<Track> = None;
                 for s in 0..pts.len().saturating_sub(1) {
@@ -258,8 +342,22 @@ impl Router {
         // narrowest: what it does not take, another net may need.)
         if wide && self.settled {
             for t in tracks.iter_mut().filter(|t| t.width < w_nom - 1e-9) {
-                t.width = self.widest(net, t, w_nom);
+                // (a piece that stands on a pad narrower than the net's track: no wider than that pad)
+                let mut most = w_nom;
+                for &p in &thin_pads {
+                    if self.pad_layers(p).contains(&(t.layer as usize)) && t.pts.iter().any(|q| self.sc.pads[p].shape.dist(q.0, q.1) <= 0.0) {
+                        most = most.min(self.pad_width(p));
+                    }
+                }
+                if most > t.width {
+                    t.width = self.widest(net, t, most);
+                }
             }
+        }
+        // nothing is drawn inside a pad's own copper past the track's entry
+        let big: Vec<usize> = self.sc.nets[net as usize].pads.iter().copied().filter(|&p| self.holds_via(p)).collect();
+        if !big.is_empty() {
+            tracks.retain_mut(|t| self.enter_only(&big, t));
         }
         self.stand(j, &tracks);
         for &(x, y) in &vias {

@@ -1,7 +1,7 @@
 //! The commands of board I/O: `astar scene`, `astar lay`, and the board form of `astar route`.
 
 use super::{copy_siblings, read, write};
-use crate::{exit, Cfg};
+use crate::{exit, Cfg, Error};
 use std::time::Instant;
 
 fn fail(what: &str) -> i32 {
@@ -83,6 +83,55 @@ pub fn lay_command(args: &[String]) -> i32 {
                 eprintln!("astar: note: {}", n);
             }
             eprintln!("astar: {}: {} tracks, {} arcs, {} vias, {} zones laid{}", out, laid.tracks, laid.arcs, laid.vias, laid.zones, if laid.lifted > 0 { format!(", {} lifted", laid.lifted) } else { String::new() });
+            exit::WHOLE
+        }
+        Err(e) => fail(&e.to_string()),
+    }
+}
+
+/// `astar ties IN.kicad_pcb [--taps PIN=PAD[,...]]`: the ties the board's pads ask for (`passes::ties`),
+/// found as on the board with none of its tracks: one line a tie, `REF.NUM REF.NUM NET into|beside`,
+/// the pin first that goes into the pad it points at. What lifts copper at those pads to lay it again
+/// (pcb reroute --ties) asks here which pads they are.
+pub fn ties_command(args: &[String]) -> i32 {
+    let mut cfg = Cfg::default();
+    let mut board = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--taps" => {
+                i += 1;
+                let Some(spec) = args.get(i) else { return fail("astar ties IN.kicad_pcb [--taps PIN=PAD[,...]]") };
+                for one in spec.split(',').filter(|s| !s.is_empty()) {
+                    match one.split_once('=') {
+                        Some((pin, pad)) => cfg.taps.push((pin.to_string(), pad.to_string())),
+                        None => return fail("--taps takes PIN=PAD, each REF.NUM, with commas between"),
+                    }
+                }
+            }
+            a if a.starts_with('-') || board.is_some() => return fail("astar ties IN.kicad_pcb [--taps PIN=PAD[,...]]"),
+            a => board = Some(a),
+        }
+        i += 1;
+    }
+    let Some(board) = board else { return fail("astar ties IN.kicad_pcb [--taps PIN=PAD[,...]]") };
+    let made = read(board).and_then(|rd| rd.to_scene()).and_then(|mut sc| {
+        crate::route::check(&sc, &cfg).map_err(Error::BadInput)?;
+        crate::route::ask(&mut sc, &cfg);
+        // (the board's own tracks and vias are not in a tie's way: it is asked what the pads want)
+        sc.copper.tracks.retain(|t| t.locked || t.drawn);
+        sc.copper.vias.retain(|v| v.locked);
+        let mut r = crate::route::Router::new(sc, cfg.clone()).map_err(Error::BadInput)?;
+        r.ties_bare = true;
+        r.build_ties();
+        Ok(r)
+    });
+    match made {
+        Ok(r) => {
+            for &(a, b, into) in &r.tie_pads {
+                let (pa, pb) = (&r.sc.pads[a], &r.sc.pads[b]);
+                println!("{}.{} {}.{} {} {}", pa.ref_, pa.num, pb.ref_, pb.num, r.sc.nets[pa.net as usize].name, if into { "into" } else { "beside" });
+            }
             exit::WHOLE
         }
         Err(e) => fail(&e.to_string()),

@@ -25,6 +25,16 @@ given and did not use (`Scene::carried_unused`, printed as a note). The last col
 Millimetres, KiCad board coordinates (x right, y down). A layer is named by its name in `stack.copper`.
 A point is `[x, y]`; a polygon is a list of three or more points; a path is a list of
 `{"line": [x0, y0, x1, y1]}` and `{"arc": [sx, sy, mx, my, ex, ey]}` (start, any point on the arc, end).
+### `taps`, `near`
+
+    "taps": [{"pin": "U1.18", "pad": "R3.2"}],
+    "near": [{"pad": "C1.1", "to": "Q1.2"}]
+
+A tap: `pin` and `pad`, two pads of one net, each `REF.NUMBER`. The pin's only copper is one run from
+the pad: it is in no tie, and where that run is in `copper` the pin gets no track and no via.
+A near pad: `pad` and `to`, two pads of one net. `pad` is joined first, on its own layer, to the nearest
+copper `to` stands on.
+
 A net is named by its `name`; `""` is no net. An optional key left out takes the default given.
 
 ## The keys
@@ -48,6 +58,8 @@ A net is named by its `name`; `""` is no net. An optional key left out takes the
 | `match` | groups of nets to make equally long (below) | T9 |
 | `groups` | groups of parts (below) | T4 |
 | `scope` | which nets and parts are in scope (below) | T3 |
+| `taps` | sense taps (below) | router |
+| `near` | pads to be joined to a pad's copper first (below) | router |
 
 ### `stack`
 

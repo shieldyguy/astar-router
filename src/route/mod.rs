@@ -113,6 +113,11 @@ pub struct Router {
     pub ties: Vec<(u16, Track)>,
     /// how many of them take a pin into the pad it points at
     pub faced: usize,
+    /// the pads each tie joins, and whether it is a pin into the pad it points at
+    pub tie_pads: Vec<(usize, usize, bool)>,
+    /// the ties are found as on a board with no copper yet: two pads the board's copper joins are tied
+    /// all the same (`astar ties`)
+    pub ties_bare: bool,
     /// the nets joined off this board (`Cfg::drops`): their pads go down by vias, and no plane of theirs here
     pub(crate) hosted: Vec<u16>,
     pub(crate) drop_of: HashMap<usize, usize>,
@@ -266,6 +271,22 @@ pub fn ask(sc: &mut Scene, cfg: &Cfg) {
             n.keep = names.iter().filter_map(|l| layers.iter().position(|x| x == l)).fold(0, |m, l| m | (1 << l));
         }
     }
+    for (pad, to) in &cfg.near {
+        let find = |name: &str| sc.pads.iter().position(|p| format!("{}.{}", p.ref_, p.num) == *name);
+        if let (Some(a), Some(b)) = (find(pad), find(to)) {
+            if !sc.near.contains(&(a, b)) {
+                sc.near.push((a, b));
+            }
+        }
+    }
+    for (pin, pad) in &cfg.taps {
+        let find = |name: &str| sc.pads.iter().position(|p| p.ref_.len() + 1 + p.num.len() == name.len() && name.starts_with(p.ref_.as_str()) && name.ends_with(p.num.as_str()) && name.as_bytes()[p.ref_.len()] == b'.');
+        if let (Some(a), Some(b)) = (find(pin), find(pad)) {
+            if !sc.taps.contains(&(a, b)) {
+                sc.taps.push((a, b));
+            }
+        }
+    }
 }
 
 /// A node's place on the grid is kept in 16 bits.
@@ -288,6 +309,24 @@ pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
             if !sc.nets.iter().skip(1).any(|n| like(name, &n.name)) {
                 return Err(format!("{} {}: the board has no net of that name", flag, name));
             }
+        }
+    }
+    for (pad, to) in &cfg.near {
+        let find = |name: &str| sc.pads.iter().find(|p| format!("{}.{}", p.ref_, p.num) == *name);
+        match (find(pad), find(to)) {
+            (Some(a), Some(b)) if a.net != 0 && a.net == b.net && pad != to => {}
+            (Some(_), Some(_)) => return Err(format!("--near {}={}: a near pair is two pads of one net", pad, to)),
+            (None, _) => return Err(format!("--near {}={}: the board has no pad {} (REF.NUM)", pad, to, pad)),
+            _ => return Err(format!("--near {}={}: the board has no pad {} (REF.NUM)", pad, to, to)),
+        }
+    }
+    for (pin, pad) in &cfg.taps {
+        let find = |name: &str| sc.pads.iter().find(|p| format!("{}.{}", p.ref_, p.num) == *name);
+        match (find(pin), find(pad)) {
+            (Some(a), Some(b)) if a.net != 0 && a.net == b.net && pin != pad => {}
+            (Some(_), Some(_)) => return Err(format!("--taps {}={}: a tap's pin and its pad are two pads of one net", pin, pad)),
+            (None, _) => return Err(format!("--taps {}={}: the board has no pad {} (REF.NUM)", pin, pad, pin)),
+            _ => return Err(format!("--taps {}={}: the board has no pad {} (REF.NUM)", pin, pad, pad)),
         }
     }
     for (name, layers) in &cfg.route_on {
@@ -667,6 +706,8 @@ impl Router {
             old: old::Old::default(),
             ties: Vec::new(),
             faced: 0,
+            tie_pads: Vec::new(),
+            ties_bare: false,
             hosted,
             deps: Vec::new(),
             pairs: Vec::new(),

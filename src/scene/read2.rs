@@ -156,7 +156,7 @@ impl<'a> Names<'a> {
     }
 }
 
-const TOP: &[&str] = &["version", "units", "bench", "source", "stack", "outline", "rules", "classes", "class_pairs", "nets", "pads", "holes", "keepouts", "copper", "parts", "pairs", "match", "groups", "scope"];
+const TOP: &[&str] = &["version", "units", "bench", "source", "stack", "outline", "rules", "classes", "class_pairs", "nets", "pads", "holes", "keepouts", "copper", "parts", "pairs", "match", "groups", "scope", "taps", "near"];
 
 impl Scene {
     pub(super) fn read2(j: &J) -> Result<Scene, String> {
@@ -508,7 +508,37 @@ impl Scene {
             }
         }
 
+        // taps: a pin whose only copper is one run from a pad of its net
+        let mut taps = Vec::new();
+        if j.has("taps") {
+            for (i, t) in top.arr("taps")?.iter().enumerate() {
+                let at = format!("taps[{}]", i);
+                let o = O::new(t, at.clone(), &["pin", "pad"])?;
+                let find = |name: &str| pads.iter().position(|p| format!("{}.{}", p.ref_, p.num) == name).ok_or_else(|| format!("{}: {} is no pad of the scene (REF.NUM)", at, quote(name)));
+                let (pin, pad) = (find(o.s("pin")?)?, find(o.s("pad")?)?);
+                if pads[pin].net == 0 || pads[pin].net != pads[pad].net || pin == pad {
+                    return Err(format!("{}: a tap's pin and its pad are two pads of one net", at));
+                }
+                taps.push((pin, pad));
+            }
+        }
+
+        // near pairs: a pad joined to another of its net by a track on their own layer
+        let mut near = Vec::new();
+        if j.has("near") {
+            for (i, t) in top.arr("near")?.iter().enumerate() {
+                let at = format!("near[{}]", i);
+                let o = O::new(t, at.clone(), &["pad", "to"])?;
+                let find = |name: &str| pads.iter().position(|p| format!("{}.{}", p.ref_, p.num) == name).ok_or_else(|| format!("{}: {} is no pad of the scene (REF.NUM)", at, quote(name)));
+                let (a, b) = (find(o.s("pad")?)?, find(o.s("to")?)?);
+                if pads[a].net == 0 || pads[a].net != pads[b].net || a == b {
+                    return Err(format!("{}: a near pair is two pads of one net", at));
+                }
+                near.push((a, b));
+            }
+        }
+
         let existing_copper = copper.tracks.len() + copper.vias.len() + copper.zones.len();
-        Ok(Scene { version: 2, layers, rules, nets, pads, holes, outline, keepouts, existing_copper, stackup, classes, class_pairs, copper, parts, pairs, matches, groups })
+        Ok(Scene { version: 2, layers, rules, nets, pads, holes, outline, keepouts, existing_copper, stackup, classes, class_pairs, copper, parts, pairs, matches, groups, taps, near })
     }
 }

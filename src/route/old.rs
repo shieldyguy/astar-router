@@ -45,6 +45,11 @@ pub(crate) struct Old {
     /// shorts the board came with: a pad, the other net whose copper or pad it lies on, and where. (Pads
     /// of one part that lie on each other are a net tie, the part's own business.)
     pub shorts: Vec<(usize, u16, (f64, f64))>,
+    /// the tapped pins (`Scene::taps`) whose run from their pad stands on the board: such a pin is done
+    pub tapped: std::collections::HashSet<usize>,
+    /// the near pairs (`Scene::near`) the board's copper does not join on their own layer yet: the pad
+    /// to join, and the pads of the copper it is to be joined to
+    pub near: Vec<(usize, Vec<usize>)>,
 }
 
 /// One piece: a straight stretch of track, or a via.
@@ -176,6 +181,72 @@ impl Router {
                     }
                 }
             }
+            // a tap (`Scene::taps`): the pin's run is the copper that starts on the pin, as far as the
+            // pieces that lie on its pad. Where it gets there the tap stands: no track of the net may
+            // start or end on the run, so no node stands for it
+            let mut run = vec![false; n];
+            for &(pin, mate) in sc.taps.iter().filter(|t| sc.pads[t.0].net == net) {
+                let (pp, pm) = (pads.iter().position(|&p| p == pin), pads.iter().position(|&p| p == mate));
+                let (Some(pp), Some(pm)) = (pp, pm) else { continue };
+                if find(&mut up, n + pp) != find(&mut up, n + pm) {
+                    continue;
+                }
+                let on = |i: usize, p: usize| pmask(p) & pieces[ks[i]].lmask != 0 && pieces[ks[i]].on(&sc.pads[p].shape);
+                let mut seen = vec![false; n];
+                let mut todo: Vec<usize> = (0..n).filter(|&i| on(i, pin)).collect();
+                let mut reaches = false;
+                while let Some(i) = todo.pop() {
+                    if std::mem::replace(&mut seen[i], true) {
+                        continue;
+                    }
+                    if on(i, mate) {
+                        reaches = true;
+                        continue;
+                    }
+                    for j in 0..n {
+                        if !seen[j] && pieces[ks[i]].lmask & pieces[ks[j]].lmask != 0 && pieces[ks[i]].touches(&pieces[ks[j]]) {
+                            todo.push(j);
+                        }
+                    }
+                }
+                if reaches {
+                    old.tapped.insert(pin);
+                    for i in 0..n {
+                        run[i] |= seen[i];
+                    }
+                }
+            }
+            // a near pair (`Scene::near`): is the pad joined to its mate by tracks on their own layer, no
+            // via between? The mate's copper there: the pads and tracks that touch, from the mate on
+            for &(pad, to) in sc.near.iter().filter(|t| sc.pads[t.0].net == net) {
+                let lm = pmask(to);
+                if pmask(pad) & lm == 0 {
+                    continue;
+                }
+                let on = |i: usize, p: usize| !pieces[ks[i]].via && lm & pieces[ks[i]].lmask != 0 && pmask(p) & pieces[ks[i]].lmask != 0 && pieces[ks[i]].on(&sc.pads[p].shape);
+                let mut got: Vec<usize> = vec![to];
+                let mut seen = vec![false; n];
+                let mut todo: Vec<usize> = (0..n).filter(|&i| on(i, to)).collect();
+                while let Some(i) = todo.pop() {
+                    if std::mem::replace(&mut seen[i], true) {
+                        continue;
+                    }
+                    for &p in pads.iter() {
+                        if !got.contains(&p) && on(i, p) {
+                            got.push(p);
+                            todo.extend((0..n).filter(|&k| !seen[k] && on(k, p)));
+                        }
+                    }
+                    for k in 0..n {
+                        if !seen[k] && !pieces[ks[k]].via && pieces[ks[i]].lmask & pieces[ks[k]].lmask != 0 && pieces[ks[i]].touches(&pieces[ks[k]]) {
+                            todo.push(k);
+                        }
+                    }
+                }
+                if !got.contains(&pad) {
+                    old.near.push((pad, got));
+                }
+            }
             // the islands: every group that holds a piece
             let mut isle_of: HashMap<usize, usize> = HashMap::new();
             for i in 0..n {
@@ -192,7 +263,7 @@ impl Router {
                 let t = self.t_min(net);
                 let len = hypot(q.b.0 - q.a.0, q.b.1 - q.a.1);
                 let steps = if q.via { 0 } else { (len / (pitch / 4.0)).ceil() as usize };
-                for s in 0..=steps {
+                for s in (0..=steps).filter(|_| !run[i]) {
                     let u = if steps == 0 { 0.0 } else { s as f64 / steps as f64 };
                     let at = (q.a.0 + (q.b.0 - q.a.0) * u, q.a.1 + (q.b.1 - q.a.1) * u);
                     let (x, y) = self.f.node_near(at.0, at.1);

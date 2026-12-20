@@ -196,6 +196,63 @@ impl Router {
         // pad access nodes whose stub to the pad's centre is drawn already
         let mut stubbed: Vec<(usize, u16, u16)> = Vec::new();
         let (fw, per) = (self.f.w, self.f.w * self.f.h);
+        // The near pairs first (`Scene::near`): a pad that is to stand by another is joined to that
+        // one's copper on their own layer, at the pad of it whose copper is nearest its own, edge to
+        // edge. Only by a way that is free and stays on the layer; else it is a pad of the net like any.
+        let mut links: Vec<(usize, usize, Vec<Node>)> = Vec::new();
+        for (b, mates) in self.old.near.clone() {
+            let Some(ib) = pads.iter().position(|&p| p == b) else { continue };
+            if self.sc.pads[b].net != net || self.old.tapped.contains(&b) {
+                continue;
+            }
+            let room = |q: usize| self.sc.pads[b].shape.gap(&self.sc.pads[q].shape);
+            let Some(&t) = mates.iter().filter(|&&q| self.sc.pads[q].back == self.sc.pads[b].back || self.sc.pads[q].tht).min_by(|&&p, &&q| room(p).partial_cmp(&room(q)).unwrap()) else { continue };
+            let Some(it) = pads.iter().position(|&p| p == t) else { continue };
+            let l = self.pad_layers(b)[0];
+            let mut sources = Vec::new();
+            self.pad_sources(b, &mut sources);
+            let (ux, uy) = self.f.node_near(self.sc.pads[b].x, self.sc.pads[b].y);
+            let (mut aim, mut best) = (None, i64::MAX);
+            for a in &self.acc[t] {
+                self.search.mark_target(&self.f, l, a.y as usize, a.x as usize);
+                let (dx, dy) = (a.x as i64 - ux as i64, a.y as i64 - uy as i64);
+                if dx * dx + dy * dy < best {
+                    best = dx * dx + dy * dy;
+                    aim = Some((a.x, a.y));
+                }
+            }
+            let Some(aim) = aim.filter(|_| !sources.is_empty()) else {
+                self.search.clear_targets();
+                continue;
+            };
+            let ask = Ask {
+                net,
+                sources,
+                tbox: (aim.0 as i32, aim.1 as i32, aim.0 as i32, aim.1 as i32),
+                tlayers: 1 << l,
+                plane_goal: None,
+                own_vias: Vec::new(),
+                own_pads: Vec::new(),
+                via_mm: 1000.0,
+                rip_mm: self.cfg.rip_mm,
+                hard: 20_000,
+                cap: 20_000,
+                shut: false,
+                what: if self.cfg.verbose { format!("near {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[b].ref_, self.sc.pads[b].num) } else { String::new() },
+            };
+            let found = self.solve(&ask);
+            self.search.clear_targets();
+            let Some((path, false)) = found else { continue };
+            if path.iter().any(|n| n.0 as usize != l) {
+                continue;
+            }
+            let path = self.shape(net, path);
+            let (first, last) = (path[0], *path.last().unwrap());
+            stubbed.push((b, first.2, first.1));
+            stubbed.push((t, last.2, last.1));
+            self.commit(j, &path, Some(b), Some(t));
+            links.push((ib, it, path));
+        }
         // the net's islands of old copper (`old`), and for each the pieces of the pour its copper lies in:
         // (a cell of the piece, the piece's group)
         let isle_of: Vec<Option<usize>> = pads.iter().map(|p| self.old.of_pad.get(p).copied()).collect();
@@ -225,7 +282,8 @@ impl Router {
                             continue;
                         }
                         g.joined[i] = true;
-                        for a in &r.acc[pads[i]] {
+                        // (nothing of the net ends on a tapped pin whose run stands: `Scene::taps`)
+                        for a in r.acc[pads[i]].iter().filter(|_| !r.old.tapped.contains(&pads[i])) {
                             for &l in &r.pad_layers(pads[i]) {
                                 g.tree.push((l as u8, a.y, a.x));
                             }
@@ -246,6 +304,13 @@ impl Router {
                         }
                         if let Some(k) = isle_of[i] {
                             todo.push(Come::Isle(k));
+                        }
+                        // (a near pair's track: the pad at its other end, and a track may end on it)
+                        for (a, b, path) in links.iter().filter(|x| x.0 == i || x.1 == i) {
+                            if !g.joined[if *a == i { *b } else { *a }] {
+                                g.tree.extend(path.iter().copied());
+                                todo.push(Come::Pad(if *a == i { *b } else { *a }));
+                            }
                         }
                     }
                     Come::Fill(grp) => {
@@ -327,7 +392,9 @@ impl Router {
             let mut sources: Vec<(u8, u16, u16, u32)> = Vec::new();
             let mut mates: Vec<usize> = Vec::new();
             if let Some(u) = next {
-                self.pad_sources(pads[u], &mut sources);
+                if !self.old.tapped.contains(&pads[u]) {
+                    self.pad_sources(pads[u], &mut sources);
+                }
                 if let Some((x, y)) = pad_via[u] {
                     for &l in &self.routable {
                         sources.push((l as u8, y, x, 0));
@@ -338,7 +405,7 @@ impl Router {
                 if let Some(k) = isle_of[u] {
                     sources.extend(self.old.isles[k].nodes.iter().map(|&(l, y, x)| (l, y, x, 0)));
                     mates = self.old.isles[k].pads.iter().filter_map(|p| pads.iter().position(|q| q == p)).filter(|&i| i != u).collect();
-                    for &i in &mates {
+                    for &i in mates.iter().filter(|&&i| !self.old.tapped.contains(&pads[i])) {
                         self.pad_sources(pads[i], &mut sources);
                     }
                 }

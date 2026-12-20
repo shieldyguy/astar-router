@@ -44,6 +44,11 @@ pub struct Cfg {
     /// nets whose tracks are kept to layers (`--route-on 'CLK*=B.Cu'`): a name with `*`, and the layers its
     /// tracks may run on. Vias are not part of it: a through via goes through every layer as always.
     pub route_on: Vec<(String, Vec<String>)>,
+    /// taps (`--taps PIN=PAD`): a pin, REF.NUM, whose only copper is one run from PAD, over the scene's own
+    pub taps: Vec<(String, String)>,
+    /// near pairs (`--near PAD=TO`): PAD is joined to the copper TO stands in by a track on their own
+    /// layer, over the scene's own
+    pub near: Vec<(String, String)>,
     /// how far a stub reaches from the copper of the pad it stands on: a net kept to layers may run that
     /// far on another layer, to reach a via, and a net may be drawn narrower than it asks that far, where
     /// its full width does not fit (`stub`)
@@ -96,6 +101,8 @@ impl Default for Cfg {
             nets: Vec::new(),
             except: Vec::new(),
             route_on: Vec::new(),
+            taps: Vec::new(),
+            near: Vec::new(),
             stub_mm: 2.5,
             rip_mm: 8.0,
             rip_drop_mm: 3.0,
