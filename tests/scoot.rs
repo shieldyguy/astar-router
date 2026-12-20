@@ -115,7 +115,8 @@ fn a_stretch_of_a_track_moves_as_it_is_and_is_joined_at_both_ends() {
 fn a_scoot_into_a_neighbour_is_said_and_nothing_is_written() {
     let (dir, board) = routed("refused");
     let out = dir.join("out.kicad_pcb");
-    let (code, said) = astar(&["scoot", &board, "-o", out.to_str().unwrap(), "--part", "U1", "--by", "0.5,0"]);
+    // (onto R2's pads: no copper lifted and laid again makes room there)
+    let (code, said) = astar(&["scoot", &board, "-o", out.to_str().unwrap(), "--part", "U1", "--by", "3,0"]);
     assert_eq!(code, Some(1), "{}", said);
     assert!(said.contains("astar: scoot: U1.") && said.contains("stands within"), "{}", said);
     assert!(said.contains("astar: scoot: not done:") && said.contains("is not written"), "{}", said);

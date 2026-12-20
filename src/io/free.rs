@@ -33,6 +33,8 @@ pub struct Ask {
     pub reach: Option<f64>,
     /// a part moved first, by (dx, dy) mm: its pads are freed where they were and where they are
     pub moved: Option<(String, (f64, f64))>,
+    /// nothing is written where a pad is left open (a scoot's way: the board whole, or as it was)
+    pub whole_or_nothing: bool,
 }
 
 fn pad_name(sc: &Scene, p: usize) -> String {
@@ -115,6 +117,14 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
                 was.push((pad.clone(), *old));
             }
             match reread(moved.text, run.board) {
+                // (another part's pad cannot be lifted out of the way: said now, before anything is routed)
+                Ok((_, sc)) if super::scoot::pads_stand(&sc, name).iter().any(|l| l.contains(" mm of pad ")) => {
+                    for l in super::scoot::pads_stand(&sc, name).iter().filter(|l| l.contains(" mm of pad ")) {
+                        eprintln!("{}", l);
+                    }
+                    eprintln!("astar: free: {} moved by {},{} stands on another part's pads: {} is not written", name, by.0, by.1, run.out);
+                    return exit::OPEN;
+                }
                 Ok(x) => x,
                 Err(e) => return fail(&format!("free: the board with {} moved: {}", name, e)),
             }
@@ -283,6 +293,26 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
     } else {
         (text, open, faults)
     };
+    // a part that moved must stand clear of what could not be lifted: another part's pad, copper kept
+    if let Some((name, _)) = &ask.moved {
+        let near = match reread(text.clone(), run.board) {
+            Ok((_, sc)) => super::scoot::pads_stand(&sc, name),
+            Err(e) => return fail(&format!("free: the board as freed: {}", e)),
+        };
+        if !near.is_empty() {
+            for l in &near {
+                eprintln!("{}", l);
+            }
+            eprintln!("astar: free: {} stands too near what stays where it was moved to: {} is not written", name, run.out);
+            return exit::OPEN;
+        }
+    }
+    if ask.whole_or_nothing && (!open.is_empty() || faults > 0) {
+        for &p in &open {
+            eprintln!("astar: free: {} at {:.2},{:.2} is still open with the copper up to {:.0} mm round it lifted", pad_name(&sc0, p), at(p).0, at(p).1, tried.get(&p).copied().unwrap_or(far));
+        }
+        return if faults > 0 { exit::FAULT } else { exit::OPEN };
+    }
     if let Err(e) = std::fs::write(run.out, text).map_err(|e| format!("cannot write {}: {}", run.out, e)).and_then(|_| copy_siblings(run.board, run.out).map(|_| ())) {
         return fail(&e);
     }

@@ -241,7 +241,37 @@ fn rigid_stand(r: &crate::route::Router, rigid: &[super::scoot::Rigid]) -> Vec<S
 /// `astar scoot`: a part, or a stretch of a track, moved aside with the copper on it kept joined
 /// (`scoot`). The tracks it cuts are laid again by the router; where a short cut leaves no way a
 /// longer one is tried, and where none does nothing is written: exit 1.
+/// `astar scoot`: a part is moved as it is where that can be done, which changes the least copper
+/// (`scoot_strict`). Where it cannot, the part is moved all the same and the copper round its pads,
+/// where they were and where they are, is lifted and laid again (`io::free`). The board is written
+/// whole or not at all. A stretch of a track is only ever moved as it is.
 pub fn scoot_command(args: &[String]) -> i32 {
+    let code = scoot_strict(args);
+    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
+    let (Some(part), Some(by), Some(out)) = (flag("--part"), flag("--by").and_then(|v| crate::route::guide::place_of(v)), flag("-o").or(flag("--out"))) else { return code };
+    // (the flags that take a value, to find the board among the rest)
+    let takes = ["-o", "--out", "--plan", "--part", "--by", "--lead", "--seed", "--over", "--net", "--at"];
+    let board = (0..args.len()).find(|&i| !args[i].starts_with('-') && (i == 0 || !takes.contains(&args[i - 1].as_str())));
+    let Some(board) = board.map(|i| args[i].as_str()) else { return code };
+    if code != exit::OPEN {
+        return code;
+    }
+    eprintln!("astar: scoot: {} could not move as it is (the lines above say what stood in the way): it is moved all the same and the copper round its pads lifted and laid again", part);
+    let seed = flag("--seed").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let run = BoardRun { board, out, plan: None, scene: None, seed, strict: false };
+    let ask = super::free::Ask { moved: Some((part.clone(), (by.0, by.1))), whole_or_nothing: true, ..Default::default() };
+    let mut cfg = Cfg::default();
+    cfg.verbose = args.iter().any(|a| a == "-v" || a == "--verbose");
+    let freed = super::free::free_board(&run, &cfg, &ask);
+    match freed {
+        exit::WHOLE => eprintln!("astar: scoot: {} moved {}, {} mm, with the copper round it laid again", part, by.0, by.1),
+        _ => eprintln!("astar: scoot: {} cannot be moved {}, {} mm (the astar: free lines above say why); {} is not written", part, by.0, by.1, out),
+    }
+    freed
+}
+
+/// A part or a stretch of track moved as it is, or refused (exit 1, nothing written).
+fn scoot_strict(args: &[String]) -> i32 {
     const USAGE: &str = "usage: astar scoot IN.kicad_pcb -o OUT.kicad_pcb --part REF --by DX,DY [--lead MM]
        astar scoot IN.kicad_pcb -o OUT.kicad_pcb --net NET --at X,Y[@LAYER] --by DX,DY [--over MM] [--lead MM]
        [--plan PLAN.json] [--seed N] [-v]";

@@ -70,7 +70,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   pad's drop to a pour). A track held somewhere that stays is cut a lead back from what moved (twice the
   step, 1 mm at least; `--lead MM`; longer where that leaves no way) and laid again by the router from
   what moved to the cut. Nothing else on the board changes. Where a track has no way, or what moved
-  stands too near what stays, `astar: scoot: ...` and `astar: guide: ...` say what and where, OUT is
+  stands too near what stays, `astar: scoot: ...` and `astar: guide: ...` say what and where. A part is
+  then moved all the same and the copper round its pads, where they were and where they are, lifted and
+  laid again (`astar free --move`, below); the run says which of the two it did. Where that leaves a pad
+  open or the part stands on another part's pads, and always for a stretch of track, OUT is
   not written and the exit is 1: scoot that neighbour first (a line names its net and the place as
   `X,Y@LAYER`, which is what `--net` and `--at` take). Taps and near runs are not known to it: one
   it cuts comes back as a plain track. Refill and judge the board it writes, as after a route.

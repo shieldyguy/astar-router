@@ -80,3 +80,15 @@ fn a_part_moved_has_its_pads_freed_where_they_were_and_where_they_are() {
     assert_eq!(astar(&["free", &board, "-o", &out, "--move", "C1"]).0, Some(2));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn a_part_scoot_that_is_refused_as_it_is_moves_the_part_and_frees_round_it() {
+    let (dir, board) = routed("scoot");
+    let out = dir.join("out.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["scoot", &board, "-o", &out, "--part", "U1", "--by", "0.5,0"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: scoot: U1 could not move as it is"), "{}", said);
+    assert!(said.contains("astar: scoot: U1 moved 0.5, 0 mm, with the copper round it laid again"), "{}", said);
+    whole(&dir, &out);
+    std::fs::remove_dir_all(&dir).ok();
+}
