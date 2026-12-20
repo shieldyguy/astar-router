@@ -77,12 +77,15 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
 - Pads the route left shut in, freed (a prototype, on its branch):
 
       astar free IN.kicad_pcb -o OUT.kicad_pcb [--pin REF.NUM[,REF.NUM ...]] [--reach MM]
+      astar free IN.kicad_pcb -o OUT.kicad_pcb --move REF --by DX,DY [--pin ...]
 
   The board is routed as `astar route` routes it. Round each pad still open, the copper within 1 mm is
   lifted, any net's, old or new, and those nets are routed again together with the pad's; a pad still
   open gets 1 mm more, to `--reach` (3). Tracks are cut where they leave the reach, the tails the new
   copper did not come back to are taken off, and the rest of the board is not touched. `--pin` frees
-  the pads named on the board as it is, with no route first (after a part is moved by hand, say).
+  the pads named on the board as it is, with no route first. `--move` moves the part first, where
+  `astar scoot --part` would refuse for want of room, and frees its pads where they were and where they
+  are, with the pads `--pin` names: the way to give a shut-in pin room.
   `astar: free: ...` says what was lifted round each pad and what became of it; a pad still open at the
   full reach wants room, not order: move a part there. Exit 0 all joined, 1 some open. About a minute
   and a half on a 345-net board with 16 pads shut in; seconds with `--pin`. Refill and judge as after a route.

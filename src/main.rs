@@ -38,7 +38,7 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                                                where that leaves no way) and laid again from what moved to the
                                                                cut. Nothing else changes. No way, or what moved stands too near
                                                                what stays: the lines say what, and OUT is not written: exit 1
-       astar free IN.kicad_pcb -o OUT.kicad_pcb [--pin REF.NUM[,...]] [--reach MM] [astar route's flags]
+       astar free IN.kicad_pcb -o OUT.kicad_pcb [--pin REF.NUM[,...]] [--move REF --by DX,DY] [--reach MM] [astar route's flags]
                                                                the pads the route leaves shut in, freed: the copper within 1 mm of
                                                                each (then 2, then 3) lifted, whichever net's, and that patch routed
                                                                again with the pad's net in it; what was lifted is said, a line a pad
@@ -190,7 +190,7 @@ fn guide_flags(args: &[String]) -> (Cfg, Vec<String>) {
 
 /// `astar free`: its own flags; what is left is `astar route`'s.
 fn free_flags(args: &[String]) -> (astar::io::free::Ask, Vec<String>) {
-    const HOW: &str = "astar free takes --pin REF.NUM[,REF.NUM] (the pads to free; none: the pads the route leaves open) and --reach MM (the longest reach, 3)";
+    const HOW: &str = "astar free takes --pin REF.NUM[,REF.NUM] (the pads to free; none: the pads the route leaves open) --reach MM (the longest reach, 3) and --move REF --by DX,DY (a part moved first, its pads freed)";
     let mut ask = astar::io::free::Ask::default();
     let mut rest: Vec<String> = Vec::new();
     let mut i = 0;
@@ -200,6 +200,21 @@ fn free_flags(args: &[String]) -> (astar::io::free::Ask, Vec<String>) {
                 i += 1;
                 match args.get(i) {
                     Some(v) if !v.starts_with("--") => ask.pins.extend(v.split(',').filter(|s| !s.is_empty()).map(str::to_string)),
+                    _ => refuse(HOW),
+                }
+            }
+            "--move" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) if !v.starts_with("--") => ask.moved = Some((v.clone(), ask.moved.take().map_or((0.0, 0.0), |m| m.1))),
+                    _ => refuse(HOW),
+                }
+            }
+            "--by" => {
+                i += 1;
+                let v: Vec<f64> = args.get(i).map_or(Vec::new(), |s| s.split(',').filter_map(|t| t.parse::<f64>().ok()).collect());
+                match v[..] {
+                    [dx, dy] => ask.moved = Some((ask.moved.take().map_or(String::new(), |m| m.0), (dx, dy))),
                     _ => refuse(HOW),
                 }
             }
@@ -213,6 +228,9 @@ fn free_flags(args: &[String]) -> (astar::io::free::Ask, Vec<String>) {
             _ => rest.push(args[i].clone()),
         }
         i += 1;
+    }
+    if ask.moved.as_ref().is_some_and(|(name, by)| name.is_empty() || *by == (0.0, 0.0)) {
+        refuse(HOW);
     }
     (ask, rest)
 }

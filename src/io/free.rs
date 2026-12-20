@@ -31,6 +31,8 @@ pub struct Ask {
     pub pins: Vec<String>,
     /// the longest reach, mm
     pub reach: Option<f64>,
+    /// a part moved first, by (dx, dy) mm: its pads are freed where they were and where they are
+    pub moved: Option<(String, (f64, f64))>,
 }
 
 fn pad_name(sc: &Scene, p: usize) -> String {
@@ -94,9 +96,36 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
         Err(e) => return fail(&format!("{}: {}", run.board, e)),
     };
 
+    // what hung loose on the board as it came is the board's own, and no trim takes it
+    let all_nets: Vec<String> = sc_in.nets.iter().map(|n| n.name.clone()).collect();
+    let spare = super::scoot::loose_ends(&rd_in, &sc_in, &all_nets);
+    // a part moved first: tracks stay where they were, and its pads are freed at both places
+    let mut pins = ask.pins.clone();
+    let mut was: Vec<(String, (f64, f64))> = Vec::new();
+    let (rd_in, sc_in) = match &ask.moved {
+        None => (rd_in, sc_in),
+        Some((name, by)) => {
+            let moved = match super::scoot::move_part(&rd_in, &sc_in, name, *by) {
+                Ok(m) => m,
+                Err(e) => return fail(&format!("free: {}", e)),
+            };
+            eprintln!("astar: free: {} moved by {},{} with {} via(s) in its pads; its {} pad(s) are freed where they were and where they are", name, by.0, by.1, moved.vias, moved.pads.len());
+            for (pad, old, _) in &moved.pads {
+                pins.push(pad.clone());
+                was.push((pad.clone(), *old));
+            }
+            match reread(moved.text, run.board) {
+                Ok(x) => x,
+                Err(e) => return fail(&format!("free: the board with {} moved: {}", name, e)),
+            }
+        }
+    };
+    pins.sort();
+    pins.dedup();
+
     // the base: the board as routed (what that joins is kept), or as it came when the pads are named
     let mut reach: BTreeMap<usize, f64> = BTreeMap::new();
-    let (base_text, was_open): (String, usize) = if ask.pins.is_empty() {
+    let (base_text, was_open): (String, usize) = if pins.is_empty() {
         let routed = match crate::route(sc_in.clone(), cfg) {
             Ok(r) => r,
             Err(e) => return fail(&format!("{}: {}", run.board, e)),
@@ -109,7 +138,7 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
             Err(e) => return fail(&format!("free: {}", e)),
         }
     } else {
-        for name in &ask.pins {
+        for name in &pins {
             match (0..sc_in.pads.len()).find(|&p| pad_name(&sc_in, p) == *name) {
                 Some(p) => {
                     reach.insert(p, 1.0);
@@ -125,6 +154,7 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
         Err(e) => return fail(&format!("free: the board as routed: {}", e)),
     };
     let at = |p: usize| (sc0.pads[p].x, sc0.pads[p].y);
+    let was: Vec<(usize, (f64, f64))> = was.iter().filter_map(|(n, old)| (0..sc0.pads.len()).find(|&p| pad_name(&sc0, p) == *n).map(|p| (p, *old))).collect();
 
     struct Round {
         text: String,
@@ -140,12 +170,12 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
         if reach.is_empty() {
             break;
         }
-        let windows: Vec<((f64, f64), f64)> = reach.iter().map(|(&p, &r)| (at(p), r)).collect();
+        let mut windows: Vec<((f64, f64), f64)> = reach.iter().map(|(&p, &r)| (at(p), r)).collect();
+        windows.extend(was.iter().filter_map(|(p, old)| reach.get(p).map(|&r| (*old, r))));
         let lifted = match super::scoot::lift_window(&rd0, &sc0, &windows) {
             Ok(l) => l,
             Err(e) => return fail(&format!("free: {}", e)),
         };
-        let stumps = lifted.stumps.clone();
         let (rd, sc) = match reread(lifted.text, run.board) {
             Ok(x) => x,
             Err(e) => return fail(&format!("free: the board as lifted: {}", e)),
@@ -178,8 +208,9 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
         if best.as_ref().map_or(open.len() < was_open || !ask.pins.is_empty(), |b| open.len() < b.open.len()) {
             let plan = routed.plan();
             let (said, faults) = crate::check::of_run(&rd.scene, &sc, &plan);
-            // the stumps the route did not come back to are tails, and a piece cut on both sides floats: off
-            let text = laid(&rd, &routed, run.seed).and_then(|t| reread(t, run.board)).and_then(|(rd2, sc2)| super::scoot::trim_tails(&rd2, &sc2, &patch.nets, &stumps));
+            // what the route did not come back to is a tail by KiCad's count, and goes; what hung loose
+            // on the board as it came stays
+            let text = laid(&rd, &routed, run.seed).and_then(|t| reread(t, run.board)).and_then(|(rd2, sc2)| super::scoot::trim_tails(&rd2, &sc2, &patch.nets, &spare));
             let (text, trimmed) = match text {
                 Ok(t) => (t.text, (t.tracks, t.vias)),
                 Err(e) => return fail(&format!("free: {}", e)),

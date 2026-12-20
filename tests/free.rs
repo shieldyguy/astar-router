@@ -65,3 +65,18 @@ fn a_pad_the_board_does_not_have_is_refused() {
     assert!(said.contains("the board has no pad ZZ9.1"), "{}", said);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn a_part_moved_has_its_pads_freed_where_they_were_and_where_they_are() {
+    let (dir, board) = routed("move");
+    let out = dir.join("out.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["free", &board, "-o", &out, "--move", "C1", "--by", "0.3,0"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: free: C1 moved by 0.3,0"), "{}", said);
+    assert!(said.contains("pad(s) were open, 0 are"), "{}", said);
+    whole(&dir, &out);
+    // a part the board lacks, and a move with no step, are refused
+    assert_eq!(astar(&["free", &board, "-o", &out, "--move", "ZZ9", "--by", "0.3,0"]).0, Some(2));
+    assert_eq!(astar(&["free", &board, "-o", &out, "--move", "C1"]).0, Some(2));
+    std::fs::remove_dir_all(&dir).ok();
+}
