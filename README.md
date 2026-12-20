@@ -64,6 +64,13 @@ every run.
    checked against the true shapes, at its net's own width where that stands clear and else at the
    narrowest the net may be drawn. The lane in front of a fine-pitch row costs other nets a toll, and no
    foreign via may sit in its mouth.
+   **Ties** (`src/passes/ties.rs`), before the fences. Two pins of one part that stand side by side on
+   one net, level with each other, with less room between them than another net's narrowest track
+   would need to pass, are joined first: one straight piece from centre to centre, as wide as the net's
+   track and no wider than the pins. From then on the two are one piece of copper, as pads joined by
+   copper the board came with are (7): the net reaches them once and leaves them once, and on a net
+   with a plane they go down by one via. A pair the board's own copper joins already is left as it is,
+   and so is one where the piece would not stand clear. `--skip ties` routes each pin as a pad of its own.
 3. **Exits** (`src/passes/exits.rs`). A long pad is left, and reached, along its length and down its
    middle: toward the inside of its part or away from it. It is stood on in three places, its centre and
    the last node at each end of its middle line, and a track that starts or ends at an end runs on to the

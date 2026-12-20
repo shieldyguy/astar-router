@@ -38,6 +38,8 @@ pub(crate) struct Old {
     pub at: HashMap<Node, (f64, f64)>,
     /// how many tracks and vias with a net the board came with
     pub pieces: (usize, usize),
+    /// how many pads of how many nets stood on it, counted before the ties were laid (`passes::ties`)
+    pub stood: Option<(usize, usize)>,
     /// how many islands are pads alone, lying on each other
     pub pad_isles: usize,
     /// shorts the board came with: a pad, the other net whose copper or pad it lies on, and where. (Pads
@@ -77,6 +79,16 @@ fn find(up: &mut [usize], mut a: usize) -> usize {
         a = up[a];
     }
     a
+}
+
+impl Old {
+    /// How many pads of how many nets stand on its copper.
+    pub fn stand(&self) -> (usize, usize) {
+        let mut n: Vec<u16> = self.isles.iter().filter(|i| i.copper && !i.pads.is_empty()).map(|i| i.net).collect();
+        n.sort();
+        n.dedup();
+        (self.isles.iter().filter(|i| i.copper).map(|i| i.pads.len()).sum::<usize>(), n.len())
+    }
 }
 
 impl Router {

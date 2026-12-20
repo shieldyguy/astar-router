@@ -60,14 +60,13 @@ impl Router {
             self.note("pair", net, None, text);
         }
         // copper the board came with, and what it joins
-        if self.old.pieces != (0, 0) {
-            let (pads, nets) = (self.old.isles.iter().filter(|i| i.copper).map(|i| i.pads.len()).sum::<usize>(), {
-                let mut n: Vec<u16> = self.old.isles.iter().filter(|i| i.copper && !i.pads.is_empty()).map(|i| i.net).collect();
-                n.sort();
-                n.dedup();
-                n.len()
-            });
-            self.note("kept", 0, None, format!("the board came with {} tracks and {} vias: they stay where they are, {} pads of {} nets stand on them, and new tracks start and end on them", self.old.pieces.0, self.old.pieces.1, pads, nets));
+        let came = (self.old.pieces.0 - self.ties.len(), self.old.pieces.1);
+        if came != (0, 0) {
+            let (pads, nets) = self.old.stood.unwrap_or_else(|| self.old.stand());
+            self.note("kept", 0, None, format!("the board came with {} tracks and {} vias: they stay where they are, {} pads of {} nets stand on them, and new tracks start and end on them", came.0, came.1, pads, nets));
+        }
+        if !self.ties.is_empty() {
+            self.note("ties", 0, None, format!("{} pairs of neighbouring pins of one part on one net are joined by a straight piece from centre to centre", self.ties.len()));
         }
         // nets kept to layers: how much runs where
         let mut kept: Vec<u16> = self.keeps.keys().copied().collect();
@@ -258,6 +257,7 @@ impl Router {
                 mm += t.length();
             }
         }
+        mm += self.ties.iter().map(|t| t.1.length()).sum::<f64>();
         (mm, vias, self.search.pops, self.search.searches)
     }
 

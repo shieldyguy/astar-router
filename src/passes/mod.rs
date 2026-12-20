@@ -7,6 +7,7 @@ pub mod egress;
 pub mod exits;
 pub mod fences;
 pub mod pairs;
+pub mod ties;
 
 use crate::route::{Node, Router};
 use std::time::Instant;
@@ -45,7 +46,7 @@ impl Step {
 }
 
 /// Every pass, in the order they run.
-pub const PASSES: &[Pass] = &[fences::PASS, exits::PASS, cross::PASS, drops::PASS, pairs::PASS, crate::route::PASS, crate::finish::tight::PASS, crate::finish::arcs::PASS];
+pub const PASSES: &[Pass] = &[ties::PASS, fences::PASS, exits::PASS, cross::PASS, drops::PASS, pairs::PASS, crate::route::PASS, crate::finish::tight::PASS, crate::finish::arcs::PASS];
 
 /// The clock entry for what no pass owns: the field, the exact index, the pads' access nodes.
 pub const FIELD: usize = PASSES.len();

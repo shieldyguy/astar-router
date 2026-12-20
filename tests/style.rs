@@ -269,3 +269,40 @@ fn a_track_ends_on_its_pads_line_whatever_the_grid() {
         assert!(dx > 0.5 * dx.hypot(dy), "net {} steps from ({}, {}) to ({}, {}): a jog, not a turn", net, corner.0, corner.1, next.0, next.1);
     }
 }
+
+#[test]
+fn neighbouring_pins_on_one_net_are_joined_straight_across() {
+    // U has two rows of eight pins, 0.28 by 0.8 mm at 0.5 mm, long in x: the left row's centres at
+    // x = 8.575, the right row's at 11.425. Left: pins 2 and 3 are GND (a plane), 5 and 6 PWR (a track
+    // net whose third pad, a capacitor's, lies 3 mm off the pins' outer ends). Right: pins 16 and 15 are
+    // TRI, 13, 12 and 11 VDD (a plane)
+    let routed = route(Scene::load(&fixture("tie_row.json")).unwrap(), &Cfg { radius_mm: 0.0, ..Cfg::default() }).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let plan = routed.plan();
+    let t = tracks(&plan);
+    let same = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
+    // each pair is joined by one straight piece from the one pin's centre to the other's, no wider than
+    // the pins
+    let tie = |net: &str, x: f64, y: f64| t.iter().any(|t| t.0 == net && t.1 <= 0.28 + 1e-9 && t.2.len() == 2 && ((same(t.2[0], (x, y)) && same(t.2[1], (x, y + 0.5))) || (same(t.2[1], (x, y)) && same(t.2[0], (x, y + 0.5)))));
+    for (net, x, y) in [("GND", 8.575, 6.75), ("PWR", 8.575, 8.25), ("TRI", 11.425, 6.25), ("VDD", 11.425, 7.75), ("VDD", 11.425, 8.25)] {
+        assert!(tie(net, x, y), "{} has no straight piece from ({}, {}) to ({}, {}): {:?}", net, x, y, x, y + 0.5, t.iter().filter(|t| t.0 == net).collect::<Vec<_>>());
+    }
+    // PWR leaves its two pins once, toward its capacitor: one track besides the piece between them, and
+    // nothing of it past the pins' inner ends (x = 8.975), where the two were joined before
+    let pwr: Vec<_> = t.iter().filter(|t| t.0 == "PWR").collect();
+    assert_eq!(pwr.len(), 2, "{:?}", pwr);
+    assert!(pwr.iter().all(|t| t.2.iter().all(|p| p.0 < 8.975 + 1e-6)), "{:?}", pwr);
+    // a plane's pins that are tied go down by one via: GND's two, VDD's three (each net's other via is
+    // its capacitor's or its resistor's, 3 mm and more away)
+    let plan = astar::json::parse(&plan).unwrap();
+    let vias = |net: &str, x: f64, y: f64| {
+        let n = plan.get("nets").arr().iter().find(|n| n.get("name").s() == Some(net)).unwrap();
+        n.get("vias").arr().iter().filter(|v| (v.get("at").arr()[0].f().unwrap() - x).hypot(v.get("at").arr()[1].f().unwrap() - y) < 2.0).count()
+    };
+    assert_eq!((vias("GND", 8.575, 7.0), vias("VDD", 11.425, 8.25)), (1, 1));
+    assert!(plan.get("notes").arr().iter().any(|n| n.get("kind").s() == Some("ties") && n.get("detail").s().unwrap().starts_with("5 pairs")), "the plan does not say its ties");
+    // with the pass left out each pin is a pad of its own again
+    let apart = route(Scene::load(&fixture("tie_row.json")).unwrap(), &Cfg { skip: vec!["ties".to_string()], ..Cfg::default() }).unwrap();
+    assert!(apart.open_nets().is_empty());
+    assert!(tracks(&apart.plan()).iter().filter(|t| t.0 == "GND" || t.0 == "VDD").all(|t| !(t.2.len() == 2 && same((t.2[0].0, 0.0), (t.2[1].0, 0.0)) && ((t.2[0].1 - t.2[1].1).abs() - 0.5).abs() < 1e-6 && (t.2[0].0 - 10.0).abs() > 1.0 && (t.2[0].0 - 10.0).abs() < 2.0)));
+}

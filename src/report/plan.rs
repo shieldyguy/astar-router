@@ -11,7 +11,9 @@ pub fn plan_json(r: &Router, note: &str, read_s: f64, total_s: f64) -> String {
     let mut first = true;
     for (ni, n) in r.sc.nets.iter().enumerate() {
         let jobs: Vec<&Job> = r.jobs.iter().filter(|j| j.net as usize == ni && (!j.tracks.is_empty() || !j.vias.is_empty())).collect();
-        if jobs.is_empty() {
+        // (the pieces between neighbouring pins, `passes::ties`, are the net's copper too)
+        let ties: Vec<&crate::route::Track> = r.ties.iter().filter(|t| t.0 as usize == ni).map(|t| &t.1).collect();
+        if jobs.is_empty() && ties.is_empty() {
             continue;
         }
         if !first {
@@ -20,8 +22,8 @@ pub fn plan_json(r: &Router, note: &str, read_s: f64, total_s: f64) -> String {
         first = false;
         let _ = write!(o, "\n  {{\"name\": {}, \"tracks\": [", quote(&n.name));
         let mut ft = true;
-        for j in &jobs {
-            for t in &j.tracks {
+        for t in ties.into_iter().chain(jobs.iter().flat_map(|j| j.tracks.iter())) {
+            {
                 if !ft {
                     o.push(',');
                 }

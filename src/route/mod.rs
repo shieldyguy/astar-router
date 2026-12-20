@@ -109,6 +109,8 @@ pub struct Router {
     pub(crate) by_ends: Option<usize>,
     /// the tracks and vias the board came with, in islands (`old`)
     pub(crate) old: old::Old,
+    /// the pieces laid between neighbouring pins of one part on one net (`passes::ties`): the net, the piece
+    pub ties: Vec<(u16, Track)>,
     /// the nets joined off this board (`Cfg::drops`): their pads go down by vias, and no plane of theirs here
     pub(crate) hosted: Vec<u16>,
     pub(crate) drop_of: HashMap<usize, usize>,
@@ -661,6 +663,7 @@ impl Router {
             sides: None,
             by_ends: None,
             old: old::Old::default(),
+            ties: Vec::new(),
             hosted,
             deps: Vec::new(),
             pairs: Vec::new(),
