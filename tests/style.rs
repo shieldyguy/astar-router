@@ -306,3 +306,43 @@ fn neighbouring_pins_on_one_net_are_joined_straight_across() {
     assert!(apart.open_nets().is_empty());
     assert!(tracks(&apart.plan()).iter().filter(|t| t.0 == "GND" || t.0 == "VDD").all(|t| !(t.2.len() == 2 && same((t.2[0].0, 0.0), (t.2[1].0, 0.0)) && ((t.2[0].1 - t.2[1].1).abs() - 0.5).abs() < 1e-6 && (t.2[0].0 - 10.0).abs() > 1.0 && (t.2[0].0 - 10.0).abs() < 2.0)));
 }
+
+#[test]
+fn a_pin_goes_straight_into_the_pad_it_points_at() {
+    // U is a 48-pin QFN at (12, 12): pins 0.28 by 0.7 mm at 0.5 mm, their centres 3.4275 mm from the
+    // part's middle, round a 5.1 mm exposed pad on GND (a plane) that four vias take down. Each pin's
+    // inner end is 0.5275 mm off the exposed pad: a 0.127 mm track could pass there, a via could not.
+    // Ground pins: 2, 7, 11 on the bottom row, 18 on the right, 30, 31, 32 side by side on top, 43 on
+    // the left, and the two corner pins 1 and 12, whose middle lines pass 0.2 mm beside the exposed pad.
+    // Q.2 points at Q's tab, 0.26 mm off, on NEG, a track net
+    let routed = route(Scene::load(&fixture("tie_pad.json")).unwrap(), &Cfg { radius_mm: 0.0, ..Cfg::default() }).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let plan = routed.plan();
+    let t = tracks(&plan);
+    let same = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
+    let piece = |net: &str, a: (f64, f64), b: (f64, f64)| t.iter().any(|t| t.0 == net && t.1 <= 0.28 + 1e-9 && t.2.len() == 2 && ((same(t.2[0], a) && same(t.2[1], b)) || (same(t.2[1], a) && same(t.2[0], b))));
+    // each pin that points at the exposed pad: one straight piece from its centre along its own line,
+    // ending where the piece's round end (0.1 mm) lies just inside the pad's edge, 2.55 mm from the middle
+    let inside = 2.55 - 0.1 - 1e-4;
+    for (x, y) in [(9.75, 15.4275), (12.25, 15.4275), (14.25, 15.4275), (12.25, 8.5725), (11.75, 8.5725), (11.25, 8.5725)] {
+        let end = (x, if y > 12.0 { 12.0 + inside } else { 12.0 - inside });
+        assert!(piece("GND", (x, y), end), "no piece from ({}, {}) to {:?}: {:?}", x, y, end, t.iter().filter(|t| t.0 == "GND").collect::<Vec<_>>());
+    }
+    for (x, y) in [(15.4275, 12.25), (8.5725, 12.25)] {
+        let end = (if x > 12.0 { 12.0 + inside } else { 12.0 - inside }, y);
+        assert!(piece("GND", (x, y), end), "no piece from ({}, {}) to {:?}", x, y, end);
+    }
+    // a corner pin points past the pad: it is joined to the pin beside it, centre to centre
+    assert!(piece("GND", (9.25, 15.4275), (9.75, 15.4275)) && piece("GND", (14.75, 15.4275), (14.25, 15.4275)));
+    // three pins side by side that each point at the pad are not joined to each other as well
+    assert!(!piece("GND", (11.25, 8.5725), (11.75, 8.5725)) && !piece("GND", (11.75, 8.5725), (12.25, 8.5725)));
+    // that is all the ground copper at the part, and no via but the exposed pad's four the board came with
+    let near = |p: &(f64, f64)| (p.0 - 12.0).abs() < 5.0 && (p.1 - 12.0).abs() < 5.0;
+    assert_eq!(t.iter().filter(|t| t.0 == "GND" && t.2.iter().any(near)).count(), 10, "{:?}", t.iter().filter(|t| t.0 == "GND").collect::<Vec<_>>());
+    let parsed = astar::json::parse(&plan).unwrap();
+    let gnd = parsed.get("nets").arr().iter().find(|n| n.get("name").s() == Some("GND")).unwrap();
+    assert!(gnd.get("vias").arr().iter().all(|v| !near(&(v.get("at").arr()[0].f().unwrap(), v.get("at").arr()[1].f().unwrap()))));
+    // Q.2 into its tab (the tab's edge at x = 22.74), not on to the tab's middle
+    assert!(piece("NEG", (23.4, 10.0), (22.74 - 0.1 - 1e-4, 10.0)), "{:?}", t.iter().filter(|t| t.0 == "NEG").collect::<Vec<_>>());
+    assert!(parsed.get("notes").arr().iter().any(|n| n.get("kind").s() == Some("ties") && n.get("detail").s().unwrap().starts_with("11 pairs") && n.get("detail").s().unwrap().contains("9 a pin into")), "the plan does not say its ties");
+}

@@ -64,13 +64,21 @@ every run.
    checked against the true shapes, at its net's own width where that stands clear and else at the
    narrowest the net may be drawn. The lane in front of a fine-pitch row costs other nets a toll, and no
    foreign via may sit in its mouth.
-   **Ties** (`src/passes/ties.rs`), before the fences. Two pins of one part that stand side by side on
-   one net, level with each other, with less room between them than another net's narrowest track
-   would need to pass, are joined first: one straight piece from centre to centre, as wide as the net's
-   track and no wider than the pins. From then on the two are one piece of copper, as pads joined by
-   copper the board came with are (7): the net reaches them once and leaves them once, and on a net
-   with a plane they go down by one via. A pair the board's own copper joins already is left as it is,
-   and so is one where the piece would not stand clear. `--skip ties` routes each pin as a pad of its own.
+   **Ties** (`src/passes/ties.rs`), before the fences. Two pads of one part on one net that stand too
+   near each other for anything to stand between are joined first, by one straight piece as wide as
+   the net's track and no wider than the pin. A pin that points at a pad (a QFN's ground pin at its
+   exposed pad, a pin at its tab), with less room between them than a via and its two clearances: the
+   piece runs from the pin's centre along the pin's own middle line and ends where its round end lies
+   wholly inside the other pad, in its copper and not at its centre. Two pins side by side, level with
+   each other, with less room between them than another net's narrowest track would need to pass: from
+   centre to centre. A pin goes into the pad it points at before any pin is joined to its neighbour,
+   and two pads that are one piece of copper already get no second piece: each of a row of ground pins
+   beside an exposed pad goes straight in, and a corner pin, which points past the pad, is joined to
+   the pin beside it. From then on the pads are one piece of copper, as pads joined by copper the board
+   came with are (7): the net reaches them once and leaves them once, and on a net with a plane they
+   go down by one via, the exposed pad's own where it has one. A piece that would not stand clear is
+   not laid; a keep-out over a pin (a tap's fence) is such. `--skip ties` routes each pin as a pad of
+   its own.
 3. **Exits** (`src/passes/exits.rs`). A long pad is left, and reached, along its length and down its
    middle: toward the inside of its part or away from it. It is stood on in three places, its centre and
    the last node at each end of its middle line, and a track that starts or ends at an end runs on to the

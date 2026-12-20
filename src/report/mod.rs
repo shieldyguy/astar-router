@@ -66,7 +66,7 @@ impl Router {
             self.note("kept", 0, None, format!("the board came with {} tracks and {} vias: they stay where they are, {} pads of {} nets stand on them, and new tracks start and end on them", came.0, came.1, pads, nets));
         }
         if !self.ties.is_empty() {
-            self.note("ties", 0, None, format!("{} pairs of neighbouring pins of one part on one net are joined by a straight piece from centre to centre", self.ties.len()));
+            self.note("ties", 0, None, format!("{} pairs of pads of one part on one net are joined by a straight piece: {} pins side by side from centre to centre, {} a pin into the pad it points at", self.ties.len(), self.ties.len() - self.faced, self.faced));
         }
         // nets kept to layers: how much runs where
         let mut kept: Vec<u16> = self.keeps.keys().copied().collect();
