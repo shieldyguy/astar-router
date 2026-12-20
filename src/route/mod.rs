@@ -110,6 +110,8 @@ pub struct Router {
     /// the tracks and vias the board came with, in islands (`old`)
     pub(crate) old: old::Old,
     /// the pieces laid between neighbouring pins of one part on one net (`passes::ties`): the net, the piece
+    /// per net, the room between each two of its pads, copper edge to edge (`route_tree`)
+    pub(crate) gaps: HashMap<u16, std::rc::Rc<Vec<f64>>>,
     pub ties: Vec<(u16, Track)>,
     /// how many of them take a pin into the pad it points at
     pub faced: usize,
@@ -666,6 +668,7 @@ impl Router {
             by_ends: None,
             old: old::Old::default(),
             ties: Vec::new(),
+            gaps: HashMap::new(),
             faced: 0,
             hosted,
             deps: Vec::new(),

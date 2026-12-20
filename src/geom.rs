@@ -148,6 +148,30 @@ impl Shape {
         }
     }
 
+    /// The room between the copper of two shapes, edge to edge: 0 where they touch or overlap.
+    pub fn gap(&self, o: &Shape) -> f64 {
+        match (self, o) {
+            (Shape::Circle { x, y, r }, _) => (o.dist_seg((*x, *y), (*x, *y)) - r).max(0.0),
+            (Shape::Capsule { ax, ay, bx, by, r }, _) => (o.dist_seg((*ax, *ay), (*bx, *by)) - r).max(0.0),
+            (Shape::Poly { .. }, Shape::Circle { .. }) | (Shape::Poly { .. }, Shape::Capsule { .. }) => o.gap(self),
+            (Shape::Poly { pts, r }, Shape::Poly { pts: q, .. }) => {
+                if pts.is_empty() || q.is_empty() {
+                    return f64::MAX;
+                }
+                let n = pts.len();
+                let mut least = f64::MAX;
+                for i in 0..n {
+                    least = least.min(o.dist_seg(pts[i], pts[(i + 1) % n]));
+                }
+                // (one wholly inside the other: no edge of the one is in the other's copper, a corner is)
+                if o.dist(pts[0].0, pts[0].1) == 0.0 || (Shape::Poly { pts: pts.clone(), r: 0.0 }).dist(q[0].0, q[0].1) == 0.0 {
+                    return 0.0;
+                }
+                (least - r).max(0.0)
+            }
+        }
+    }
+
     /// How far inside the copper a point is: its distance to the edge, 0 when it is outside.
     pub fn depth(&self, px: f64, py: f64) -> f64 {
         match self {
