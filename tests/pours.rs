@@ -72,6 +72,17 @@ fn a_bypass_pair_takes_its_pin_to_the_pour_from_the_capacitor() {
     assert_eq!(at_pin(&r), 0, "{:?}", vias(&r));
     assert!(vias(&r).iter().any(|&v| d(v, cap) < 1.5), "{:?}", vias(&r));
     assert!(r.lines(false).iter().any(|l| l.starts_with("astar: bypass: 1 of 1 stated pairs")), "{:?}", r.lines(false));
+    // the pair joined by a track the board came with: the net goes on from the capacitor all the same
+    let mut sc = board();
+    let vcc = sc.nets.iter().position(|n| n.name == "VCC").unwrap() as u16;
+    for (a, b) in [((3.8, 5.25), (3.8, 2.5)), ((3.8, 2.5), (5.25, 2.5))] {
+        sc.copper.tracks.push(astar::scene::OldTrack { net: vcc, layer: 0, width: 0.25, path: vec![astar::scene::PathPiece::Line([a.0, a.1, b.0, b.1])], locked: false, drawn: true });
+    }
+    let pair = vec![("C1.1".to_string(), "U1.1".to_string())];
+    let r = whole(sc, &Cfg { near: pair.clone(), bypass: pair, ..Cfg::default() });
+    assert_eq!(at_pin(&r), 0, "{:?}", vias(&r));
+    assert!(vias(&r).iter().any(|&v| d(v, cap) < 1.5), "{:?}", vias(&r));
+    assert!(r.lines(false).iter().any(|l| l.starts_with("astar: bypass: 1 of 1 stated pairs")), "{:?}", r.lines(false));
     // a pair across the board has no track on one layer: the run says so, and the pin is a pad like any
     let pair = vec![("TP1.1".to_string(), "U1.6".to_string())];
     let r = whole(board(), &Cfg { near: pair.clone(), bypass: pair, ..Cfg::default() });

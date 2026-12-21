@@ -48,7 +48,9 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   (the two on opposite sides, or far apart with other nets between) is not joined so and the pin is a pad
   like any. The run says how many pairs got their track and names each that did not, with why
   (`astar: bypass: C43.1=U9.19 (+3V3) has no track of its own from pin to capacitor: the way on F.Cu is
-  held by GND`; the two on opposite sides; its net open). A pad is named REF.NUM as the board has it. On a
+  held by GND`; the two on opposite sides; its net open). A pad is named REF.NUM as the board has it. A pair the
+  board came with joined by a track is steered the same: the net goes on from the capacitor's pad. A via
+  the board came with stays where it is. On a
   345-net board with 52 pairs stated: 44 with a track of their own, the via nearer the capacitor at 44
   of 47, in 15 s, no net lost.
 - Copper the board already has is joined as KiCad counts it: whatever copper of a net overlaps is one,

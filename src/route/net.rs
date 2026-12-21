@@ -368,6 +368,17 @@ impl Router {
         // the net's islands of old copper (`old`), and for each the pieces of the pour its copper lies in:
         // (a cell of the piece, the piece's group)
         let isle_of: Vec<Option<usize>> = pads.iter().map(|p| self.old.of_pad.get(p).copied()).collect();
+        // a bypass pair the board came joined, in one island of its copper: what stands in that island goes
+        // on from the capacitor too
+        for (c, p) in &self.cfg.bypass {
+            let at = |n: &String| pads.iter().position(|&q| pname(&self.sc, q) == *n);
+            if let (Some(ic), Some(ip)) = (at(c), at(p)) {
+                if isle_of[ic].is_some() && isle_of[ic] == isle_of[ip] && !by.iter().any(|x| x.1 == ic || x.0 == ic) {
+                    let more: Vec<(usize, usize)> = (0..n).filter(|&i| i != ic && isle_of[i] == isle_of[ic] && !by.iter().any(|x| x.0 == i)).map(|i| (i, ic)).collect();
+                    by.extend(more);
+                }
+            }
+        }
         let mut isle_fill: std::collections::BTreeMap<usize, Vec<(u32, u32)>> = std::collections::BTreeMap::new();
         if let Some(pm) = &pour {
             for (k, isle) in self.old.isles.iter().enumerate().filter(|(_, i)| i.net == net) {
@@ -518,7 +529,8 @@ impl Router {
                 }
                 // a pad that stands in an island of old copper: the track may leave from anywhere on
                 // the island, or from another pad of it
-                if let Some(k) = isle_of[u] {
+                // (a bypass capacitor is left from its own pad: the via stands by it)
+                if let Some(k) = isle_of[u].filter(|_| !by.iter().any(|x| x.1 == u)) {
                     sources.extend(self.old.isles[k].nodes.iter().map(|&(l, y, x)| (l, y, x, 0)));
                     mates = self.old.isles[k].pads.iter().filter_map(|p| pads.iter().position(|q| q == p)).filter(|&i| i != u).collect();
                     for &i in mates.iter().filter(|&&i| !self.old.tapped.contains(&pads[i])) {
