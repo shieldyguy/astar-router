@@ -41,6 +41,13 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
 - Some nets only: `--nets 'SPI_*,CLK'` routes those, `--except 'CLK*'` routes all but those (`*` is any
   run of letters; a scene's `scope.nets` does the same). A net not routed gets no copper, is not counted as
   open, and the others keep clear of its pads, its copper and the way out of its pins.
+- A bypass capacitor stated: `--bypass C12.1=U3.7` (CAP.PAD=REF.PIN, commas between). The pin is joined
+  to its capacitor by a track on their layer, as `--near` lays it, and the net goes on from the
+  capacitor's pad: the via to the net's pour stands at the capacitor and the pin is fed through it. It is
+  the caller's to say; astar guesses no pair. A pair with no free way on its layer when its net is laid
+  (the two on opposite sides, or far apart with other nets between) is not joined so and the pin is a pad
+  like any; no line says which, so count them on the board. On a 345-net board with 52 pairs stated: 46
+  joined by a track, the via nearer the capacitor at 44 of 47, in 15 s, no net lost.
 - Copper the board already has is joined as KiCad counts it: whatever copper of a net overlaps is one,
   pads lying on pads included. Lay the nets you want by hand first; astar builds on them.
 - The layers a net is routed on: `--route-on 'CLK*=B.Cu'` (several: `'CLK*=B.Cu,SPI_*=F.Cu+In2.Cu'`). Its

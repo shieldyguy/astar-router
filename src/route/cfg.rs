@@ -52,6 +52,9 @@ pub struct Cfg {
     /// near pairs (`--near PAD=TO`): PAD is joined to the copper TO stands in by a track on their own
     /// layer, over the scene's own
     pub near: Vec<(String, String)>,
+    /// bypass pairs (`--bypass CAP=PIN`): a near pair, CAP to PIN, whose pin goes on to the rest of its
+    /// net from CAP: the via to the net's pour stands at the capacitor, and the pin is fed through it
+    pub bypass: Vec<(String, String)>,
     /// guides (`astar guide`, `route::guide`): a net taken from one pad to another through checkpoints
     pub guides: Vec<super::guide::Guide>,
     /// how near a checkpoint the track passes, mm: the checkpoint is the round of this radius. The path is
@@ -117,6 +120,7 @@ impl Default for Cfg {
             closed: Vec::new(),
             taps: Vec::new(),
             near: Vec::new(),
+            bypass: Vec::new(),
             guides: Vec::new(),
             guide_mm: 0.5,
             guide_reach_mm: 2.0,

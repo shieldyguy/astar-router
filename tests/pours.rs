@@ -47,3 +47,28 @@ fn pours_drawn_on_the_board_are_used_several_on_one_layer() {
     let r = whole(sc, &Cfg::default());
     assert!(track(&r, "VCC") < 0.5 * track(&wired, "VCC"), "VCC: {} mm poured, {} mm wired", track(&r, "VCC"), track(&wired, "VCC"));
 }
+
+#[test]
+fn a_bypass_pair_takes_its_pin_to_the_pour_from_the_capacitor() {
+    // VCC poured on In2.Cu; C1.1 stated as U1.1's bypass capacitor. The pin is joined to the capacitor
+    // on their layer, and the via down to the pour stands at the capacitor, not at the pin
+    let board = || {
+        let mut sc = four_layers();
+        let vcc = sc.nets.iter().position(|n| n.name == "VCC").unwrap();
+        sc.draw_pour(vcc, 2);
+        sc
+    };
+    let (pin, cap) = ((3.8, 5.25), (5.25, 2.5));
+    let vias = |r: &Routed| -> Vec<(f64, f64)> {
+        let p = astar::json::parse(&r.plan()).unwrap();
+        p.get("nets").arr().iter().find(|n| n.get("name").s() == Some("VCC")).unwrap().get("vias").arr().iter().map(|v| (v.get("at").arr()[0].f().unwrap(), v.get("at").arr()[1].f().unwrap())).collect()
+    };
+    let d = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+    let at_pin = |r: &Routed| vias(r).iter().filter(|&&v| d(v, pin) < d(v, cap) && d(v, pin) < 1.5).count();
+    let plain = whole(board(), &Cfg::default());
+    assert_eq!(at_pin(&plain), 1, "{:?}", vias(&plain));
+    let pair = vec![("C1.1".to_string(), "U1.1".to_string())];
+    let r = whole(board(), &Cfg { near: pair.clone(), bypass: pair, ..Cfg::default() });
+    assert_eq!(at_pin(&r), 0, "{:?}", vias(&r));
+    assert!(vias(&r).iter().any(|&v| d(v, cap) < 1.5), "{:?}", vias(&r));
+}

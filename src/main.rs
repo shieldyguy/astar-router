@@ -51,7 +51,7 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
              [--share MM] [--turn MM] [--inner X] [--rip MM] [--rip-drop MM] [--fence MM] [--lane MM] [--toll X]
              [--rounds N] [--pressure X] [--radius MM] [--seconds S] [--skip PASS] [--once] [--strict] [-v]
              [--cross X] [--drops NET[,NET]] [--nets NET[,NET]] [--except NET[,NET]]
-             [--route-on NET=LAYER[+LAYER][,...]] [--closed LAYER[,LAYER]] [--stub MM] [--tracks NET[,NET]] [--taps PIN=PAD[,...]] [--near PAD=TO[,...]]
+             [--route-on NET=LAYER[+LAYER][,...]] [--closed LAYER[,LAYER]] [--stub MM] [--tracks NET[,NET]] [--taps PIN=PAD[,...]] [--near PAD=TO[,...]] [--bypass CAP=PIN[,...]]
          pours:       a net's pour is a zone drawn on the board, on any layer, over the board or a region,
                       several nets on one layer: pcb pour BOARD --add NET LAYER [--rect X,Y,W,H] draws
                       one, pcb via BOARD NET drops a via to it beside each pad. astar reads the zones,
@@ -82,6 +82,10 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       it on that layer) by a track on their own layer with no via: a bypass capacitor at
                       its pin. It goes to the pad of that copper whose edge is nearest its own. Where the
                       board joins the two so already, nothing is laid
+         --bypass CAP=PIN: a near pair, CAP to PIN, that is the pin's way to the rest of its net: the track
+                      from the pin to its capacitor is laid as --near lays it, and the net goes on from the
+                      capacitor's pad, so the via to the net's pour stands at the capacitor and the pin is
+                      fed through it. Where the two cannot be joined on their layer, PIN is a pad like any
          --drops NET: the net is joined off this board (a block laid out alone, its ground the host's pour):
                       its pads go down by vias (a pad may share one) and nothing joins the vias here
          exit: 0 every net joined, 1 nets open, 2 the input could not be taken, 3 a stub at a pad narrower than its net asks (with --strict),
@@ -308,7 +312,7 @@ fn route_command(args: &[String], old_form: bool, cfg: Cfg, free: Option<astar::
                     _ => bad(),
                 }
             }
-            "--taps" | "--near" => {
+            "--taps" | "--near" | "--bypass" => {
                 let flag = a.to_string();
                 i += 1;
                 let bad = || refuse(&format!("{} takes PAD=PAD, each REF.NUM, with commas between: {} U3.1=C9.2,U5.9=C27.1", flag, flag));
@@ -316,7 +320,12 @@ fn route_command(args: &[String], old_form: bool, cfg: Cfg, free: Option<astar::
                     Some(spec) if !spec.starts_with("--") => {
                         for one in spec.split(',').filter(|s| !s.is_empty()) {
                             match one.split_once('=') {
-                                Some((pin, pad)) if !pin.is_empty() && !pad.is_empty() => (if flag == "--taps" { &mut cfg.taps } else { &mut cfg.near }).push((pin.to_string(), pad.to_string())),
+                                Some((pin, pad)) if !pin.is_empty() && !pad.is_empty() => {
+                                    if flag == "--bypass" {
+                                        cfg.bypass.push((pin.to_string(), pad.to_string()));
+                                    }
+                                    (if flag == "--taps" { &mut cfg.taps } else { &mut cfg.near }).push((pin.to_string(), pad.to_string()))
+                                }
                                 _ => bad(),
                             }
                         }

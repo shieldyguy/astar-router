@@ -84,7 +84,9 @@ every run.
    PAD=TO`). A tapped pin's only copper is one run from its pad: it is in no tie, and where that run
    stands on the board the pin is done, with no via and no track of its own. A near pad is joined on
    its own layer, before the rest of its net, straight to the nearest copper that its pad `TO` stands
-   on (a bypass capacitor into the tab its pin is tied to).
+   on (a bypass capacitor into the tab its pin is tied to). A **bypass pair** (`--bypass CAP=PIN`) is a near
+   pair whose pin, with what stands in its copper, goes on to the rest of its net from the capacitor's
+   pad: the via to the net's pour stands at the capacitor.
    **In a pad** nothing is drawn past a track's entry: a track that runs into a pad of its net that
    holds a via ends where its round end lies wholly inside that pad's copper, and a piece wholly
    inside one is not drawn. **On a pin** narrower than its net's track, the track is no wider than

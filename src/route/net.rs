@@ -217,6 +217,8 @@ impl Router {
         // one's copper on their own layer, at the pad of it whose copper is nearest its own, edge to
         // edge. Only by a way that is free and stays on the layer; else it is a pad of the net like any.
         let mut links: Vec<(Link, Link, Vec<Node>)> = Vec::new();
+        // (a pad, the capacitor it goes on to the rest of the net from: a bypass pair whose track is laid)
+        let mut by: Vec<(usize, usize)> = Vec::new();
         for (b, mates) in self.old.near.clone() {
             let Some(ib) = pads.iter().position(|&p| p == b) else { continue };
             if self.sc.pads[b].net != net || self.old.tapped.contains(&b) {
@@ -269,6 +271,11 @@ impl Router {
             stubbed.push((t, last.2, last.1));
             self.commit(j, &path, Some(b), Some(t));
             links.push((Link::Pad(ib), Link::Pad(it), path));
+            // a bypass pair (`Cfg::bypass`): the pin, and what stands in its copper, goes on from the capacitor
+            let name = |p: usize| format!("{}.{}", self.sc.pads[p].ref_, self.sc.pads[p].num);
+            if self.cfg.bypass.iter().any(|x| x.0 == name(b) && mates.iter().any(|&q| x.1 == name(q))) {
+                by.extend(mates.iter().filter_map(|q| pads.iter().position(|p| p == q)).map(|i| (i, ib)));
+            }
         }
         // The guides next (`guide`): the net taken from one pad to another through its checkpoints, as one
         // track, before anything else of it is routed. A guide that has no way is not laid another way:
@@ -440,6 +447,7 @@ impl Router {
         let mut loose: Vec<usize> = Vec::new();
         loop {
             let next = (0..n).filter(|&i| !g.joined[i] && !failed[i]).min_by(|&a, &b| g.mind[a].partial_cmp(&g.mind[b]).unwrap());
+            let next = next.map(|u| by.iter().find(|x| x.0 == u && !g.joined[x.1] && !failed[x.1]).map_or(u, |x| x.1));
             let isle = if next.is_none() { lone.iter().copied().find(|k| !g.isles.contains(k) && !loose.contains(k)) } else { None };
             if next.is_none() && isle.is_none() {
                 break;
