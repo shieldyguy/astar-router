@@ -304,7 +304,7 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
             }
         }
         let grew = next != reach;
-        if best.as_ref().map_or(open.len() < was_open || !ask.pins.is_empty(), |b| open.len() < b.open.len()) {
+        if best.as_ref().map_or(open.len() < was_open, |b| open.len() < b.open.len()) {
             best = Some(Round { rd, sc, routed, nets: patch.nets.clone(), open: open.clone(), reach: reach.clone(), left, whole });
         }
         if open.is_empty() {
@@ -386,7 +386,7 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
         }
         None => {
             if was_open > 0 {
-                eprintln!("astar: free: lifting joined no more than the board as routed: it is written as routed, nothing lifted");
+                eprintln!("astar: free: lifting joined no more than the board as {0}: it is written as {0}, nothing lifted", if pins.is_empty() { "routed" } else if ask.moved.is_some() { "moved" } else { "it came" });
             }
             (base_text, reach.keys().copied().collect(), 0)
         }
