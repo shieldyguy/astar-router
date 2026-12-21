@@ -37,22 +37,22 @@
 
 <h2>It is a command now</h2>
 
-<p>Since this page was first written the idea has been built, together with the session that made <code>astar scoot</code>. The router finds the pads it left shut in, lifts the copper within a millimetre or so of each, any net's, and routes that small patch again as one problem. The lifting and the tidying afterwards are scoot's own cutter, so there is one way of cutting copper, not two.</p>
+<p>Since this page was first written the idea has been built, together with the session that made <code>astar scoot</code>. The router finds the pads it left shut in, lifts the copper within two millimetres of each, any net's, and routes that small patch again as one problem. The lifting and the tidying afterwards are scoot's own cutter, so there is one way of cutting copper, not two.</p>
 
 <p><code>astar free IN.kicad_pcb -o OUT.kicad_pcb</code></p>
 
 <table>
 <tr><th>Step on the trial board</th><th class="n">Pads shut in</th><th class="n">Open by KiCad</th><th class="n">Clearance faults</th><th class="n">Time</th></tr>
 <tr><td>As the router left it</td><td class="n">16</td><td class="n">14</td><td class="n">0</td><td class="n"></td></tr>
-<tr><td><code>astar free</code>, nobody choosing anything</td><td class="n">1</td><td class="n">1</td><td class="n">0</td><td class="n">85 s</td></tr>
-<tr><td>C200 moved half a millimetre, then <code>astar free --pin</code> on its pads</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">8 s</td></tr>
+<tr><td><code>astar free</code>, nobody choosing anything</td><td class="n">1 net</td><td class="n">1</td><td class="n">0</td><td class="n">35 s</td></tr>
+<tr><td><code>astar free --move C200 --by -0.5,0</code>: the capacitor moved half a millimetre and the copper round it laid again, one command</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">6 s</td></tr>
 </table>
 
-<p>The one pad it could not free is the one this page said it would not: U26 pin 4, where a capacitor stands in the mouth of the pin. The command says so in one line (<i>more room is wanted there, a part or a track moved</i>), which is the cue for the half-millimetre nudge a person would make. After the nudge the board is whole, judged by KiCad, not by the router.</p>
+<p>The one place it could not free is the one this page said it would not: U26 pins 4 and 5, where a capacitor stands in the mouth of the pins. The command says so in one line (<i>more room is wanted there, a part or a track moved</i>), which is the cue for the half-millimetre nudge a person would make. After the nudge the board is whole, judged by KiCad, not by the router. <code>astar scoot --part C200 --by -0.5,0</code> does the same: it tries a clean move first, and where there is no room it moves the part anyway and lays the copper round it again (13 s here).</p>
 
 <figure style="max-width:520px"><img src="u26w-freed.png" alt="U26 west side after free and the nudge"><figcaption><b>U26 west after <code>astar free</code> and C200 moved 0.5 mm.</b> Pins 1, 2, 4 and 5 all leave. Compare the picture of the same place further down.</figcaption></figure>
 
-<p class="small">Honest edges. It is a prototype on a branch, not merged or installed. It leaves about twenty short dangling stubs that KiCad lists as warnings, which the tidy-up does not catch yet. The nudge is still two steps (move the part, then free); making it one is the next piece, with the scoot session. Building it turned up two small faults in the router itself around curved tracks, both fixed and both invisible until old copper was lifted and relaid at this scale. The light gate and all tests pass; the full gate with KiCad has not been run on this branch.</p>
+<p class="small">Honest edges. It is a prototype on a branch, not merged or installed. It leaves about ten short dangling stubs that KiCad lists as warnings (three were on the board to begin with), which the tidy-up does not catch yet. The first version took 94 seconds for the whole board and 52 for the nudge; timing it showed most of that was rounds that freed nothing, and it is now 35 and 6. It can be pointed at part of a board: <code>--pin</code> names pads, <code>--nets</code> names nets. Building it turned up two small faults in the router itself around curved tracks, both fixed and both invisible until old copper was lifted and relaid at this scale. The light gate and all tests pass; the full gate with KiCad has not been run on this branch.</p>
 
 <h2>What was actually in the way</h2>
 
