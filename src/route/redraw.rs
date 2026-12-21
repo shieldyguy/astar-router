@@ -26,6 +26,8 @@ impl Router {
     pub(crate) fn redraw(&mut self, last: bool) {
         // (from the last time on a stub is drawn as wide as there is room for: `commit`)
         self.settled |= last;
+        // (and each path at the width its whole conductor is given: `decide`)
+        let decided = if self.settled { self.decide() } else { std::collections::HashMap::new() };
         for j in 0..self.jobs.len() {
             if !(self.jobs[j].rough || last) || self.jobs[j].paths.is_empty() {
                 continue;
@@ -46,7 +48,7 @@ impl Router {
             self.stand_trunk(j);
             // the nodes where one path of the job ends on another: they stay where they are
             let joints: Vec<super::Node> = paths.iter().flat_map(|p| [p.0[0], p.0[p.0.len() - 1]]).collect();
-            for (path, from, to) in &paths {
+            for (i, (path, from, to)) in paths.iter().enumerate() {
                 // pulled tight against the board as it stands (a path kept as it was found through
                 // another net's copper has its wiggles taken out once that copper has gone), stretch by
                 // stretch between the joints
@@ -62,6 +64,7 @@ impl Router {
                 if drawn.is_empty() {
                     drawn = path.clone();
                 }
+                self.decided = decided.get(&(j, i)).copied();
                 self.commit(j, &drawn, *from, *to);
             }
             // (the rule itself, less the half micron KiCad's own check allows: what the field let stand)

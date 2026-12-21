@@ -75,6 +75,14 @@ A net is named by its `name`; `""` is no net. An optional key left out takes the
 - `layers` (optional): the whole stackup, top to bottom, copper and what lies between. `type` is `copper`,
   `core`, `prepreg` or `mask`; `thickness` in mm; `epsilon_r`, `loss_tangent`, `material` optional. Its
   copper entries are `copper`, in order.
+  With it the router judges widths and vias (`src/estimate.rs`): a conductor of a net (its paths
+  joined on copper, from pad to pad or to the via where it drops to its plane) that stands on a pad
+  narrower than the net is drawn at that pad's width, unless the net's width moves the whole path by a
+  tenth (0.1) in milliohms or in nanohenries; a net lays the board's via unless its class's via moves the
+  path by a tenth. The path counts the pin and its bond wire as 50 mohm and 1.5 nH, the copper at its
+  length over the plane next to its layer, the via's barrel and the spreading into the plane. The scene
+  carries no currents: no piece is judged to carry more than it may. A scene with no `layers` is not
+  judged: every net is at its own width, narrower only in a stub, and lays its class's via.
 
 ### `rules`
 

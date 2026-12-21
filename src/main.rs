@@ -71,7 +71,11 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       than it asks only in a stub at a pad of its own, where the full width does not fit. A
                       net that cannot pass at its width is left open and the place is printed
                       (astar: pinch: NET: where, the layer, the width that fits, the room missing; the
-                      plan's pinches)
+                      plan's pinches). Where the scene carries its stackup, a conductor that stands on a
+                      pad narrower than its net is at that pad's width, unless the net's width moves its
+                      path by a tenth in milliohms or nanohenries, the pin counted as 50 mohm and 1.5 nH;
+                      and a net's via is the board's unless its class's moves the path by a tenth. A scene
+                      with no stackup is not judged: every net is at its width and lays its class's via
          --nets NET:  only these nets are routed (* stands for any run of letters: --nets 'SPI_*,CLK');
          --except NET: these are not. A net not routed gets no copper: its pads, its copper and the way
                       out of its pins are kept clear of, and it is not counted as open

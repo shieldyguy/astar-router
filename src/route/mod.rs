@@ -164,6 +164,8 @@ pub struct Router {
     pub(crate) shun: Vec<u16>,
     /// the rounds and the mending are over: the nets have their ways, and what is drawn now is drawn for good
     pub(crate) settled: bool,
+    /// the width the path about to be laid was given with its whole conductor (`decide`): its pad's, or (None) the net's
+    pub(crate) decided: Option<Option<f64>>,
     /// the stackup as the estimate reads it, and per layer the solid copper next to it (`stack_of`)
     pub(crate) stack: Option<(Stackup, Vec<Option<usize>>)>,
     /// the last connection asked and not found (`solve`): the board itself leaves it no way
@@ -849,6 +851,7 @@ impl Router {
             tried: Vec::new(),
             shun: Vec::new(),
             settled: false,
+            decided: None,
             stack: est,
             no_way: false,
             front_neck: false,
