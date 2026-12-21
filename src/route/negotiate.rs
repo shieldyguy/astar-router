@@ -172,21 +172,6 @@ impl Router {
                 self.route_job(v);
             }
         }
-        // a pair that stands side by side with a pad of its own still open is given up: its two nets are
-        // routed again as two nets, touching nothing
-        for di in 0..self.duos.len() {
-            let (Some(pj), Some(nj)) = (self.net_job(self.duos[di].p), self.net_job(self.duos[di].n)) else { continue };
-            if self.duos[di].off || self.jobs[pj].trunk.is_none() || !(self.for_room(pj) || self.for_room(nj)) || self.out_of_time() {
-                continue;
-            }
-            self.duos[di].off = true;
-            self.duos[di].said = "routed as two nets: side by side, it left a pad of its own with no way to it".to_string();
-            let mut again = self.lift(pj);
-            again.sort();
-            for v in again {
-                self.route_job(v);
-            }
-        }
         // what was kept as found through copper that has since moved is pulled tight and drawn again,
         // so that it takes no more room than it needs when the open nets are tried once more
         self.redraw(false);

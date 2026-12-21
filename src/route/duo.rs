@@ -6,20 +6,26 @@
 //! than a plain net does, and the two tracks drawn off that line, one to each side, the pair's gap apart
 //! (`Trunk`). The line pays for what it runs through like any path, so the pair and its neighbours
 //! settle who gives way by price; lifting either net of the pair lifts both, and both are routed again
-//! together, the first of them (the lead) finding the line. Each net's tree then starts at the two ends
-//! of its track: every pad goes to the nearer end.
+//! together, the first of them (the lead) finding the line.
 //!
-//! What this is not: the pair stays on one layer between its two parts (a pair with no way there is
-//! routed as two nets, and the plan says so), and its two halves are not made the same length (the plan
-//! gives the difference).
+//! The rule: a pair is a pair from pad to pad. At each of its two parts the two pads have a port: the
+//! point on the line midway between them, square to the line from one pad to the other, where two
+//! tracks that leave the pads straight out and then turn 45 degrees toward each other are the pair's
+//! gap apart (`port`). The centre line runs from a port at one part to a port at the other, and each
+//! net's track is one track from its pad to its pad: out of the pad, the 45, the run beside the centre
+//! line, the 45, into the pad. Which side a net is on is where its pad lies at each end. The two pads
+//! are in the net's tree from the start, and every other pad of the net goes to the nearer.
+//!
+//! What this is not: the pair stays on one layer between its two parts, and a pair whose pads lie the
+//! other way round at one end than at the other is not laid (no via swaps its two tracks): such a pair
+//! is routed as two nets, and the plan says so. Its two halves are not made the same length (the plan
+//! gives the difference). A pair that is laid stays a pair: a pad of its nets that then finds no way
+//! is open, and said.
 
 use super::solve::Ask;
 use super::{Node, Router, Track};
 use crate::geom::hypot;
 use crate::scene::{Class, Net, Scene};
-
-/// How far from the middle of a pair's two pads its side-by-side run may begin, mm.
-const REACH: f64 = 2.5;
 
 type Pt = (f64, f64);
 
@@ -34,7 +40,7 @@ pub(crate) struct Duo {
     pub gap: f64,
     /// at each of the two parts the pair runs between: the pad of p, the pad of n
     pub ends: [(usize, usize); 2],
-    /// how often the pair, laid side by side, left a pad open or joined one only the long way round
+    /// how often the pair found no way side by side among the copper that stood then
     pub fails: u32,
     /// given up: its nets are routed as two nets from here on
     pub off: bool,
@@ -42,12 +48,75 @@ pub(crate) struct Duo {
     pub said: String,
 }
 
-/// A net's half of its pair's run: the track, and at each end the node a track of the net may end on
-/// with the exact point that node stands for.
+/// A net's half of its pair: the track from pad to pad, the two pads it joins, and the nodes that stand
+/// on it, each with the point of the track it stands for: another pad of the net may be joined to the
+/// track at any of them.
 #[derive(Clone)]
 pub struct Trunk {
     pub track: Track,
-    pub ends: [(Node, Pt); 2],
+    pub pads: [usize; 2],
+    pub on: Vec<(Node, Pt)>,
+}
+
+/// The port of two pads, `cp` and `cn`, on the side `out` points to (a unit vector square to the line
+/// from one pad to the other): each pad's track runs straight out as far as `t0` from the pads' line,
+/// then at 45 degrees toward the middle (or away from it, where the pads are nearer each other than
+/// the pair's tracks) until the two are `2 * d` apart, middle to middle. The port is the point midway
+/// between them there. Returns it, and where each track turns: p's, n's.
+pub(crate) fn port(cp: Pt, cn: Pt, out: Pt, t0: f64, d: f64) -> (Pt, [Pt; 2]) {
+    let m = ((cp.0 + cn.0) / 2.0, (cp.1 + cn.1) / 2.0);
+    let conv = (hypot(cn.0 - cp.0, cn.1 - cp.1) / 2.0 - d).abs();
+    let q = (m.0 + out.0 * (t0 + conv), m.1 + out.1 * (t0 + conv));
+    (q, [(cp.0 + out.0 * t0, cp.1 + out.1 * t0), (cn.0 + out.0 * t0, cn.1 + out.1 * t0)])
+}
+
+/// A centre line found from a port's node on, begun at the port itself: it leaves the port `q` straight
+/// out (`out`) and turns once, less than 90 degrees, onto the first leg of the found line that heads
+/// outward and whose own line crosses the way out ahead of the port. What the search drew between the
+/// port and that leg (its first node, a step aside before a slant) is gone. A line with no such leg
+/// keeps its points, after the port.
+fn lead(pts: &mut Vec<Pt>, q: Pt, out: Pt) {
+    for i in 0..pts.len().saturating_sub(1) {
+        let (a, b) = (pts[i], pts[i + 1]);
+        let (v, l) = ((b.0 - a.0, b.1 - a.1), hypot(b.0 - a.0, b.1 - a.1));
+        if l < 1e-9 || (v.0 * out.0 + v.1 * out.1) / l <= 1e-6 {
+            continue;
+        }
+        let det = out.0 * v.1 - out.1 * v.0;
+        // (a leg along the way out, on the port's own line or a hair beside it: the line runs to its far end)
+        let x = if det.abs() < 1e-9 * l {
+            let side = ((a.0 - q.0) * out.1 - (a.1 - q.1) * out.0).abs();
+            if side > 1e-6 {
+                continue;
+            }
+            b
+        } else {
+            // q + out * t = a + v * u
+            let (t, u) = (((a.0 - q.0) * v.1 - (a.1 - q.1) * v.0) / det, ((a.0 - q.0) * out.1 - (a.1 - q.1) * out.0) / det);
+            if t < -1e-9 || u > 1.0 - 1e-9 {
+                continue;
+            }
+            (q.0 + out.0 * t, q.1 + out.1 * t)
+        };
+        pts.drain(..=i);
+        if hypot(x.0 - pts[0].0, x.1 - pts[0].1) > 1e-7 {
+            pts.insert(0, x);
+        }
+        if hypot(x.0 - q.0, x.1 - q.1) > 1e-7 {
+            pts.insert(0, q);
+        }
+        return;
+    }
+    pts.insert(0, q);
+}
+
+/// A port on the board: the point, the way out, the node the centre line starts from, and where the
+/// two tracks turn.
+struct Port {
+    q: Pt,
+    out: Pt,
+    node: (usize, usize),
+    turn: [Pt; 2],
 }
 
 /// The two parts a pair runs between: the two farthest apart of the parts both nets have a pad on, with
@@ -203,32 +272,6 @@ fn length(pts: &[Pt]) -> f64 {
     pts.windows(2).map(|w| hypot(w[1].0 - w[0].0, w[1].1 - w[0].1)).sum()
 }
 
-/// The line from `a` mm past its start to `b` mm before its end.
-fn cut(pts: &[Pt], a: f64, b: f64) -> Vec<Pt> {
-    let total = length(pts);
-    let at = |s: f64| -> Pt {
-        let mut left = s;
-        for w in pts.windows(2) {
-            let l = hypot(w[1].0 - w[0].0, w[1].1 - w[0].1);
-            if left <= l {
-                return (w[0].0 + (w[1].0 - w[0].0) * left / l, w[0].1 + (w[1].1 - w[0].1) * left / l);
-            }
-            left -= l;
-        }
-        *pts.last().unwrap()
-    };
-    let mut out = vec![at(a)];
-    let mut run = 0.0;
-    for w in pts.windows(2) {
-        run += hypot(w[1].0 - w[0].0, w[1].1 - w[0].1);
-        if run > a + 1e-9 && run < total - b - 1e-9 {
-            out.push(w[1]);
-        }
-    }
-    out.push(at(total - b));
-    out
-}
-
 impl Router {
     /// The pair a net is in, while that pair is still routed side by side.
     pub(crate) fn duo_of(&self, net: u16) -> Option<usize> {
@@ -245,12 +288,56 @@ impl Router {
         let Some(t) = self.jobs[j].trunk.clone() else { return };
         self.stand(j, std::slice::from_ref(&t.track));
         self.jobs[j].tracks.push(t.track);
-        self.jobs[j].moved.extend(t.ends);
+        self.jobs[j].moved.extend(t.on);
     }
 
-    /// Both nets of a pair, routed together: the run side by side (`lay_duo`), then each net's pads to
-    /// the ends of its track. `pj`, `nj`: the jobs of the pair's two nets, the lead's first. A pair that
-    /// keeps leaving a pad open, or joined only the long way round, is given up and routed as two nets.
+    /// The ports of a pair's two pads at one part (`port`): on the side of the line between the pads
+    /// that is out of their part (either side, for pads level with the part's middle), where the board leaves the two tracks room to come out of the pads so: each no wider than
+    /// its pad, and clear of everything fixed.
+    fn ports(&self, di: usize, e: (usize, usize)) -> Vec<Port> {
+        let (net, layer, w, gap) = { let d = &self.duos[di]; (d.centre, d.layer, d.width, d.gap) };
+        let (p, n) = (self.duos[di].p, self.duos[di].n);
+        let (d, half, pitch) = ((w + gap) / 2.0, w / 2.0, self.f.pitch);
+        let (cp, cn) = ((self.sc.pads[e.0].x, self.sc.pads[e.0].y), (self.sc.pads[e.1].x, self.sc.pads[e.1].y));
+        let sep = hypot(cn.0 - cp.0, cn.1 - cp.1);
+        let mut out = Vec::new();
+        if sep < 1e-6 || self.pad_width(e.0) < w - 1e-9 || self.pad_width(e.1) < w - 1e-9 {
+            return out;
+        }
+        let row = ((cn.0 - cp.0) / sep, (cn.1 - cp.1) / sep);
+        let t_min = self.t_min(net);
+        // (the centre line keeps the pair's half breadth and its clearance from the pads it leaves: its
+        // first node is no further out than that, past the port)
+        let far = sep + 4.0 * d + 2.0 * self.net_clr(net);
+        for s in [1.0, -1.0] {
+            let a = (-row.1 * s, row.0 * s);
+            // (out of the part: where the pads lie to one side of their part's middle, the port is on that
+            // side, and no pair comes at its pads from under the part or round it)
+            let side = |q: usize| a.0 * (self.sc.pads[q].x - self.sc.pads[q].fx) + a.1 * (self.sc.pads[q].y - self.sc.pads[q].fy);
+            if side(e.0) + side(e.1) < -1e-6 {
+                continue;
+            }
+            // how far out each pad's copper goes, and the further of the two
+            let edge = |q: usize, c: Pt| (1..).map(|k| k as f64 * 0.01).find(|t| self.sc.pads[q].shape.dist(c.0 + a.0 * t, c.1 + a.1 * t) > 0.0 || *t > 100.0).unwrap();
+            // (the turn begins at the pads' ends where that is clear, else the first step further out that is)
+            let t_edge = edge(e.0, cp).max(edge(e.1, cn));
+            let clear = |own: u16, pts: [Pt; 3]| pts.windows(2).all(|x| hypot(x[1].0 - x[0].0, x[1].1 - x[0].1) < 1e-7 || self.statics.track_clear(x[0], x[1], half, self.net_clr(own), 1 << layer, own));
+            let fit = (0..=(far / pitch) as usize).map(|k| port(cp, cn, a, t_edge + k as f64 * pitch, d)).find(|(q, turn)| {
+                let ends = [(q.0 - row.0 * d, q.1 - row.1 * d), (q.0 + row.0 * d, q.1 + row.1 * d)];
+                clear(p, [cp, turn[0], ends[0]]) && clear(n, [cn, turn[1], ends[1]])
+            });
+            let Some((q, turn)) = fit else { continue };
+            let node = (0..=(far / pitch) as usize).map(|k| self.f.node_near(q.0 + a.0 * k as f64 * pitch, q.1 + a.1 * k as f64 * pitch)).find(|&(x, y)| x > 0 && y > 0 && x + 1 < self.f.w && y + 1 < self.f.h && crate::field::sdist(&self.f.cells[self.f.idx(layer, y, x)], net) >= t_min);
+            if let Some(node) = node {
+                out.push(Port { q, out: a, node, turn });
+            }
+        }
+        out
+    }
+
+    /// Both nets of a pair, routed together: the two tracks from pad to pad (`lay_duo`), then each net's
+    /// other pads. `pj`, `nj`: the jobs of the pair's two nets, the lead's first. A pair that finds no
+    /// way side by side three times running is routed as two nets, and the plan says why.
     pub(crate) fn route_duo(&mut self, di: usize, pj: usize, nj: usize) {
         // (the mate stands or falls with the lead)
         if self.jobs[nj].done || !self.jobs[nj].objs.is_empty() {
@@ -271,39 +358,6 @@ impl Router {
                 self.deps[a].push(b);
             }
         }
-        // what the pads' joins took, and what the straight way to the nearer end would be
-        let mut round: Option<(f64, f64)> = None;
-        for j in [pj, nj] {
-            let Some(t) = &self.jobs[j].trunk else { continue };
-            let ends = [t.ends[0].1, t.ends[1].1];
-            let own = length(&t.track.pts);
-            let net = self.jobs[j].net as usize;
-            let straight: f64 = self.sc.nets[net].pads.iter().map(|&q| ends.iter().map(|e| hypot(self.sc.pads[q].x - e.0, self.sc.pads[q].y - e.1)).fold(f64::MAX, f64::min)).sum();
-            let took: f64 = self.jobs[j].tracks.iter().map(|t| t.length()).sum::<f64>() - own;
-            if took > 2.0 * straight + 2.0 && round.map_or(true, |r| took - straight > r.0 - r.1) {
-                round = Some((took, straight));
-            }
-        }
-        // (its own two nets in each other's way: the pads at an end lie the other way round than the
-        // tracks come in, and no price settles that)
-        let crossed = self.pairs.contains(&(pj, nj)) || self.pairs.contains(&(nj, pj));
-        let open = self.for_room(pj) || self.for_room(nj);
-        if !open && !crossed && round.is_none() {
-            return;
-        }
-        self.duos[di].fails += 1;
-        if self.duos[di].fails < 3 {
-            return;
-        }
-        self.duos[di].off = true;
-        self.duos[di].said = match round {
-            Some((took, straight)) if !open => format!("routed as two nets: side by side, its pads could be joined to it only the long way round ({:.1} mm of track where {:.1} mm is the straight way)", took, straight),
-            _ if crossed && !open => "routed as two nets: side by side, its two tracks come to its pads the other way round than the pads lie".to_string(),
-            _ => "routed as two nets: side by side, it left a pad of its own with no way to it".to_string(),
-        };
-        self.lift(pj);
-        self.route_tree(pj);
-        self.route_tree(nj);
     }
 
     /// The run of a pair side by side: its centre line found, the two tracks drawn off it and stood on
@@ -314,53 +368,53 @@ impl Router {
         let (p, n) = (self.duos[di].p, self.duos[di].n);
         let d = (w + gap) / 2.0;
         let two = |why: String| format!("routed as two nets, not as a pair: {}", why);
-        let t_min = self.t_min(net);
-        let mid = |e: (usize, usize)| ((self.sc.pads[e.0].x + self.sc.pads[e.1].x) / 2.0, (self.sc.pads[e.0].y + self.sc.pads[e.1].y) / 2.0);
-        let (ma, mb) = (mid(e[0]), mid(e[1]));
-        // where the centre line may stand near an end: every node within reach of the middle of the two
-        // pads that the board itself leaves clear for it
-        let near = |m: Pt| -> Vec<(usize, usize, f64)> {
-            let f = &self.f;
-            let ((x0, y0), (x1, y1)) = (f.node_near(m.0 - REACH, m.1 - REACH), f.node_near(m.0 + REACH, m.1 + REACH));
-            let mut out = Vec::new();
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    let dm = hypot(f.wx(x) - m.0, f.wy(y) - m.1);
-                    if dm <= REACH && crate::field::sdist(&f.cells[f.idx(layer, y, x)], net) >= t_min {
-                        out.push((x, y, dm));
-                    }
-                }
-            }
-            out
-        };
-        let (from, to) = (near(ma), near(mb));
+        // the ports at each end: the centre line runs from one of the first part's to one of the second's
+        let (from, to) = (self.ports(di, e[0]), self.ports(di, e[1]));
         if from.is_empty() || to.is_empty() {
-            self.duos[di].said = two("there is no room for the two tracks side by side near its pads".into());
+            self.duos[di].said = two("there is no room for the two tracks side by side out of its pads".into());
             self.duos[di].off = true;
             return false;
         }
-        // (a start further from the pads costs three times its distance: the run begins as near as it can)
-        let sources: Vec<(u8, u16, u16, u32)> = from.iter().map(|&(x, y, dm)| (layer as u8, y as u16, x as u16, (dm * 3000.0) as u32)).collect();
-        let mut tbox = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
-        let best = to.iter().fold(f64::MAX, |b, t| b.min(t.2));
-        for &(x, y, dm) in &to {
-            // (the far end: the nodes nearest the middle of its pads)
-            if dm <= best + 2.0 * self.f.pitch {
+        // A port has a hand: which of the two nets is on the left of a line that leaves it. The line ends
+        // on a port of the same hand as it began on (seen the way the line runs), or its two tracks would
+        // have to cross: so the way is looked for hand by hand, and the shorter that touches nothing is taken
+        let hand = |q: &Port, e: (usize, usize), s: f64| (q.out.0 * (self.sc.pads[e.0].y - self.sc.pads[e.1].y) - q.out.1 * (self.sc.pads[e.0].x - self.sc.pads[e.1].x)) * s > 0.0;
+        let (hf, ht): (Vec<bool>, Vec<bool>) = (from.iter().map(|q| hand(q, e[0], 1.0)).collect(), to.iter().map(|q| hand(q, e[1], -1.0)).collect());
+        let cells = (self.f.w * self.f.h) as u64;
+        let mut found: Option<(Vec<Node>, bool)> = None;
+        let mut matched = false;
+        for left in [true, false] {
+            let sources: Vec<(u8, u16, u16, u32)> = from.iter().zip(&hf).filter(|(_, h)| **h == left).map(|(q, _)| (layer as u8, q.node.1 as u16, q.node.0 as u16, 0)).collect();
+            let ends: Vec<(usize, usize)> = to.iter().zip(&ht).filter(|(_, h)| **h == left).map(|(q, _)| q.node).collect();
+            if sources.is_empty() || ends.is_empty() {
+                continue;
+            }
+            matched = true;
+            let mut tbox = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+            for &(x, y) in &ends {
                 let i = self.f.idx(layer, y, x);
                 self.search.mark_target_at(i);
                 tbox = (tbox.0.min(x as i32), tbox.1.min(y as i32), tbox.2.max(x as i32), tbox.3.max(y as i32));
             }
+            let what = if self.cfg.verbose { format!("pair {}", self.duos[di].name) } else { String::new() };
+            let ask = Ask { net, sources, tbox, tlayers: 1 << layer, plane_goal: None, own_vias: Vec::new(), own_pads: Vec::new(), via_mm: 1.0e4, rip_mm: self.cfg.rip_mm, hard: 30_000 + cells / 40, cap: 400_000 + cells / 4, shut: false, down: false, what };
+            // where the board itself leaves the two tracks no way there is nothing to search for
+            let way = if self.walled_in(&ask) { None } else { self.solve(&ask) };
+            self.search.clear_targets();
+            if let Some(w) = way {
+                if found.as_ref().map_or(true, |f| (w.1, w.0.len()) < (f.1, f.0.len())) {
+                    found = Some(w);
+                }
+            }
         }
-        let cells = (self.f.w * self.f.h) as u64;
-        let what = if self.cfg.verbose { format!("pair {}", self.duos[di].name) } else { String::new() };
-        let ask = Ask { net, sources, tbox, tlayers: 1 << layer, plane_goal: None, own_vias: Vec::new(), own_pads: Vec::new(), via_mm: 1.0e4, rip_mm: self.cfg.rip_mm, hard: 30_000 + cells / 40, cap: 400_000 + cells / 4, shut: false, down: false, what };
-        // where the board itself leaves the two tracks no way there is nothing to search for
-        let found = if self.walled_in(&ask) { None } else { self.solve(&ask) };
-        self.search.clear_targets();
+        if !matched {
+            self.duos[di].said = two("it is crossed: its pads lie the other way round at one part than at the other, seen from where the tracks can leave them, and the two tracks may not cross".into());
+            self.duos[di].off = true;
+            return false;
+        }
         let on = self.sc.layers[layer].clone();
         let Some((path, may_clash)) = found else {
-            self.duos[di].said = two(format!("the two tracks side by side find no way on {}", on));
-            self.duos[di].off = true;
+            self.duos[di].said = two(format!("the two tracks side by side find no way on {} from its pads to its pads", on));
             return false;
         };
         // what the line runs through is the pair's clash, noted on the lead
@@ -390,6 +444,15 @@ impl Router {
             r.duos[di].said = why;
             false
         };
+        // the line begins and ends on its ports, straight out of each (`lead`)
+        let at = |n: &Node| (n.2 as usize, n.1 as usize);
+        let (Some(pa), Some(pb)) = (from.iter().find(|q| q.node == at(&path[0])), to.iter().find(|q| q.node == at(&path[path.len() - 1]))) else {
+            return give_up(self, two("its centre line does not begin and end in front of its pads".into()));
+        };
+        lead(&mut centre, pa.q, pa.out);
+        centre.reverse();
+        lead(&mut centre, pb.q, pb.out);
+        centre.reverse();
         if centre.len() < 2 || length(&centre) < 4.0 * d {
             return give_up(self, two("its pads are too near each other for a run side by side".into()));
         }
@@ -403,76 +466,73 @@ impl Router {
             return give_up(self, two("it is crossed: one net is on the left at one end and on the right at the other, and the two tracks may not cross".into()));
         }
         let p_left = if sa.abs() >= sb.abs() { sa > 0.0 } else { sb > 0.0 };
-        // the two tracks, cut back from each end until both are clear by the exact measure: of everything
-        // fixed, and once no clash may stay of the routed copper too (a clash is the centre line's to pay)
+        // the two tracks, pad to pad: out of the pad, the turn, the run beside the centre line, the
+        // turn, into the pad. The run is clear by the exact measure of everything fixed, and once no
+        // clash may stay of the routed copper too (a clash is the centre line's to pay); what joins it to
+        // the pads is clear of both always, and the two tracks of each other
         let half = w / 2.0;
         let strict = self.strict || !clashed;
-        let clear = |r: &Router, pts: &[Pt], own: u16| pts.windows(2).all(|s| if strict { r.piece_clear(s[0], s[1], half, own, layer) } else { r.statics.track_clear(s[0], s[1], half, r.net_clr(own), 1 << layer, own) });
-        let step = self.f.pitch;
-        let most = ((REACH / step) as usize).min(((length(&centre) - 4.0 * d) / step / 2.0) as usize);
-        let mut sides: Option<(Vec<Pt>, Vec<Pt>, f64)> = None;
-        'cut: for sum in 0..=2 * most {
-            for ca in 0..=sum.min(most) {
-                let cb = sum - ca;
-                if cb > most {
-                    continue;
-                }
-                let c = cut(&centre, ca as f64 * step, cb as f64 * step);
-                let (Some(l), Some(rt)) = (beside(&c, d), beside(&c, -d)) else { continue };
-                let (pp, nn) = if p_left { (l, rt) } else { (rt, l) };
-                if clear(self, &pp, p) && clear(self, &nn, n) {
-                    sides = Some((pp, nn, length(&c)));
-                    break 'cut;
+        let (Some(l), Some(rt)) = (beside(&centre, d), beside(&centre, -d)) else {
+            return give_up(self, two("its centre line turns too sharply for two tracks beside it".into()));
+        };
+        let (pp, nn) = if p_left { (l, rt) } else { (rt, l) };
+        let run = length(&centre);
+        let whole = |c0: Pt, t0: Pt, mid: &[Pt], t1: Pt, c1: Pt| -> Vec<Pt> {
+            let mut out: Vec<Pt> = Vec::new();
+            for q in [c0, t0].into_iter().chain(mid.iter().copied()).chain([t1, c1]) {
+                if out.last().map_or(true, |l| hypot(l.0 - q.0, l.1 - q.1) > 1e-7) {
+                    out.push(q);
                 }
             }
-        }
-        let Some((pp, nn, run)) = sides else {
-            return give_up(self, two("its two tracks side by side do not fit among the copper near its pads".into()));
+            out
         };
-        // on the board, then the node at each end where a track of the net may end
-        for (j, pts) in [(pj, &pp), (nj, &nn)] {
+        let c = |q: usize| (self.sc.pads[q].x, self.sc.pads[q].y);
+        let fp = whole(c(e[0].0), pa.turn[0], &pp, pb.turn[0], c(e[1].0));
+        let fn_ = whole(c(e[0].1), pa.turn[1], &nn, pb.turn[1], c(e[1].1));
+        let clear = |r: &Router, pts: &[Pt], own: u16| {
+            let k = pts.len() - 1;
+            pts.windows(2).enumerate().all(|(i, s)| if strict || i < 2 || i + 2 >= k { r.piece_clear(s[0], s[1], half, own, layer) } else { r.statics.track_clear(s[0], s[1], half, r.net_clr(own), 1 << layer, own) })
+        };
+        let apart = w + self.net_clr(p).max(self.net_clr(n)) - crate::geom::SLACK;
+        let each = fp.windows(2).all(|s| fn_.windows(2).all(|t| crate::geom::seg_seg_dist2(s[0], s[1], t[0], t[1]).sqrt() >= apart));
+        if !each || !clear(self, &fp, p) || !clear(self, &fn_, n) {
+            return give_up(self, two("its two tracks side by side do not fit among the copper at its pads".into()));
+        }
+        // on the board, each in its net's job
+        for (j, pts, pads) in [(pj, &fp, [e[0].0, e[1].0]), (nj, &fn_, [e[0].1, e[1].1])] {
             let track = Track { layer: layer as u8, width: w, pts: pts.clone(), arcs: Vec::new() };
             self.stand(j, std::slice::from_ref(&track));
-            self.jobs[j].tracks.push(track);
-        }
-        let mut trunks: Vec<Trunk> = Vec::new();
-        for (j, pts) in [(pj, &pp), (nj, &nn)] {
-            let own = self.jobs[j].net;
+            self.jobs[j].tracks.push(track.clone());
+            // the nodes that stand on it: the nearest to each half step of it, where a track of the net may stand
+            let (own, step) = (self.jobs[j].net, self.f.pitch);
             let t = self.t_min(own);
-            let node_at = |at: Pt| -> Option<Node> {
-                let (x0, y0) = self.f.node_near(at.0, at.1);
-                let mut best: Option<(f64, Node)> = None;
-                for y in y0.saturating_sub(1)..=(y0 + 1).min(self.f.h - 1) {
-                    for x in x0.saturating_sub(1)..=(x0 + 1).min(self.f.w - 1) {
-                        let dd = hypot(self.f.wx(x) - at.0, self.f.wy(y) - at.1);
-                        let c = &self.f.cells[self.f.idx(layer, y, x)];
-                        if dd <= step && crate::field::sdist(c, own) >= t && (!strict || crate::field::ddist(c, own) >= t) && best.map_or(true, |b| dd < b.0) {
-                            best = Some((dd, (layer as u8, y as u16, x as u16)));
-                        }
+            let mut on: Vec<(f64, Node, Pt)> = Vec::new();
+            for sg in pts.windows(2) {
+                let len = hypot(sg[1].0 - sg[0].0, sg[1].1 - sg[0].1);
+                for k in 0..=(2.0 * len / step) as usize {
+                    let u = (k as f64 * step / 2.0 / len.max(1e-9)).min(1.0);
+                    let at = (sg[0].0 + (sg[1].0 - sg[0].0) * u, sg[0].1 + (sg[1].1 - sg[0].1) * u);
+                    let (x, y) = self.f.node_near(at.0, at.1);
+                    let c = &self.f.cells[self.f.idx(layer, y, x)];
+                    let dd = hypot(self.f.wx(x) - at.0, self.f.wy(y) - at.1);
+                    if x == 0 || y == 0 || x + 1 >= self.f.w || y + 1 >= self.f.h || crate::field::sdist(c, own) < t || crate::field::ddist(c, own) < t {
+                        continue;
+                    }
+                    let node = (layer as u8, y as u16, x as u16);
+                    match on.iter_mut().find(|o| o.1 == node) {
+                        Some(o) if dd < o.0 => *o = (dd, node, at),
+                        Some(_) => {}
+                        None => on.push((dd, node, at)),
                     }
                 }
-                best.map(|b| b.1)
-            };
-            let (a, z) = (pts[0], pts[pts.len() - 1]);
-            if let (Some(na), Some(nz)) = (node_at(a), node_at(z)) {
-                trunks.push(Trunk { track: self.jobs[j].tracks.last().unwrap().clone(), ends: [(na, a), (nz, z)] });
             }
+            let on: Vec<(Node, Pt)> = on.into_iter().map(|o| (o.1, o.2)).collect();
+            self.jobs[j].moved.extend(on.iter().copied());
+            self.jobs[j].trunk = Some(Trunk { track, pads, on });
         }
-        if trunks.len() < 2 {
-            for j in [pj, nj] {
-                let objs = std::mem::take(&mut self.jobs[j].objs);
-                self.f.remove_objs(&objs);
-                self.jobs[j].tracks.clear();
-            }
-            return give_up(self, two("a track of it cannot be gone on from at the end of the run side by side".into()));
-        }
-        let (lp, ln) = (length(&pp), length(&nn));
-        for (j, t) in [pj, nj].into_iter().zip(trunks) {
-            self.jobs[j].moved.extend(t.ends);
-            self.jobs[j].trunk = Some(t);
-        }
+        let (lp, ln) = (length(&fp), length(&fn_));
         self.duos[di].said = format!(
-            "laid as a pair on {}: {:.1} mm side by side, {} mm wide and {} mm apart, from {} to {}; {} is {:.2} mm the longer there (the halves are not made the same length)",
+            "laid as a pair on {}: {:.1} mm side by side, {} mm wide and {} mm apart, from the pads of {} to the pads of {}; {} is {:.2} mm the longer (the halves are not made the same length)",
             on,
             run,
             crate::json::num(w),
@@ -510,6 +570,31 @@ mod tests {
         assert!((length(&l) - length(&r)).abs() > 0.3);
         // a run too short for its corners at that distance is refused
         assert!(beside(&[(0.0, 0.0), (1.0, 0.0), (1.1, 0.1), (1.1, 2.0)], 0.5).is_none());
-        assert_eq!(cut(&c, 1.0, 1.0), vec![(1.0, 0.0), (4.0, 0.0), (6.0, 2.0), (6.0, 5.0)]);
+    }
+
+    /// Two pads 0.5 mm apart, the pair's tracks 0.4: each track leaves its pad straight out, turns 45
+    /// degrees toward the other, and at the port the two are 0.4 apart, each on its own pad's side.
+    #[test]
+    fn a_port_takes_two_tracks_from_their_pads_to_the_pairs_gap_each_on_its_pads_side() {
+        let (cp, cn, d) = ((1.0, 0.0), (1.5, 0.0), 0.2);
+        let (q, turn) = port(cp, cn, (0.0, -1.0), 0.6, d);
+        assert!((q.0 - 1.25).abs() < 1e-9 && (q.1 + 0.65).abs() < 1e-9, "{:?}", q);
+        assert_eq!(turn, [(1.0, -0.6), (1.5, -0.6)]);
+        let ends = [(q.0 - d, q.1), (q.0 + d, q.1)];
+        for i in 0..2 {
+            let v = (ends[i].0 - turn[i].0, ends[i].1 - turn[i].1);
+            assert!((v.0.abs() - v.1.abs()).abs() < 1e-9, "the turn is 45 degrees: {:?}", v);
+        }
+        // p's pad is the left one, and so is p's track
+        assert!(ends[0].0 < ends[1].0 && (ends[1].0 - ends[0].0 - 0.4).abs() < 1e-9);
+        // the centre line as the search found it from the port's node: a step aside, then a slant. It
+        // leaves the port straight out and turns once, onto the slant
+        let mut c = vec![(1.25, -1.7), (1.55, -1.7), (2.15, -2.3), (2.15, -9.0)];
+        lead(&mut c, q, (0.0, -1.0));
+        assert_eq!(c.len(), 4, "{:?}", c);
+        assert!(c[0] == q && (c[1].0 - 1.25).abs() < 1e-9 && (c[1].1 + 1.4).abs() < 1e-9 && c[2] == (2.15, -2.3), "{:?}", c);
+        // pads nearer each other than the pair's tracks: the tracks turn away from each other
+        let (q, _) = port((1.0, 0.0), (1.2, 0.0), (0.0, -1.0), 0.6, d);
+        assert!((q.1 + 0.7).abs() < 1e-9, "{:?}", q);
     }
 }

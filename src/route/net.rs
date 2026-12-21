@@ -214,7 +214,7 @@ impl Router {
     }
 
     /// A net's pads joined into a tree (`route_net`). A net with its half of a pair's run on the board
-    /// already (`Job::trunk`) starts its tree at the two ends of that track.
+    /// already (`Job::trunk`) starts its tree at the two pads that track joins.
     pub(crate) fn route_tree(&mut self, j: usize) {
         let net = self.jobs[j].net;
         let pads: Vec<usize> = self.sc.nets[net as usize].pads.clone();
@@ -518,16 +518,15 @@ impl Router {
                 }
             }
         };
-        let trunk_ends: Vec<(Node, (f64, f64))> = self.jobs[j].trunk.as_ref().map_or(Vec::new(), |t| t.ends.to_vec());
+        let trunk_pads: Vec<usize> = self.jobs[j].trunk.as_ref().map_or(Vec::new(), |t| t.pads.iter().filter_map(|q| pads.iter().position(|x| x == q)).collect());
         match (&pour, big, in_fill) {
-            // (a pair's run: the tree is its two ends, and every pad goes to the nearer; no pad is in it yet)
-            _ if !trunk_ends.is_empty() => {
-                for &(node, at) in &trunk_ends {
-                    g.tree.push(node);
-                    for i in 0..n {
-                        g.mind[i] = g.mind[i].min(hypot(self.sc.pads[pads[i]].x - at.0, self.sc.pads[pads[i]].y - at.1));
-                    }
+            // (a pair's track runs from pad to pad: the tree is those two pads, and every other pad goes to the nearer)
+            _ if !trunk_pads.is_empty() => {
+                for &i in &trunk_pads {
+                    take(Come::Pad(i), self, &mut g);
                 }
+                // (and the track itself: another pad of the net is joined to it wherever that is nearest)
+                g.tree.extend(self.jobs[j].trunk.as_ref().map_or(Vec::new(), |t| t.on.iter().map(|o| o.0).collect()));
             }
             (Some(_), Some(grp), None) if size.contains_key(&grp) => take(Come::Fill(grp), self, &mut g),
             _ => take(Come::Pad(seed), self, &mut g),

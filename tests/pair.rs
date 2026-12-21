@@ -41,7 +41,7 @@ fn a_pair_runs_side_by_side_at_its_gap_and_both_nets_are_joined() {
 }
 
 #[test]
-fn a_pair_whose_pads_lie_the_other_way_round_at_one_end_is_routed_as_two_nets_and_the_plan_says_so() {
+fn a_pair_whose_pads_lie_the_other_way_round_at_one_end_comes_to_them_from_their_other_side_each_track_on_its_own_pad() {
     let mut j = scene();
     let J::Obj(top) = &mut j else { panic!() };
     let J::Arr(pads) = &mut top.iter_mut().find(|(k, _)| k == "pads").unwrap().1 else { panic!() };
@@ -50,8 +50,19 @@ fn a_pair_whose_pads_lie_the_other_way_round_at_one_end_is_routed_as_two_nets_an
         let J::Obj(o) = q else { panic!() };
         o.iter_mut().find(|(k, _)| k == "net").unwrap().1 = J::Str(other.into());
     }
+    // (U1's two pads are level with its middle: a pair may leave them to either side, and the side where
+    // the two tracks come in pin order is the far one. Before the pair ran pad to pad this was two nets.)
     let p = plan(&j, &Cfg::default());
-    assert!(said(&p).starts_with("routed as two nets"), "{}", said(&p));
+    assert!(said(&p).starts_with("laid as a pair on F.Cu"), "{}", said(&p));
+    assert!(p.get("nets").arr().iter().all(|n| n.get("vias").arr().is_empty()));
+    // each net is one track from its pad to its pad: a line of it starts or ends on each of its pads
+    let pads = j.get("pads").arr().to_vec();
+    for net in ["DP", "DM"] {
+        for q in pads.iter().filter(|q| q.get("net").s() == Some(net)) {
+            let at = q.get("at").nums();
+            assert!(lines(&p, net).iter().any(|l| ((l[0] - at[0]).abs() < 1e-6 && (l[1] - at[1]).abs() < 1e-6) || ((l[2] - at[0]).abs() < 1e-6 && (l[3] - at[1]).abs() < 1e-6)), "{} has no track end on its pad at {:?}", net, at);
+        }
+    }
 }
 
 #[test]
