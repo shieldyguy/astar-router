@@ -82,6 +82,9 @@ pub struct Cfg {
     pub radius_mm: f64,
     /// passes left out, by name (`passes::PASSES`)
     pub skip: Vec<String>,
+    /// a board that stays open is routed the once, not again with the style rules eased (`drive::board`):
+    /// for a caller that has its own next move for an open net (`io::free` lifts more)
+    pub once: bool,
     /// the largest grid the router will build: nodes times layers (12 bytes each, and as much again for the search)
     pub max_cells: usize,
     pub verbose: bool,
@@ -126,6 +129,7 @@ impl Default for Cfg {
             budget_s: 0.0,
             radius_mm: 1.0,
             skip: Vec::new(),
+            once: false,
             max_cells: 120_000_000,
             verbose: false,
         }

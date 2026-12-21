@@ -39,7 +39,7 @@ fn board(sc: Scene, cfg: &Cfg) -> Result<Router, String> {
     let t = Instant::now();
     let r = board_once(sc.clone(), cfg)?;
     let open = r.open_nets().len();
-    if open == 0 || r.out_of_time() || !r.open_for_room() || STYLE.iter().all(|p| cfg.skip.iter().any(|s| s == p)) {
+    if open == 0 || cfg.once || r.out_of_time() || !r.open_for_room() || STYLE.iter().all(|p| cfg.skip.iter().any(|s| s == p)) {
         return Ok(r);
     }
     if cfg.verbose {

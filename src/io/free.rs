@@ -4,7 +4,7 @@
 //! astar free IN.kicad_pcb -o OUT.kicad_pcb [--pin REF.NUM[,REF.NUM]] [--reach MM] [astar route's flags]
 //! ```
 //!
-//! 1. The board is routed as it stands, and what that joins is kept. The pads it leaves unjoined are the
+//! 1. The board is routed as it stands, the once (`Cfg::once`), and what that joins is kept. The pads it leaves unjoined are the
 //!    pads to free (`--pin` names them instead, and nothing is routed first).
 //! 2. Round each such pad the copper within a reach is lifted, whichever net's it is and whoever laid
 //!    it (`scoot::lift_window`: a track is cut where it crosses the reach and its stump stays; a tap's
@@ -12,8 +12,9 @@
 //! 3. That patch is routed again: the nets that lost copper and the pads' own nets find their ways
 //!    together, by the route's own negotiation. No other net gets copper, and nothing outside the reach
 //!    has changed.
-//! 4. A pad still open gets a reach a millimetre longer, up to `--reach` (3); a pad the new copper shut
-//!    in starts at one. The board with the fewest pads open is the one written; when lifting joined no
+//! 4. The first reach is 2 mm. A pad still open gets a millimetre more, up to `--reach` (3). A pad open
+//!    that was not freed: where its net lost copper to a pad that was, that one reaches further (the net
+//!    is open there, not at the far pad the route names); a pad the new copper shut in starts at 2. The board with the fewest pads open is the one written; when lifting joined no
 //!    more than the board as routed, that board is.
 //! 5. A pad still open with 3 mm lifted round it wants room, not a route: its place is printed for
 //!    `astar scoot`.
@@ -89,6 +90,14 @@ fn laid(rd: &Read, routed: &Routed, seed: u64) -> Result<String, String> {
 /// not be taken, 4 astar's own check found fault with what it wrote.
 pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
     let far = ask.reach.unwrap_or(3.0).max(1.0);
+    // (the first lift is 2 mm: on the audio board 1 mm freed no pad, and a round that frees none is the dear one)
+    let near = far.min(2.0);
+    let t0 = std::time::Instant::now();
+    let tick = |what: &str| {
+        if cfg.verbose {
+            eprintln!("astar: free: {:7.2} s: {}", t0.elapsed().as_secs_f64(), what);
+        }
+    };
     let rd_in = match read(run.board) {
         Ok(rd) => rd,
         Err(e) => return fail(&e.to_string()),
@@ -100,7 +109,9 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
 
     // what hung loose on the board as it came is the board's own, and no trim takes it
     let all_nets: Vec<String> = sc_in.nets.iter().map(|n| n.name.clone()).collect();
+    tick("the board read");
     let spare = super::scoot::loose_ends(&rd_in, &sc_in, &all_nets);
+    tick("its loose ends taken");
     // a part moved first: tracks stay where they were, and its pads are freed at both places
     let mut pins = ask.pins.clone();
     let mut was: Vec<(String, (f64, f64))> = Vec::new();
@@ -136,13 +147,17 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
     // the base: the board as routed (what that joins is kept), or as it came when the pads are named
     let mut reach: BTreeMap<usize, f64> = BTreeMap::new();
     let (base_text, was_open): (String, usize) = if pins.is_empty() {
-        let routed = match crate::route(sc_in.clone(), cfg) {
+        // (routed the once: what it leaves open is lifted round, and the board is routed whole at the end)
+        let mut first = cfg.clone();
+        first.once = true;
+        let routed = match crate::route(sc_in.clone(), &first) {
             Ok(r) => r,
             Err(e) => return fail(&format!("{}: {}", run.board, e)),
         };
+        tick("the board routed");
         let open = open_pads(&routed);
         eprintln!("astar: free: the board as routed leaves {} pad(s) open{}", open.len(), if open.is_empty() { String::new() } else { format!(": {}", open.iter().map(|&p| pad_name(&sc_in, p)).collect::<Vec<_>>().join(" ")) });
-        reach.extend(open.iter().map(|&p| (p, 1.0)));
+        reach.extend(open.iter().map(|&p| (p, near)));
         match laid(&rd_in, &routed, run.seed) {
             Ok(t) => (t, open.len()),
             Err(e) => return fail(&format!("free: {}", e)),
@@ -151,7 +166,7 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
         for name in &pins {
             match (0..sc_in.pads.len()).find(|&p| pad_name(&sc_in, p) == *name) {
                 Some(p) => {
-                    reach.insert(p, 1.0);
+                    reach.insert(p, near);
                 }
                 None => return fail(&format!("free: the board has no pad {}", name)),
             }
@@ -163,80 +178,128 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
         Ok(x) => x,
         Err(e) => return fail(&format!("free: the board as routed: {}", e)),
     };
+    tick("the base laid and read");
     let at = |p: usize| (sc0.pads[p].x, sc0.pads[p].y);
     let was: Vec<(usize, (f64, f64))> = was.iter().filter_map(|(n, old)| (0..sc0.pads.len()).find(|&p| pad_name(&sc0, p) == *n).map(|p| (p, *old))).collect();
 
     struct Round {
-        text: String,
+        rd: Read,
+        sc: Scene,
+        routed: Routed,
+        nets: Vec<String>,
         open: Vec<usize>,
         reach: BTreeMap<usize, f64>,
-        lines: Vec<String>,
-        faults: usize,
-        pours: bool,
     }
+    // the places a pad is freed at: where it is, and where it was when its part moved
+    let places = |p: usize, r: f64| -> Vec<((f64, f64), f64)> { std::iter::once((at(p), r)).chain(was.iter().filter(|(q, _)| *q == p).map(|(_, old)| (*old, r))).collect() };
     let mut best: Option<Round> = None;
     let mut tried: BTreeMap<usize, f64> = BTreeMap::new();
+    // (a round whose pads can reach further is routed the once: what stays open is lifted wider, which
+    // is this command's own answer to it; at the full reach the route tries all it knows)
+    let mut all = false;
     for _ in 0..12 {
         if reach.is_empty() {
             break;
         }
-        let mut windows: Vec<((f64, f64), f64)> = reach.iter().map(|(&p, &r)| (at(p), r)).collect();
-        windows.extend(was.iter().filter_map(|(p, old)| reach.get(p).map(|&r| (*old, r))));
+        let windows: Vec<((f64, f64), f64)> = reach.iter().flat_map(|(&p, &r)| places(p, r)).collect();
         let lifted = match super::scoot::lift_window(&rd0, &sc0, &windows) {
             Ok(l) => l,
             Err(e) => return fail(&format!("free: {}", e)),
         };
+        tick("lifted");
         let (rd, sc) = match reread(lifted.text, run.board) {
             Ok(x) => x,
             Err(e) => return fail(&format!("free: the board as lifted: {}", e)),
         };
+        tick("the lifted board read");
         // only the patch is routed: the nets that lost copper and the nets of the pads to free
+        // (whatever nets the run was asked for: a net that lost copper is laid again)
         let mut patch = cfg.clone();
-        if patch.nets.is_empty() {
-            let mut names: Vec<String> = lifted.nets.iter().cloned().chain(reach.keys().map(|&p| sc0.nets[sc0.pads[p].net as usize].name.clone())).collect();
-            names.sort();
-            names.dedup();
-            patch.nets = names;
-        }
+        let mut names: Vec<String> = lifted.nets.iter().cloned().chain(reach.keys().map(|&p| sc0.nets[sc0.pads[p].net as usize].name.clone())).collect();
+        names.sort();
+        names.dedup();
+        patch.nets = names;
+        patch.except = Vec::new();
+        patch.once = !all;
         let routed = match crate::route(sc.clone(), &patch) {
             Ok(r) => r,
             Err(e) => return fail(&format!("free: the board as lifted: {}", e)),
         };
+        tick("the patch routed");
         for (&p, &r) in &reach {
             let t = tried.entry(p).or_insert(0.0);
             *t = t.max(r);
         }
         let open = open_pads(&routed);
         eprintln!("astar: free: {} pad(s) freed, {:.0} mm at most: {} pieces of track and {} vias of {} nets lifted and laid again: {} pad(s) open", reach.len(), reach.values().cloned().fold(0.0, f64::max), lifted.tracks, lifted.vias, lifted.nets.len(), open.len());
-        // a pad still open reaches further; a pad newly shut in starts
+        // a pad still open reaches further. A pad open that was not freed: where its net lost copper
+        // to a pad that was, the net is open there and not at this pad, and that one reaches further;
+        // a pad the new copper shut in starts
         let mut next = reach.clone();
         for &p in &open {
-            let r = next.entry(p).or_insert(0.0);
-            *r = (*r + 1.0).min(far);
+            if let Some(r) = next.get_mut(&p) {
+                *r = (reach[&p] + 1.0).min(far);
+                continue;
+            }
+            let net = &sc0.nets[sc0.pads[p].net as usize].name;
+            let mut lost = false;
+            if lifted.nets.contains(net) {
+                for (&q, &r) in &reach {
+                    if super::scoot::lift_window(&rd0, &sc0, &places(q, r)).map_or(false, |l| l.nets.contains(net)) {
+                        lost = true;
+                        *next.get_mut(&q).unwrap() = (r + 1.0).min(far);
+                    }
+                }
+            }
+            if !lost {
+                next.insert(p, near);
+            }
         }
         let grew = next != reach;
         if best.as_ref().map_or(open.len() < was_open || !ask.pins.is_empty(), |b| open.len() < b.open.len()) {
-            let plan = routed.plan();
-            let (said, faults) = crate::check::of_run(&rd.scene, &sc, &plan);
-            // what the route did not come back to is a tail by KiCad's count, and goes; what hung loose
-            // on the board as it came stays
-            let text = laid(&rd, &routed, run.seed).and_then(|t| reread(t, run.board)).and_then(|(rd2, sc2)| super::scoot::trim_tails(&rd2, &sc2, &patch.nets, &spare));
+            best = Some(Round { rd, sc, routed, nets: patch.nets.clone(), open: open.clone(), reach: reach.clone() });
+        }
+        if open.is_empty() {
+            break;
+        }
+        if !grew {
+            if all {
+                break;
+            }
+            all = true;
+            continue;
+        }
+        reach = next;
+    }
+    // the round kept is checked, laid and trimmed: what the route did not come back to is a tail by
+    // KiCad's count, and goes; what hung loose on the board as it came stays
+    struct Kept {
+        text: String,
+        open: Vec<usize>,
+        reach: BTreeMap<usize, f64>,
+        lines: Vec<String>,
+        faults: usize,
+        pours: bool,
+        nets: Vec<String>,
+    }
+    let best: Option<Kept> = match best {
+        None => None,
+        Some(b) => {
+            let (said, faults) = crate::check::of_run(&b.rd.scene, &b.sc, &b.routed.plan());
+            let text = laid(&b.rd, &b.routed, run.seed).and_then(|t| reread(t, run.board)).and_then(|(rd2, sc2)| super::scoot::trim_tails(&rd2, &sc2, &b.nets, &spare));
             let (text, trimmed) = match text {
                 Ok(t) => (t.text, (t.tracks, t.vias)),
                 Err(e) => return fail(&format!("free: {}", e)),
             };
-            let mut lines = routed.lines(cfg.verbose);
+            tick("checked, laid, trimmed");
+            let mut lines = b.routed.lines(cfg.verbose);
             lines.extend(said);
             if trimmed.0 + trimmed.1 > 0 {
                 lines.push(format!("astar: free: {} pieces of track and {} vias the new copper did not come back to are taken off", trimmed.0, trimmed.1));
             }
-            best = Some(Round { text, open: open.clone(), reach: reach.clone(), lines, faults, pours: sc.copper.zones.iter().any(|z| z.net != 0 && z.outline.len() >= 3) });
+            Some(Kept { text, open: b.open, reach: b.reach, lines, faults, pours: b.sc.copper.zones.iter().any(|z| z.net != 0 && z.outline.len() >= 3), nets: b.nets })
         }
-        if open.is_empty() || !grew {
-            break;
-        }
-        reach = next;
-    }
+    };
 
     let (text, open, faults) = match &best {
         Some(b) => {
@@ -272,11 +335,17 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
             (base_text, reach.keys().copied().collect(), 0)
         }
     };
+    tick("the pads' lines said");
     // the whole board routed once more as it now stands: a patch is routed with the other nets left out,
     // and what the board as a whole still wants (a piece left apart, a drop to a plane) is laid here
     let (text, open, faults) = if best.is_some() {
         let done = reread(text, run.board).and_then(|(rd, sc)| {
-            let routed = crate::route(sc.clone(), cfg).map_err(|e| e.to_string())?;
+            // (a run asked for some nets only still answers for the nets it lifted)
+            let mut whole = cfg.clone();
+            if !whole.nets.is_empty() {
+                whole.nets.extend(best.as_ref().map_or(Vec::new(), |b| b.nets.clone()));
+            }
+            let routed = crate::route(sc.clone(), &whole).map_err(|e| e.to_string())?;
             let (said, found) = crate::check::of_run(&rd.scene, &sc, &routed.plan());
             let text = laid(&rd, &routed, run.seed)?;
             Ok((text, open_pads(&routed), found, routed.lines(false), said))
@@ -293,6 +362,7 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
     } else {
         (text, open, faults)
     };
+    tick("the whole board routed once more");
     // a part that moved must stand clear of what could not be lifted: another part's pad, copper kept
     if let Some((name, _)) = &ask.moved {
         let near = match reread(text.clone(), run.board) {

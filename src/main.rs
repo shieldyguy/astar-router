@@ -39,8 +39,8 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                                                cut. Nothing else changes. No way, or what moved stands too near
                                                                what stays: the lines say what, and OUT is not written: exit 1
        astar free IN.kicad_pcb -o OUT.kicad_pcb [--pin REF.NUM[,...]] [--move REF --by DX,DY] [--reach MM] [astar route's flags]
-                                                               the pads the route leaves shut in, freed: the copper within 1 mm of
-                                                               each (then 2, then 3) lifted, whichever net's, and that patch routed
+                                                               the pads the route leaves shut in, freed: the copper within 2 mm of
+                                                               each (then 3) lifted, whichever net's, and that patch routed
                                                                again with the pad's net in it; what was lifted is said, a line a pad
        astar ties IN.kicad_pcb [--taps PIN=PAD[,...]]          the ties of the board (astar --passes), one a line: PAD PAD NET into|beside,
                                                                whatever copper the board has

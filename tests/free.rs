@@ -44,7 +44,7 @@ fn a_named_pad_has_the_copper_round_it_lifted_and_laid_again() {
     let out = dir.join("out.kicad_pcb").to_str().unwrap().to_string();
     let (code, said) = astar(&["free", &board, "-o", &out, "--pin", "C1.1"]);
     assert_eq!(code, Some(0), "{}", said);
-    assert!(said.contains("astar: free: 1 pad(s) freed, 1 mm at most:"), "{}", said);
+    assert!(said.contains("astar: free: 1 pad(s) freed, 2 mm at most:"), "{}", said);
     assert!(said.contains("astar: free: C1.1 ("), "{}", said);
     assert!(said.contains("astar: free: 1 pad(s) were open, 0 are"), "{}", said);
     assert_ne!(std::fs::read(&board).unwrap(), std::fs::read(&out).unwrap());
