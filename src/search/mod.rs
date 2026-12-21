@@ -138,6 +138,9 @@ pub struct Query<'a> {
     /// a stub may stand in a pin's front (`cost::Front`) where it is no wider than the pin: asked only
     /// when the board leaves the net no way without it (`Router::solve`)
     pub front_neck: bool,
+    /// the net is wider than the board's own track: the fronts bar it (`cost::Front`). A net at the
+    /// board's width is what a pin is left with, and no front bars it
+    pub front_bar: bool,
 }
 
 pub enum Outcome {
@@ -337,7 +340,7 @@ impl Search {
         // the fronts this search may stand in: those of the pads it starts on (here) or ends on (asked
         // when a step first comes to one). 0: not asked yet, 1: open, 2: shut
         let mut front_open = vec![0u8; c.fronts.len()];
-        if !c.fronts.is_empty() {
+        if q.front_bar && !c.fronts.is_empty() {
             for &(l, y, x, _) in q.sources {
                 let i = ((l as usize * f.h + y as usize) * f.w + x as usize) as u32;
                 let k = c.front_home.partition_point(|e| e.0 < i);
@@ -529,7 +532,7 @@ impl Search {
                     }
                     // a track wider than a fine-pitch pad does not stand in front of that pad's end, unless
                     // it starts or ends on that pad (`cost::Front`)
-                    if c.in_front.get(ci >> 6).map_or(false, |w| w & (1 << (ci & 63)) != 0) {
+                    if q.front_bar && c.in_front.get(ci >> 6).map_or(false, |w| w & (1 << (ci & 63)) != 0) {
                         // (at the net's own width, in a stub too: a neck is not a way along the row. The
                         // middle of the front of a pad the search starts or ends on is that pin's way
                         // out, and open whatever the pins beside it are)
@@ -537,7 +540,7 @@ impl Search {
                         for k in c.fronts_at(ci, to.0, to.1, if narrow && q.front_neck { q.half } else { q.half_nom }) {
                             let k = k as usize;
                             if front_open[k] == 0 {
-                                let ends = c.fronts[k].home.iter().any(|&i| (self.tmark[i as usize >> 6] | self.dmark[i as usize >> 6]) & (1 << (i & 63)) != 0);
+                                let ends = c.fronts[k].stands.contains(&net) || c.fronts[k].home.iter().any(|&i| (self.tmark[i as usize >> 6] | self.dmark[i as usize >> 6]) & (1 << (i & 63)) != 0);
                                 front_open[k] = if ends { 1 } else { 2 };
                             }
                             if front_open[k] == 2 {

@@ -71,6 +71,9 @@ pub struct Front {
     /// the nodes (field index) a track that starts or ends on the pad stands on: the pad's copper and
     /// its access nodes
     pub home: Vec<u32>,
+    /// the nets whose copper the board came with already stands in the front: the bar does not undo
+    /// what is there, and such a net goes on from it
+    pub stands: Vec<u16>,
 }
 
 impl Front {
@@ -334,6 +337,7 @@ mod tests {
             via_steps: r.via_steps,
             max_pops: u64::MAX,
             front_neck: false,
+            front_bar: false,
         };
         let out = r.search.run(&r.f, &r.costs, &r.wear, &r.kinds[0].ok, &[], &q);
         r.search.clear_targets();

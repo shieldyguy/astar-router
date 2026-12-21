@@ -418,7 +418,7 @@ impl Router {
             own.sort_unstable();
             own.dedup();
             home.extend(own.iter().map(|&i| (i, k)));
-            fronts.push(crate::search::Front { end, out, half: half_short, depth, home: own });
+            fronts.push(crate::search::Front { end, out, half: half_short, depth, home: own, stands: Vec::new() });
         }
         at.sort_unstable();
         home.sort_unstable();
@@ -431,5 +431,21 @@ impl Router {
         self.costs.front_at = at;
         self.costs.front_home = home;
         self.costs.in_front = bits;
+        // copper the board came with that stands in a front already: its net goes on from it
+        let mut stands: Vec<(u32, u16)> = Vec::new();
+        for isle in self.old.isles.iter().filter(|i| i.copper) {
+            let half = self.sc.nets[isle.net as usize].width / 2.0;
+            for &(l, y, x) in &isle.nodes {
+                let i = self.f.idx(l as usize, y as usize, x as usize);
+                if self.costs.in_front.get(i >> 6).map_or(false, |w| w & (1 << (i & 63)) != 0) {
+                    stands.extend(self.costs.fronts_at(i, self.f.wx(x as usize), self.f.wy(y as usize), half).map(|k| (k, isle.net)));
+                }
+            }
+        }
+        stands.sort_unstable();
+        stands.dedup();
+        for (k, net) in stands {
+            self.costs.fronts[k as usize].stands.push(net);
+        }
     }
 }

@@ -27,6 +27,15 @@ impl Router {
             if keep.map_or(false, |q| q.off(l, self.f.wx(nx as usize), self.f.wy(ny as usize))) {
                 return None;
             }
+            // (pulled tight, a track stands in no pin's front the found path was not in: `search::Front`)
+            let i = self.f.idx(l, ny as usize, nx as usize);
+            if self.costs.in_front.get(i >> 6).map_or(false, |w| w & (1 << (i & 63)) != 0) {
+                if let Some(open) = self.front_path.borrow().as_ref() {
+                    if self.costs.fronts_at(i, self.f.wx(nx as usize), self.f.wy(ny as usize), self.sc.nets[net as usize].width / 2.0).any(|k| !open.contains(&k)) {
+                        return None;
+                    }
+                }
+            }
             let c = &self.f.cells[self.f.idx(l, ny as usize, nx as usize)];
             let d = sdist(c, net).min(ddist(c, net));
             let p = &self.f.cells[self.f.idx(l, (ny - dy) as usize, (nx - dx) as usize)];
@@ -44,6 +53,26 @@ impl Router {
     /// path; this is what makes it a drawn one. Ends, vias and the length (never longer) are kept.
     pub(crate) fn smooth(&self, net: u16, path: &[(u8, u16, u16)]) -> Vec<(u8, u16, u16)> {
         let h = self.held(net);
+        let mut open: Vec<u32> = Vec::new();
+        if !self.costs.fronts.is_empty() && self.sc.nets[net as usize].width > self.sc.rules.track + 1e-9 {
+            let half = self.sc.nets[net as usize].width / 2.0;
+            for &(l, y, x) in path {
+                let i = self.f.idx(l as usize, y as usize, x as usize);
+                if self.costs.in_front.get(i >> 6).map_or(false, |w| w & (1 << (i & 63)) != 0) {
+                    open.extend(self.costs.fronts_at(i, self.f.wx(x as usize), self.f.wy(y as usize), half));
+                }
+            }
+            open.sort_unstable();
+            open.dedup();
+        }
+        *self.front_path.borrow_mut() = (self.sc.nets[net as usize].width > self.sc.rules.track + 1e-9).then_some(open);
+        let out = self.smooth_in(net, path, &h);
+        *self.front_path.borrow_mut() = None;
+        out
+    }
+
+    fn smooth_in(&self, net: u16, path: &[(u8, u16, u16)], h: &Held) -> Vec<(u8, u16, u16)> {
+        let h = h.clone();
         let mut out: Vec<(u8, u16, u16)> = Vec::with_capacity(path.len());
         let mut i = 0;
         while i < path.len() {
