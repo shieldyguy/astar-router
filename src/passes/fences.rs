@@ -78,6 +78,14 @@ impl Router {
                 let away = ux * (pad.x - pad.fx) + uy * (pad.y - pad.fy);
                 let sgn = if (away >= 0.0) == outward { 1.0 } else { -1.0 };
                 let lens: &[f64] = if outward { &[1.0, 0.6, 0.25] } else { &[0.25] };
+                // A pad whose copper is in its net's plane already (tied to a pad that is down,
+                // `passes::ties`) has no way out to keep: no fence is laid away from its part, so the pins
+                // beside it keep clear of the pad and not of a track that will never be drawn. A track of
+                // its net that ends on it stands on its outer end (below).
+                let down = self.sc.nets[net as usize].plane.map_or(false, |pl| self.old.of_pad.get(&pi).map_or(false, |&k| self.old.isles[k].layers & (1 << pl) != 0));
+                if outward && down {
+                    continue;
+                }
                 for (&w, &k) in widths.iter().flat_map(|w| lens.iter().map(move |k| (w, k))) {
                     let half = w / 2.0;
                     let ext = (self.cfg.fence_mm * k).max(1.5 * pitch);
@@ -110,7 +118,6 @@ impl Router {
                     // in its net's plane already (tied to a pad that is down, `passes::ties`) has none to
                     // keep: its fence is where a track of its net may stand on it, and it holds no lane and
                     // no mouth against the pins beside it. (A net with a pour: below, when every fence stands)
-                    let down = self.sc.nets[net as usize].plane.map_or(false, |pl| self.old.of_pad.get(&pi).map_or(false, |&k| self.old.isles[k].layers & (1 << pl) != 0));
                     if outward && !down {
                         lanes.push((net, if pad.back { self.f.nl - 1 } else { 0 }, g, (sgn * ux, sgn * uy), half));
                         lane_pad.push(pi);
