@@ -324,6 +324,7 @@ impl Router {
             hard: u64::MAX,
             cap: 2_000_000 + 4 * cells,
             shut: false,
+            down: false,
             what: if self.cfg.verbose { what } else { String::new() },
         };
         // (no way through another net's copper is taken: a guide lifts nothing)

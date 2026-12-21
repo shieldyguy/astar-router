@@ -112,6 +112,12 @@ pub struct Query<'a> {
     pub via_cost: u32,
     /// what a plane drop pays to end on a via or a pad its net already has, in place of a via of its own
     pub share_cost: u32,
+    /// when not 0, of a net with copper to go down into (`route::net`, a pour): what a via that lands in
+    /// that copper costs, in place of `via_cost`
+    pub fill_cost: u32,
+    /// when not 0: what it costs to end on a node marked dear (`Search::mark_dear`), copper the net has
+    /// already that is not what it goes down into: the price of sharing
+    pub dear_cost: u32,
     /// how many default track widths this net is wide: what it pays of a price by the width
     /// (`cost::Price::per_width`)
     pub toll_mul: u32,
@@ -161,6 +167,9 @@ pub struct Search {
     aside: Vec<Aside>,
     tmark: Vec<u64>,
     tlist: Vec<usize>,
+    /// goals that cost `Query::dear_cost` to end on
+    dmark: Vec<u64>,
+    dlist: Vec<usize>,
     pub pops: u64,
     pub searches: u64,
 }
@@ -183,6 +192,8 @@ impl Search {
             aside: Vec::new(),
             tmark: vec![0; (f.w * f.h * f.nl) / 64 + 1],
             tlist: Vec::new(),
+            dmark: vec![0; (f.w * f.h * f.nl) / 64 + 1],
+            dlist: Vec::new(),
             pops: 0,
             searches: 0,
         }
@@ -208,11 +219,25 @@ impl Search {
         self.tmark[i >> 6] & (1 << (i & 63)) != 0
     }
 
+    /// A goal that costs the price of sharing to end on (`Query::dear_cost`): copper the net has already,
+    /// where the net has other copper to go down into. With no such price in the query it is a goal like any.
+    pub fn mark_dear(&mut self, f: &Field, l: usize, y: usize, x: usize) {
+        let i = f.idx(l, y, x);
+        if self.dmark[i >> 6] & (1 << (i & 63)) == 0 {
+            self.dmark[i >> 6] |= 1 << (i & 63);
+            self.dlist.push(i);
+        }
+    }
+
     pub fn clear_targets(&mut self) {
         for &i in &self.tlist {
             self.tmark[i >> 6] = 0;
         }
         self.tlist.clear();
+        for &i in &self.dlist {
+            self.dmark[i >> 6] = 0;
+        }
+        self.dlist.clear();
     }
 
     #[inline(always)]
@@ -308,11 +333,19 @@ impl Search {
         let mut soft = q.soft;
         let mut pops = 0u64;
         let mut goal: Option<Entry> = None;
+        // the best end so far that has its price in it: a via down into the net's fill, an end on copper
+        // the net shares (the price, the node)
+        let mut best: Option<(u32, Entry)> = None;
         let mut capped = false;
         loop {
             let popped = self.queue.pop();
             // the first phase is over when it runs dry or has run long: the steps set aside come in
             if !soft && q.then_soft && (popped.is_none() || pops >= q.hard_pops) {
+                // (an end found without going through another net's copper is taken before any that would)
+                if let Some((_, be)) = best {
+                    goal = Some(be);
+                    break;
+                }
                 soft = true;
                 weight.set(q.weight256_soft);
                 let mut rest: Vec<Entry> = Vec::new();
@@ -371,8 +404,30 @@ impl Search {
                 None => {
                     let i = (l * f.h + y) * f.w + x;
                     if self.tmark[i >> 6] & (1 << (i & 63)) != 0 {
-                        goal = Some(e);
+                        goal = Some(match best {
+                            Some((t, be)) if t < e.g => be,
+                            _ => e,
+                        });
                         break;
+                    }
+                    if self.dmark[i >> 6] & (1 << (i & 63)) != 0 {
+                        // copper the net has already: an end at the price of sharing, and the search goes on
+                        // past it for what is cheaper with its price in
+                        if q.dear_cost == 0 {
+                            goal = Some(e);
+                            break;
+                        }
+                        let t = e.g.saturating_add(q.dear_cost);
+                        if best.map_or(true, |(bt, _)| t < bt) {
+                            best = Some((t, e));
+                        }
+                    }
+                    // (nothing still to come is cheaper than an end the search has, once a way costs as much)
+                    if let Some((t, be)) = best {
+                        if e.g >= t {
+                            goal = Some(be);
+                            break;
+                        }
                     }
                 }
             }
@@ -600,8 +655,12 @@ impl Search {
                 }
             }
             let vi = y * f.w + x;
+            // (for a plane drop a marked node is copper of the net that is down already: `passes::drops`)
             let own = q.own_vias.iter().any(|&(vx, vy)| vx as usize == x && vy as usize == y)
-                || (plane.is_some() && q.own_pads.iter().any(|&(pl, vx, vy)| pl as usize == l && vx as usize == x && vy as usize == y));
+                || (plane.is_some() && (q.own_pads.iter().any(|&(pl, vx, vy)| pl as usize == l && vx as usize == x && vy as usize == y) || {
+                    let i = (l * f.h + y) * f.w + x;
+                    self.tmark[i >> 6] & (1 << (i & 63)) != 0
+                }));
             if !own && since < q.via_steps {
                 continue;
             }
@@ -701,6 +760,11 @@ impl Search {
                         if l2 == l || shut || q.keep.map_or(false, |k| k.off(l2, f.wx(x), f.wy(y))) {
                             continue;
                         }
+                        // a via that lands in what the net goes down into (its pour's fill) is that copper's
+                        // own way in: it costs what a plane drop's via does, and it is an end
+                        let i2 = (l2 * f.h + y) * f.w + x;
+                        let lands = q.fill_cost != 0 && !own && self.tmark[i2 >> 6] & (1 << (i2 & 63)) != 0;
+                        let ng = if lands { e.g.saturating_add(q.fill_cost.saturating_add(pen)) } else { ng };
                         if put_aside {
                             self.aside.push(Aside { g: ng, x: x as u16, y: y as u16, l: l2 as u8, par, since: 0, how: FULL });
                             continue;
@@ -711,6 +775,12 @@ impl Search {
                             self.par[nb] = par;
                             self.since[nb] = 0;
                             self.how[nb] = FULL;
+                            if lands {
+                                if best.map_or(true, |(bt, _)| ng < bt) {
+                                    best = Some((ng, Entry { g: ng, x: x as u16, y: y as u16, l: l2 as u8 }));
+                                }
+                                continue;
+                            }
                             let ff = ng as u64 + heur(l2, x as i32, y as i32);
                             self.queue.push(ff, Entry { g: ng, x: x as u16, y: y as u16, l: l2 as u8 });
                         }
@@ -720,6 +790,8 @@ impl Search {
         }
         self.pops += pops;
 
+        // (the search ran dry or to its limit with an end in hand: that end is the way)
+        let goal = goal.or(best.map(|(_, e)| e));
         let Some(e) = goal else {
             return if capped { Outcome::Capped } else { Outcome::Exhausted };
         };

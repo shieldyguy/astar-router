@@ -20,6 +20,10 @@ pub(crate) struct Ask {
     pub(crate) cap: u64,
     /// the target cannot get out without lifting: let the search lift from its first step
     pub(crate) shut: bool,
+    /// the net has copper to go down into that its pads reach only by a via (a pour on a layer with no
+    /// tracks): a via that lands in it costs what a plane drop's does, and ending on a node marked dear
+    /// (`Search::mark_dear`), other copper the net has, costs what sharing does
+    pub(crate) down: bool,
     pub(crate) what: String,
 }
 
@@ -90,6 +94,8 @@ impl Router {
             flat: insist,
             via_cost: (ask.via_mm * 1000.0) as u32,
             share_cost: (self.cfg.share_mm * 1000.0) as u32,
+            fill_cost: if ask.down { ((self.cfg.plane_via_mm * 1000.0) as u32).max(1) } else { 0 },
+            dear_cost: if ask.down { ((self.cfg.share_mm * 1000.0) as u32).max(1) } else { 0 },
             toll_mul: ((self.sc.nets[net as usize].width / self.sc.rules.track).round() as u32).clamp(1, 8),
             weight256: (self.cfg.weight * 256.0).round() as u64,
             weight256_soft: (self.cfg.weight_soft * 256.0).round() as u64,
@@ -216,7 +222,7 @@ mod tests {
                 r.search.mark_target(&r.f, l, a.y as usize, a.x as usize);
             }
         }
-        Ask { net: r.sc.pads[from].net, sources, tbox: (0, 0, 0, 0), tlayers: 1, plane_goal: None, own_vias: vec![], own_pads: vec![], via_mm: 1.0, rip_mm: 1.0, hard: 100, cap: 100, shut: false, what: String::new() }
+        Ask { net: r.sc.pads[from].net, sources, tbox: (0, 0, 0, 0), tlayers: 1, plane_goal: None, own_vias: vec![], own_pads: vec![], via_mm: 1.0, rip_mm: 1.0, hard: 100, cap: 100, shut: false, down: false, what: String::new() }
     }
 
     #[test]

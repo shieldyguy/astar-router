@@ -268,6 +268,8 @@ mod tests {
             flat: true,
             via_cost: 5000,
             share_cost: 0,
+            fill_cost: 0,
+            dear_cost: 0,
             toll_mul: 3,
             weight256: 256,
             weight256_soft: 256,

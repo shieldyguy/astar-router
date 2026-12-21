@@ -3,7 +3,9 @@
 use crate::field::{ddist, sdist};
 use crate::geom::{hypot, Shape};
 use super::{Pass, Step};
-use crate::route::{Ask, Job, JobKind, Router};
+use crate::route::{Ask, Job, JobKind, Node, Router};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 pub const PASS: Pass = Pass {
     name: "drops",
@@ -20,6 +22,19 @@ fn plan(r: &mut Router) {
     for ni in 1..r.sc.nets.len() {
         if !r.sc.nets[ni].wanted() || r.sc.nets[ni].plane.is_none() {
             continue;
+        }
+        // a via the board came with that goes through the plane's layer is in the plane, as a
+        // through-hole pad is: a drop may end on it, and lays no via of its own there
+        let (pl, nl) = (r.sc.nets[ni].plane.unwrap(), r.sc.layers.len());
+        for k in 0..r.sc.copper.vias.len() {
+            let v = &r.sc.copper.vias[k];
+            if v.net as usize != ni || !v.span.map_or(true, |(a, z)| (a.min(z)..=a.max(z)).contains(&pl)) || pl >= nl {
+                continue;
+            }
+            let (x, y) = r.f.node_near(v.x, v.y);
+            if hypot(r.f.wx(x) - v.x, r.f.wy(y) - v.y) <= r.f.pitch && !r.net_tht[ni].contains(&(x as u16, y as u16)) {
+                r.net_tht[ni].push((x as u16, y as u16));
+            }
         }
         for k in 0..r.sc.nets[ni].pads.len() {
             let p = r.sc.nets[ni].pads[k];
@@ -53,8 +68,53 @@ impl Router {
         self.old.of_pad.get(&p).map_or(false, |&k| self.old.isles[k].layers & (1 << pl) != 0)
     }
 
-    /// One surface pad of a plane net down into its plane: a short track and a via, or a track to a via,
-    /// a through-hole pad or a surface pad of its net that is in the plane already.
+    /// The copper of a plane net that is down already by what the board came with: the surface pads of
+    /// its islands of old copper that reach the plane's layer (an exposed pad on its vias, the pins tied
+    /// into it, a pad on a via laid first), by the nodes a track of the net may end on in each. A pad
+    /// that holds a via (an exposed pad, a tab) joins whatever touches it and is entered anywhere on its
+    /// rim; a pin where a track starts from it. Such a conductor is the plane for the rest of its net:
+    /// what reaches it is down.
+    pub(crate) fn down_nodes(&mut self, net: u16) -> Rc<HashMap<Node, usize>> {
+        if let Some(d) = self.down.get(&net) {
+            return d.clone();
+        }
+        let mut out: HashMap<Node, usize> = HashMap::new();
+        if let Some(pl) = self.sc.nets[net as usize].plane {
+            let t = self.t_min(net);
+            let rim = 1.5 * self.f.pitch;
+            for isle in self.old.isles.iter().filter(|i| i.net == net && i.layers & (1 << pl) != 0) {
+                for &q in isle.pads.iter().filter(|&&q| !self.sc.pads[q].tht && !self.old.tapped.contains(&q)) {
+                    let pad = &self.sc.pads[q];
+                    let l = if pad.back { self.f.nl - 1 } else { 0 };
+                    if self.holds_via(q) {
+                        let (bx0, by0, bx1, by1) = pad.shape.bbox();
+                        let ((x0, y0), (x1, y1)) = (self.f.node_near(bx0, by0), self.f.node_near(bx1, by1));
+                        for y in y0.max(1)..=y1.min(self.f.h - 2) {
+                            for x in x0.max(1)..=x1.min(self.f.w - 2) {
+                                let (px, py) = (self.f.wx(x), self.f.wy(y));
+                                if pad.shape.dist(px, py) > 0.0 || pad.shape.depth(px, py) > rim || sdist(&self.f.cells[self.f.idx(l, y, x)], net) < t {
+                                    continue;
+                                }
+                                out.entry((l as u8, y as u16, x as u16)).or_insert(q);
+                            }
+                        }
+                    } else {
+                        for a in &self.acc[q] {
+                            out.entry((l as u8, a.y, a.x)).or_insert(q);
+                        }
+                    }
+                }
+            }
+        }
+        let out = Rc::new(out);
+        self.down.insert(net, out.clone());
+        out
+    }
+
+    /// One conductor of a plane net down into its plane: a short track and a via, or a track to a via,
+    /// a through-hole pad or a surface pad of its net that is in the plane already. The conductor is
+    /// the pad, or the pad with every pad copper joins it to already (a tie, a track the board came
+    /// with: its island of old copper): it goes down once, from the best place on it.
     pub(crate) fn route_drop(&mut self, j: usize) {
         let net = self.jobs[j].net;
         let p = self.jobs[j].pad.unwrap();
@@ -80,9 +140,16 @@ impl Router {
         }
         let mut sources = Vec::new();
         self.pad_sources(p, &mut sources);
-        // (else it goes down itself, from the pad or from anywhere on that old copper)
+        // (else it goes down itself, from the pad, from anywhere on that old copper, or from another pad
+        // of it: the conductor is left where that is best, not where its first pad is. A pad that cannot
+        // be left on its layer, an exposed pad in its ring of pins, is no place to leave from)
+        let mut mates: Vec<usize> = Vec::new();
         if let Some(k) = isle {
             sources.extend(self.old.isles[k].nodes.iter().map(|&(l, y, x)| (l, y, x, 0)));
+            mates = self.old.isles[k].pads.iter().copied().filter(|&q| q != p && !self.sc.pads[q].tht && !self.old.tapped.contains(&q) && !self.ringed(q)).collect();
+            for &q in &mates {
+                self.pad_sources(q, &mut sources);
+            }
         }
         if sources.is_empty() {
             self.jobs[j].open = vec![p];
@@ -123,9 +190,18 @@ impl Router {
             hard: 20_000,
             cap: 200_000,
             shut: false,
+            down: false,
             what: if self.cfg.verbose { format!("drop {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[p].ref_, self.sc.pads[p].num) } else { String::new() },
         };
-        let Some((path, may_clash)) = self.solve(&ask) else {
+        // copper of the net that is down already by what the board came with is the plane too: a drop
+        // that reaches it is down, at the price of sharing (`down_nodes`)
+        let down = self.down_nodes(net);
+        for &(l, y, x) in down.keys() {
+            self.search.mark_target(&self.f, l as usize, y as usize, x as usize);
+        }
+        let found = self.solve(&ask);
+        self.search.clear_targets();
+        let Some((path, may_clash)) = found else {
             // a big pad that cannot be left (an exposed pad inside its ring of pins) takes its via itself
             // (a drop the board itself leaves no way is not open for want of room: `Job::walled`)
             let no_way = self.no_way;
@@ -153,13 +229,18 @@ impl Router {
             if let Some(k) = ask.own_pads.iter().position(|&(l, x, y)| l == end.0 && x == end.2 && y == end.1) {
                 to_pad = Some(own_pad_ids[k]);
                 leans_on = self.drop_of.get(&own_pad_ids[k]).copied();
+            } else if let Some(&q) = down.get(&end) {
+                // (on a pad that the board's own copper takes down: nothing of this run to lean on)
+                to_pad = Some(q);
             } else {
                 leans_on = self.via_owner.get(&(net, end.2, end.1)).copied();
             }
         }
-        // (a path that left from old copper starts there, not at the pad)
-        let at_pad = self.pad_layers(p).contains(&(path[0].0 as usize)) && self.access_at(p, path[0].2, path[0].1).is_some();
-        self.commit(j, &path, if at_pad { Some(p) } else { None }, to_pad);
+        // (a path that left from old copper starts there, not at the pad; one that left from another pad
+        // of the conductor starts at that pad)
+        let starts_at = |q: usize| self.pad_layers(q).contains(&(path[0].0 as usize)) && self.access_at(q, path[0].2, path[0].1).is_some();
+        let from = if starts_at(p) { Some(p) } else { mates.iter().copied().find(|&q| starts_at(q)) };
+        self.commit(j, &path, from, to_pad);
         self.jobs[j].rough |= as_found;
         // a drop that ends on another drop's copper stands or falls with it
         if let Some(o) = leans_on {

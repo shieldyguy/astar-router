@@ -176,6 +176,7 @@ impl Router {
             hard: 20_000,
             cap: 20_000,
             shut: false,
+            down: false,
             what: if self.cfg.verbose { format!("near {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[b].ref_, self.sc.pads[b].num) } else { String::new() },
         };
         let found = self.solve(&ask);
@@ -251,6 +252,12 @@ impl Router {
         }
         let dist = |a: usize, b: usize, sc: &Scene| hypot(sc.pads[pads[a]].x - sc.pads[pads[b]].x, sc.pads[pads[a]].y - sc.pads[pads[b]].y);
         let pour = self.pour(net);
+        // A pour on a layer that takes no track (`Cfg::closed`) is gone down to as a plane is: each
+        // conductor of the net, a pad or pads that copper joins already, by a via of its own into the
+        // fill, at a plane drop's price, and onto other copper of the net only at the price of sharing
+        // (`Cfg::share_mm`): where that is nearer than the room for its own via. Else a via costs 5 mm
+        // and an end on a neighbour nothing, and the pads of a rail are wired to each other in a row
+        let priced = pour.is_some() && self.sc.copper.zones.iter().any(|z| z.net == net && self.cfg.closed.contains(&self.sc.layers[z.layer]));
         // With a pour the tree starts in the pour: in its largest piece (with the pieces and the pads
         // that piece is joined to). A pour is copper to go down into, as a plane is: every pad then
         // reaches it the shortest way it can, and none is first wired to another pad through it.
@@ -565,7 +572,11 @@ impl Router {
                 }
             }
             for &(l, y, x) in &g.tree {
-                self.search.mark_target(&self.f, l as usize, y as usize, x as usize);
+                if priced {
+                    self.search.mark_dear(&self.f, l as usize, y as usize, x as usize);
+                } else {
+                    self.search.mark_target(&self.f, l as usize, y as usize, x as usize);
+                }
                 let (dx, dy) = (x as i64 - ux as i64, y as i64 - uy as i64);
                 let d = dx * dx + dy * dy;
                 if d < best {
@@ -590,6 +601,7 @@ impl Router {
                 hard: 30_000 + (self.f.w * self.f.h) as u64 / 40,
                 cap: 400_000 + (self.f.w * self.f.h) as u64 / 4,
                 shut: false,
+                down: priced,
                 what: match next {
                     _ if !self.cfg.verbose => String::new(),
                     Some(u) => format!("net {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[pads[u]].ref_, self.sc.pads[pads[u]].num),
