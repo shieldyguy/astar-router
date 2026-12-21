@@ -64,6 +64,11 @@ impl Router {
     /// another's copper, with such clashes dearer each round and dearer still where nets have clashed
     /// before, until none is left. Which of two nets gives way is settled by price: the one with the
     /// cheaper way round.
+    ///
+    /// The history: every node where a net stands in another's copper costs every search one more
+    /// present price for each round a net has stood so there (`wear`), at the day's price and at the
+    /// first day's alike, so a place two nets keep clashing over grows dearer than the settled copper
+    /// that hems it in, and one of them goes through that copper instead, which is then routed again.
     pub fn run(&mut self) {
         let t = Instant::now();
         let n = self.jobs.len();
@@ -281,24 +286,37 @@ impl Router {
         let h = self.held(net);
         let narrow = self.narrow_nodes(net, path);
         let mut hit: Vec<(u32, u16)> = Vec::new();
+        // (what stands at one node: every node of the path that is in another net's copper is a clash
+        // cell, and wears, not only the first node to meet each net: the whole of a place two nets keep
+        // clashing over grows dear, and the settled copper beside it, which has no wear, is then the
+        // cheaper to go through, so it is lifted and laid again in its turn)
+        let mut here: Vec<(u32, u16)> = Vec::new();
+        let merge = |hit: &mut Vec<(u32, u16)>, here: &mut Vec<(u32, u16)>| {
+            for h in here.drain(..) {
+                if !hit.contains(&h) {
+                    hit.push(h);
+                }
+            }
+        };
         for (i, &(l, y, x)) in path.iter().enumerate() {
             let (l, y, x) = (l as usize, y as usize, x as usize);
             let is_via = (i > 0 && path[i - 1].0 as usize != l) || (i + 1 < path.len() && path[i + 1].0 as usize != l);
             if is_via && !self.net_vias[net as usize].contains(&(x as u16, y as u16)) && !self.net_tht[net as usize].contains(&(x as u16, y as u16)) {
                 // (another net's via whose hole is too near, though its copper is not)
                 if self.f.holes[y * self.f.w + x] != 0 {
-                    let before = hit.len();
-                    self.f.holes_near(y, x, net, &mut hit);
-                    if hit.len() > before {
+                    self.f.holes_near(y, x, net, &mut here);
+                    if !here.is_empty() {
                         self.jobs[j].clash_cells.push(self.f.idx(0, y, x));
                     }
+                    merge(&mut hit, &mut here);
                 }
                 let tv = if self.via_is_small(net, x, y) { self.t_via_s } else { self.t_via_of(net) };
                 for ll in 0..self.f.nl {
                     let ci = self.f.idx(ll, y, x);
                     if ddist(&self.f.cells[ci], net) < tv {
-                        self.f.foreign_near(ll, y, x, net, tv as f64 * TICK + 1e-6, &mut hit);
+                        self.f.foreign_near(ll, y, x, net, tv as f64 * TICK + 1e-6, &mut here);
                         self.jobs[j].clash_cells.push(ci);
+                        merge(&mut hit, &mut here);
                     }
                 }
             }
@@ -308,22 +326,22 @@ impl Router {
             let (t_min, half) = if h.wide && !narrow[i] { (h.t_nom, h.half_nom) } else { (h.t_min, h.half) };
             if self.costs.step[l][0] != 0 && ddist(&self.f.cells[ci], net) < t_min {
                 let at = (self.f.wx(x), self.f.wy(y));
-                let before = hit.len();
                 let mut pieces = 0;
                 for k in [i.wrapping_sub(1), i + 1] {
                     if let Some(&(l2, y2, x2)) = path.get(k) {
                         if l2 as usize == l {
                             pieces += 1;
-                            self.tight().routed_hits(&self.f, at, (self.f.wx(x2 as usize), self.f.wy(y2 as usize)), half, net, l, &mut hit);
+                            self.tight().routed_hits(&self.f, at, (self.f.wx(x2 as usize), self.f.wy(y2 as usize)), half, net, l, &mut here);
                         }
                     }
                 }
                 if pieces == 0 {
-                    self.tight().routed_hits(&self.f, at, at, half, net, l, &mut hit);
+                    self.tight().routed_hits(&self.f, at, at, half, net, l, &mut here);
                 }
-                if hit.len() > before {
+                if !here.is_empty() {
                     self.jobs[j].clash_cells.push(ci);
                 }
+                merge(&mut hit, &mut here);
             }
         }
         for (job, _) in hit {

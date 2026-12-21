@@ -323,7 +323,6 @@ mod tests {
             then_soft: false,
             hard_pops: u64::MAX,
             rip_cell: 1000,
-            flat: true,
             via_cost: 5000,
             share_cost: 0,
             fill_cost: 0,

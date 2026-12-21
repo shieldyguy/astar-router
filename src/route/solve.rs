@@ -31,7 +31,9 @@ impl Router {
     /// Find one connection: without touching other nets' copper if that can be found soon, else through
     /// it at a price (the clash is settled in the rounds that follow). A net that finds no way at the
     /// price of the day is laid at the first day's price: a net left out moves nobody, a net laid through
-    /// another makes the two of them settle it.
+    /// another makes the two of them settle it. At either price a node costs more for every round nets
+    /// have clashed on it (`Router::wear`), so a net that insists goes through the copper beside a place
+    /// that is fought over, not through the place again.
     ///
     /// When the search that insists finds no way either, the board is asked whether it leaves one at all
     /// (`walled_in`): `Router::no_way` then says that the pad is shut in by what stays, and not by the
@@ -106,7 +108,6 @@ impl Router {
             then_soft: !self.strict,
             hard_pops: ask.hard,
             rip_cell: (ask.rip_mm * price * 1000.0 * self.cfg.pitch / 0.5).min(4.0e6) as u32,
-            flat: insist,
             via_cost: (ask.via_mm * 1000.0) as u32,
             share_cost: (self.cfg.share_mm * 1000.0) as u32,
             fill_cost: if ask.down { ((self.cfg.plane_via_mm * 1000.0) as u32).max(1) } else { 0 },

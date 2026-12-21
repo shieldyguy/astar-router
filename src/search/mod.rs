@@ -107,8 +107,6 @@ pub struct Query<'a> {
     pub hard_pops: u64,
     /// what standing in another net's copper costs, per node
     pub rip_cell: u32,
-    /// charge that price flat, not more where nets have clashed before
-    pub flat: bool,
     pub via_cost: u32,
     /// what a plane drop pays to end on a via or a pad its net already has, in place of a via of its own
     pub share_cost: u32,
@@ -668,7 +666,7 @@ impl Search {
                             continue;
                         }
                         // through another net's copper: the price, more where nets have clashed before
-                        ng = ng.saturating_add(q.rip_cell.saturating_mul(if q.flat { 1 } else { 1 + wear[ci] as u32 }));
+                        ng = ng.saturating_add(q.rip_cell.saturating_mul(1 + wear[ci] as u32));
                         if !soft {
                             if q.then_soft {
                                 self.aside.push(Aside { g: ng, x: nx as u16, y: ny as u16, l: l as u8, par: nd as u8, since: since.saturating_add(1), how: nhow });
@@ -768,7 +766,7 @@ impl Search {
                             ok = false;
                         }
                         crosses = true;
-                        pen = pen.saturating_add(q.rip_cell.saturating_mul(3).saturating_mul(if q.flat { 1 } else { 1 + wear[ci] as u32 }));
+                        pen = pen.saturating_add(q.rip_cell.saturating_mul(3).saturating_mul(1 + wear[ci] as u32));
                     }
                 }
                 // nor may its hole stand too near another net's via's (one of its own net is `via_gap2`'s):
