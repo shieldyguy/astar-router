@@ -5,7 +5,7 @@ use crate::geom::{hypot, Shape};
 use super::{Pass, Step};
 use crate::route::{Access, Router, StaticObj};
 use crate::search::{Price, DX, DY};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub const PASS: Pass = Pass {
     name: "fences",
@@ -27,6 +27,12 @@ impl Router {
         let mut made: Vec<(usize, (f64, f64), (usize, usize), u8, f64)> = Vec::new();
         // outward fences: (net, layer, end point, direction)
         let mut lanes: Vec<(u16, usize, (f64, f64), (f64, f64), f64)> = Vec::new();
+        // (the pad each lane is of)
+        let mut lane_pad: Vec<usize> = Vec::new();
+        // the pads that got a fence: the way out of their part along their length, and half their width;
+        // and those with a fence that way
+        let mut axes: HashMap<usize, (f64, f64, f64)> = HashMap::new();
+        let mut has_out: HashSet<usize> = HashSet::new();
         for outward in [true, false] {
             for pi in 0..np {
                 let pad = &self.sc.pads[pi];
@@ -95,13 +101,39 @@ impl Router {
                         da.partial_cmp(&db).unwrap()
                     });
                     made.push((pi, e0, (gx, gy), head.unwrap_or(0) as u8, half));
+                    let o = if outward { sgn } else { -sgn };
+                    axes.insert(pi, (o * ux, o * uy, half_short));
                     if outward {
+                        has_out.insert(pi);
+                    }
+                    // A lane is the way out of a conductor that still has to get out. A pad whose copper is
+                    // in its net's plane already (tied to a pad that is down, `passes::ties`) has none to
+                    // keep: its fence is where a track of its net may stand on it, and it holds no lane and
+                    // no mouth against the pins beside it. (A net with a pour: below, when every fence stands)
+                    let down = self.sc.nets[net as usize].plane.map_or(false, |pl| self.old.of_pad.get(&pi).map_or(false, |&k| self.old.isles[k].layers & (1 << pl) != 0));
+                    if outward && !down {
                         lanes.push((net, if pad.back { self.f.nl - 1 } else { 0 }, g, (sgn * ux, sgn * uy), half));
+                        lane_pad.push(pi);
                     }
                     break;
                 }
             }
         }
+        // The same for a net with a pour: its fill is the copper it goes down into, and a pad whose island
+        // of old copper lies in that fill is down already
+        let mut fills: HashMap<u16, Option<crate::route::fill::Pour>> = HashMap::new();
+        let mut keep = vec![true; lanes.len()];
+        for (i, &(net, ..)) in lanes.iter().enumerate() {
+            if self.sc.nets[net as usize].plane.is_some() {
+                continue;
+            }
+            let Some(&k) = self.old.of_pad.get(&lane_pad[i]) else { continue };
+            if let Some(pm) = fills.entry(net).or_insert_with(|| self.pour_now(net)) {
+                keep[i] = !self.old.isles[k].nodes.iter().any(|&(l, y, x)| pm.comp[self.f.idx(l as usize, y as usize, x as usize)] != 0);
+            }
+        }
+        let mut kept = keep.iter();
+        lanes.retain(|_| *kept.next().unwrap());
         let mut fenced = vec![false; np];
         for &(pi, e0, (gx, gy), _, half) in &made {
             let pad = &self.sc.pads[pi];
@@ -117,6 +149,46 @@ impl Router {
             let wide = half > self.w_min(self.sc.pads[pi].net) / 2.0 + 1e-9;
             self.acc[pi].push(Access { x: gx as u16, y: gy as u16, via: Some(e0), wide, mid: None });
         }
+        // A pad whose fence away from its part did not fit has only the end toward its part to be met at,
+        // and a track from outside the part would have to go round the pad, or through it, to come in
+        // from behind. Its outer end is stood on instead, as a long pad's end is (`passes::exits`): at the
+        // last node of its middle line where a track of its net may stand, half a node inside the copper,
+        // and from there the track runs down the middle to the centre in the pad's own copper
+        // (`Access::mid`). (the pad, how far out along its length that node stands)
+        let mut outer: Vec<(usize, f64)> = Vec::new();
+        for pi in (0..np).filter(|pi| fenced[*pi] && !has_out.contains(pi)) {
+            let (ox, oy, half_short) = axes[&pi];
+            let pad = &self.sc.pads[pi];
+            let (net, l) = (pad.net, if pad.back { self.f.nl - 1 } else { 0 });
+            if self.w_min(net) > 2.0 * half_short + 1e-9 {
+                continue;
+            }
+            let band = if half_short >= 0.6 { half_short * 0.5 } else { pitch * 0.5 + 1e-6 };
+            let b = pad.shape.bbox();
+            let ((x0, y0), (x1, y1)) = (self.f.node_near(b.0, b.1), self.f.node_near(b.2, b.3));
+            let mut on: Vec<(f64, usize, usize)> = Vec::new();
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let c = &self.f.cells[self.f.idx(l, y, x)];
+                    let (px, py) = (self.f.wx(x), self.f.wy(y));
+                    if c.sn1 != net || c.sd1 != 0 || pad.shape.dist(px, py) > 0.011 {
+                        continue;
+                    }
+                    let (t, off) = ((px - pad.x) * ox + (py - pad.y) * oy, (-(px - pad.x) * oy + (py - pad.y) * ox).abs());
+                    if t > 1e-6 && off <= band && pad.shape.depth(px, py) >= pitch * 0.5 && sdist(c, net) >= self.t_min(net) {
+                        on.push((t, x, y));
+                    }
+                }
+            }
+            let far = on.iter().fold(0.0f64, |m, n| m.max(n.0));
+            let full = self.sc.nets[net as usize].width <= 2.0 * half_short + 1e-9;
+            for &(t, x, y) in on.iter().filter(|n| n.0 >= far - 1e-6) {
+                self.acc[pi].push(Access { x: x as u16, y: y as u16, via: None, wide: full, mid: Some((pad.x + t * ox, pad.y + t * oy)) });
+            }
+            if !on.is_empty() {
+                outer.push((pi, far));
+            }
+        }
         // a fence's end node was checked exactly, so the grid's coarser reading must not close it
         for &(pi, _, (gx, gy), head, half) in &made {
             let pad = &self.sc.pads[pi];
@@ -129,6 +201,62 @@ impl Router {
             }
             if c.sn1 == pad.net {
                 c.fdir = head;
+            }
+        }
+        // The copper of a pad that has fences is where a track of its net starts or ends, and nothing runs
+        // through it: a track meets the pad at a fence's end, on the pad's axis, and never crosses the pad
+        // to come in by its far end (the search: `Costs::fenced`). That copper is the pad's own and each
+        // fence's as far as its end node: the round end beyond the node is the way onto it. At an outer
+        // end stood on above, the pad's own as far as that node: what lies level with it and beyond is
+        // the way onto it
+        self.costs.fenced = vec![0; self.f.cells.len() / 64 + 1];
+        for &(pi, e0, (gx, gy), _, half) in &made {
+            let pad = &self.sc.pads[pi];
+            let l = if pad.back { self.f.nl - 1 } else { 0 };
+            let (c, g) = ((pad.x, pad.y), (self.f.wx(gx), self.f.wy(gy)));
+            // (how far along the pad's centre line, from its centre, the fence's end node stands)
+            let d = hypot(e0.0 - c.0, e0.1 - c.1);
+            let u = ((e0.0 - c.0) / d, (e0.1 - c.1) / d);
+            let end = (g.0 - c.0) * u.0 + (g.1 - c.1) * u.1;
+            let run = [Shape::Capsule { ax: c.0, ay: c.1, bx: e0.0, by: e0.1, r: half }, Shape::Capsule { ax: e0.0, ay: e0.1, bx: g.0, by: g.1, r: half }];
+            let mut b = pad.shape.bbox();
+            for s in &run {
+                let sb = s.bbox();
+                b = (b.0.min(sb.0), b.1.min(sb.1), b.2.max(sb.2), b.3.max(sb.3));
+            }
+            let ((x0, y0), (x1, y1)) = (self.f.node_near(b.0, b.1), self.f.node_near(b.2, b.3));
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let (px, py) = (self.f.wx(x), self.f.wy(y));
+                    let i = self.f.idx(l, y, x);
+                    let cell = &self.f.cells[i];
+                    if cell.sn1 != pad.net || cell.sd1 != 0 {
+                        continue;
+                    }
+                    let along = (px - c.0) * u.0 + (py - c.1) * u.1;
+                    if pad.shape.dist(px, py) <= 0.0 || (along < end - pitch * 0.5 && run.iter().any(|s| s.dist(px, py) <= 0.0)) {
+                        self.costs.fenced[i >> 6] |= 1 << (i & 63);
+                    }
+                }
+            }
+        }
+        for &(pi, _, (gx, gy), _, _) in &made {
+            let i = self.f.idx(if self.sc.pads[pi].back { self.f.nl - 1 } else { 0 }, gy, gx);
+            self.costs.fenced[i >> 6] &= !(1 << (i & 63));
+        }
+        for &(pi, far) in &outer {
+            let (ox, oy, _) = axes[&pi];
+            let pad = &self.sc.pads[pi];
+            let l = if pad.back { self.f.nl - 1 } else { 0 };
+            let b = pad.shape.bbox();
+            let ((x0, y0), (x1, y1)) = (self.f.node_near(b.0, b.1), self.f.node_near(b.2, b.3));
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    if (self.f.wx(x) - pad.x) * ox + (self.f.wy(y) - pad.y) * oy >= far - 1e-6 {
+                        let i = self.f.idx(l, y, x);
+                        self.costs.fenced[i >> 6] &= !(1 << (i & 63));
+                    }
+                }
             }
         }
         self.stats.fences = made.len();

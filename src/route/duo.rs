@@ -353,7 +353,7 @@ impl Router {
         }
         let cells = (self.f.w * self.f.h) as u64;
         let what = if self.cfg.verbose { format!("pair {}", self.duos[di].name) } else { String::new() };
-        let ask = Ask { net, sources, tbox, tlayers: 1 << layer, plane_goal: None, own_vias: Vec::new(), own_pads: Vec::new(), via_mm: 1.0e4, rip_mm: self.cfg.rip_mm, hard: 30_000 + cells / 40, cap: 400_000 + cells / 4, shut: false, what };
+        let ask = Ask { net, sources, tbox, tlayers: 1 << layer, plane_goal: None, own_vias: Vec::new(), own_pads: Vec::new(), via_mm: 1.0e4, rip_mm: self.cfg.rip_mm, hard: 30_000 + cells / 40, cap: 400_000 + cells / 4, shut: false, down: false, what };
         // where the board itself leaves the two tracks no way there is nothing to search for
         let found = if self.walled_in(&ask) { None } else { self.solve(&ask) };
         self.search.clear_targets();

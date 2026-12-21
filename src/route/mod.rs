@@ -103,6 +103,9 @@ pub struct Router {
     pub statics: StaticIndex,
     /// (net, x, y) of a via -> the job that laid it
     pub(crate) via_owner: HashMap<(u16, u16, u16), usize>,
+    /// per plane net, once asked for: the nodes on its copper that is down already by what the board
+    /// came with, and the pad each is on (`passes::drops`, `Router::down_nodes`)
+    pub(crate) down: HashMap<u16, std::rc::Rc<HashMap<Node, usize>>>,
     /// pad -> its plane drop job
     /// the board is routed with the exit rule left out, because with it this many nets stayed open (`drive`)
     pub(crate) sides: Option<usize>,
@@ -753,6 +756,7 @@ impl Router {
             acc: Vec::new(),
             statics,
             via_owner: HashMap::new(),
+            down: HashMap::new(),
             drop_of: HashMap::new(),
             sides: None,
             by_ends: None,

@@ -43,6 +43,9 @@ struct Grown {
     mind: Vec<f64>,
     /// every node the net's copper stands on (a later pad may join it anywhere)
     tree: Vec<(u8, u16, u16)>,
+    /// the nodes of it that are a pad's or a via's: all that a net with fill to go down into may end
+    /// on besides the fill (never a track of its own)
+    stand: Vec<(u8, u16, u16)>,
     /// the pour's groups the tree has, and their nodes with fill on all four sides
     taken: Vec<u32>,
     fill_t: Vec<u32>,
@@ -176,6 +179,7 @@ impl Router {
             hard: 20_000,
             cap: 20_000,
             shut: false,
+            down: false,
             what: if self.cfg.verbose { format!("near {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[b].ref_, self.sc.pads[b].num) } else { String::new() },
         };
         let found = self.solve(&ask);
@@ -251,6 +255,19 @@ impl Router {
         }
         let dist = |a: usize, b: usize, sc: &Scene| hypot(sc.pads[pads[a]].x - sc.pads[pads[b]].x, sc.pads[pads[a]].y - sc.pads[pads[b]].y);
         let pour = self.pour(net);
+        // A net with a pour has fill to go down into, and is routed conductor by conductor, as the drops
+        // of a plane are: each conductor (a pad, or the pads that copper joins already) ends in the fill,
+        // by a via of its own at a plane drop's price where the fill is on another layer, or on a pad or
+        // a via the net has already, at the price of sharing (`Cfg::share_mm`). Never on a track of its
+        // own net: a track is not a place to join, and the pads of a rail are not wired to each other
+        // along one
+        let priced = pour.is_some();
+        // (where the vias the board came with stand, for this net)
+        let old_vias: std::collections::HashSet<(u16, u16)> = if priced {
+            self.sc.copper.vias.iter().filter(|v| v.net == net).map(|v| self.f.node_near(v.x, v.y)).map(|(x, y)| (x as u16, y as u16)).collect()
+        } else {
+            std::collections::HashSet::new()
+        };
         // With a pour the tree starts in the pour: in its largest piece (with the pieces and the pads
         // that piece is joined to). A pour is copper to go down into, as a plane is: every pad then
         // reaches it the shortest way it can, and none is first wired to another pad through it.
@@ -283,7 +300,7 @@ impl Router {
         };
         let mut failed = vec![false; n];
         // the tree as it grows
-        let mut g = Grown { joined: vec![false; n], mind: (0..n).map(|i| if self.jobs[j].trunk.is_some() { f64::MAX } else { dist(i, seed, &self.sc) }).collect(), tree: Vec::new(), taken: Vec::new(), fill_t: Vec::new(), isles: Vec::new(), ends: Vec::new() };
+        let mut g = Grown { joined: vec![false; n], mind: (0..n).map(|i| if self.jobs[j].trunk.is_some() { f64::MAX } else { dist(i, seed, &self.sc) }).collect(), tree: Vec::new(), stand: Vec::new(), taken: Vec::new(), fill_t: Vec::new(), isles: Vec::new(), ends: Vec::new() };
         // pad access nodes whose stub to the pad's centre is drawn already
         let mut stubbed: Vec<(usize, u16, u16)> = Vec::new();
         let (fw, per) = (self.f.w, self.f.w * self.f.h);
@@ -409,11 +426,13 @@ impl Router {
                         for a in r.acc[pads[i]].iter().filter(|_| !r.old.tapped.contains(&pads[i])) {
                             for &l in &r.pad_layers(pads[i]) {
                                 g.tree.push((l as u8, a.y, a.x));
+                                g.stand.push((l as u8, a.y, a.x));
                             }
                         }
                         if let Some((x, y)) = pad_via[i] {
                             for &l in &r.routable {
                                 g.tree.push((l as u8, y, x));
+                                g.stand.push((l as u8, y, x));
                             }
                         }
                         for k in 0..n {
@@ -463,6 +482,7 @@ impl Router {
                         }
                         g.isles.push(k);
                         g.tree.extend(r.old.isles[k].nodes.iter().copied());
+                        g.stand.extend(r.old.isles[k].nodes.iter().copied().filter(|n| old_vias.contains(&(n.2, n.1))));
                         // (a guide's track that ends on it: the track, and what is at its other end)
                         for (a, b, path) in links.iter().filter(|x| x.0 == Link::Isle(k) || x.1 == Link::Isle(k)) {
                             g.tree.extend(path.iter().copied());
@@ -505,6 +525,8 @@ impl Router {
                 failed[i] = true;
             }
         }
+        // (the pieces of the net's fill that found no way to the tree: `route_tree`'s loop)
+        let mut no_link: Vec<u32> = Vec::new();
         // old copper of the net that no pad stands on is part of the net all the same (KiCad counts a
         // track that hangs loose as not joined): each such island is joined like a pad, once the pads are
         let lone: Vec<usize> = (0..self.old.isles.len()).filter(|&k| self.old.isles[k].net == net && self.old.isles[k].pads.is_empty()).collect();
@@ -515,6 +537,117 @@ impl Router {
             let isle = if next.is_none() { lone.iter().copied().find(|k| !g.isles.contains(k) && !loose.contains(k)) } else { None };
             if next.is_none() && isle.is_none() {
                 break;
+            }
+            // The pieces of the net's fill that the tree does not have. A rail poured as regions has a
+            // piece under each part, and the pads over a piece go down into that piece. So when the pad
+            // that is next stands over a piece the tree lacks, that piece is joined to the tree first, as
+            // a conductor of its own: from anywhere in it (up by a via where its layer takes no track) to
+            // the tree's fill, or to a pad or a via of the tree. The tree has by then grown as near as its
+            // pads bring it. A piece that finds no way stays out, and its pads are wired as pads without
+            // fill are.
+            let lacks = match (priced, next, &pour) {
+                (true, Some(u), Some(pm)) => {
+                    let (x, y) = self.f.node_near(self.sc.pads[pads[u]].x, self.sc.pads[pads[u]].y);
+                    (0..self.f.nl).map(|l| pm.comp[self.f.idx(l, y, x)] as usize).find(|&c| c != 0).map(|c| pm.comp_group[c]).filter(|grp| !g.taken.contains(grp) && !no_link.contains(grp)).map(|grp| (u, grp))
+                }
+                _ => None,
+            };
+            if let (Some((u, grp)), Some(pm)) = (lacks, &pour) {
+                let mut sources: Vec<(u8, u16, u16, u32)> = Vec::new();
+                for c in (1..pm.cells.len()).filter(|&c| pm.comp_group[c] == grp) {
+                    for &k in &pm.cells[c] {
+                        let k = k as usize;
+                        let (x, y) = ((k % per) % fw, (k % per) / fw);
+                        if x > 0 && y > 0 && x + 1 < fw && y + 1 < self.f.h && [k - 1, k + 1, k - fw, k + fw].iter().all(|&q| pm.comp[q] == c as u32) {
+                            sources.push(((k / per) as u8, y as u16, x as u16, 0));
+                        }
+                    }
+                }
+                if sources.is_empty() || (g.stand.is_empty() && g.fill_t.is_empty()) {
+                    no_link.push(grp);
+                    continue;
+                }
+                let (ux, uy) = self.f.node_near(self.sc.pads[pads[u]].x, self.sc.pads[pads[u]].y);
+                let mut aim = g.stand.first().copied().unwrap_or((0, 0, 0));
+                let mut best = i64::MAX;
+                for &k in &g.fill_t {
+                    let k = k as usize;
+                    self.search.mark_target_at(k);
+                    let (x, y) = ((k % per) % fw, (k % per) / fw);
+                    let (dx, dy) = (x as i64 - ux as i64, y as i64 - uy as i64);
+                    if dx * dx + dy * dy < best {
+                        best = dx * dx + dy * dy;
+                        aim = ((k / per) as u8, y as u16, x as u16);
+                    }
+                }
+                for &(l, y, x) in &g.stand {
+                    self.search.mark_dear(&self.f, l as usize, y as usize, x as usize);
+                    let (dx, dy) = (x as i64 - ux as i64, y as i64 - uy as i64);
+                    if dx * dx + dy * dy < best {
+                        best = dx * dx + dy * dy;
+                        aim = (l, y, x);
+                    }
+                }
+                let ask = Ask {
+                    net,
+                    sources,
+                    tbox: (aim.2 as i32, aim.1 as i32, aim.2 as i32, aim.1 as i32),
+                    tlayers: 1 << aim.0,
+                    plane_goal: None,
+                    own_vias: self.net_vias[net as usize].clone(),
+                    own_pads: Vec::new(),
+                    via_mm: self.cfg.via_mm,
+                    rip_mm: self.cfg.rip_mm,
+                    hard: 30_000 + (self.f.w * self.f.h) as u64 / 40,
+                    cap: 400_000 + (self.f.w * self.f.h) as u64 / 4,
+                    shut: false,
+                    down: true,
+                    what: if self.cfg.verbose { format!("net {} fill under {}.{}", self.sc.nets[net as usize].name, self.sc.pads[pads[u]].ref_, self.sc.pads[pads[u]].num) } else { String::new() },
+                };
+                let found = self.solve(&ask);
+                self.search.clear_targets();
+                let Some((path, may_clash)) = found else {
+                    no_link.push(grp);
+                    continue;
+                };
+                let before = self.jobs[j].clash_cells.len();
+                if may_clash {
+                    self.note_clashes(j, &path);
+                }
+                let clashed = self.jobs[j].clash_cells.len() > before;
+                let path = if clashed { path } else { self.shape(net, path) };
+                let (first, last) = (path[0], *path.last().unwrap());
+                let mut to = at.get(&last).and_then(|v| v.iter().copied().find(|&i| g.joined[i])).map(|i| pads[i]);
+                if let Some(p) = to {
+                    if stubbed.contains(&(p, last.2, last.1)) {
+                        to = None;
+                    } else {
+                        stubbed.push((p, last.2, last.1));
+                    }
+                }
+                self.commit(j, &path, None, to);
+                self.jobs[j].rough |= clashed;
+                // (it leans on the fill at each end that is in fill)
+                for node in [first, last] {
+                    let k = self.f.idx(node.0 as usize, node.1 as usize, node.2 as usize);
+                    let c = pm.comp[k] as usize;
+                    if c != 0 {
+                        g.ends.push((k as u32, pm.comp_group[c]));
+                    }
+                }
+                for (k, &(l, y, x)) in path.iter().enumerate() {
+                    let change = (k > 0 && path[k - 1].0 != l) || (k + 1 < path.len() && path[k + 1].0 != l);
+                    if change {
+                        for &ll in &self.routable {
+                            g.tree.push((ll as u8, y, x));
+                            g.stand.push((ll as u8, y, x));
+                        }
+                    } else {
+                        g.tree.push((l, y, x));
+                    }
+                }
+                take(Come::Fill(grp), self, &mut g);
+                continue;
             }
             let mut sources: Vec<(u8, u16, u16, u32)> = Vec::new();
             let mut mates: Vec<usize> = Vec::new();
@@ -564,8 +697,12 @@ impl Router {
                     aim = ((k / per) as u8, y as u16, x as u16);
                 }
             }
-            for &(l, y, x) in &g.tree {
-                self.search.mark_target(&self.f, l as usize, y as usize, x as usize);
+            for &(l, y, x) in if priced { &g.stand } else { &g.tree } {
+                if priced {
+                    self.search.mark_dear(&self.f, l as usize, y as usize, x as usize);
+                } else {
+                    self.search.mark_target(&self.f, l as usize, y as usize, x as usize);
+                }
                 let (dx, dy) = (x as i64 - ux as i64, y as i64 - uy as i64);
                 let d = dx * dx + dy * dy;
                 if d < best {
@@ -576,7 +713,19 @@ impl Router {
             // (a pad with a front and a back is stood on at its centre and at each end of its middle
             // line, `passes::exits`: the aim is whichever of them is nearest, one point, so a greedy search
             // has no flat stretch of estimate to put its last bend off along)
-            let tbox = (aim.2 as i32, aim.1 as i32, aim.2 as i32, aim.1 as i32);
+            let mut tbox = (aim.2 as i32, aim.1 as i32, aim.2 as i32, aim.1 as i32);
+            // (a pad with fences is met from outside its part at its outer end, and where that end is the
+            // nearest the aim is that one point. Where the end toward the part is the nearer in a
+            // straight line, the start is inside the part or has the part between it and the pin, and
+            // which end is met the way there settles: the aim is then the stretch between the pad's ends)
+            if let Some(&i) = at.get(&aim).and_then(|v| v.iter().find(|&&i| g.joined[i])) {
+                let p = pads[i];
+                if self.acc[p].iter().any(|a| a.via.is_some()) && !self.access_at(p, aim.2, aim.1).map_or(false, |a| self.faces_out(p, &a)) {
+                    for a in &self.acc[p] {
+                        tbox = (tbox.0.min(a.x as i32), tbox.1.min(a.y as i32), tbox.2.max(a.x as i32), tbox.3.max(a.y as i32));
+                    }
+                }
+            }
             let ask = Ask {
                 net,
                 sources,
@@ -590,6 +739,7 @@ impl Router {
                 hard: 30_000 + (self.f.w * self.f.h) as u64 / 40,
                 cap: 400_000 + (self.f.w * self.f.h) as u64 / 4,
                 shut: false,
+                down: priced,
                 what: match next {
                     _ if !self.cfg.verbose => String::new(),
                     Some(u) => format!("net {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[pads[u]].ref_, self.sc.pads[pads[u]].num),
@@ -660,6 +810,7 @@ impl Router {
                 if change {
                     for &ll in &self.routable {
                         g.tree.push((ll as u8, y, x));
+                        g.stand.push((ll as u8, y, x));
                     }
                 } else {
                     g.tree.push((l, y, x));

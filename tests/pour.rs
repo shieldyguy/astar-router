@@ -44,6 +44,36 @@ fn a_pour_is_gone_down_into_and_crossed_no_further_than_it_must_be() {
     assert!(note(&p, "ground").is_none());
 }
 
+#[test]
+fn a_fill_piece_cut_off_from_the_rest_is_linked_once_and_its_pads_go_down_into_it() {
+    // pour_bottom.json without its wall, and the back's pour cut in two down the middle by an area that
+    // bars fill (x 9.6 to 10.4): the pads on the left stand over one piece, those on the right over the
+    // other, and no fill joins the two
+    let name = format!("{}/tests/scenes/pour_cut.json", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(&name).unwrap();
+    let sc = Scene::parse(&text).unwrap();
+    let routed = route(sc.clone(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty(), "{:?}", routed.open_nets());
+    let plan = routed.plan();
+    let p = astar::json::parse(&plan).unwrap();
+    let gnd = p.get("nets").arr().iter().find(|n| n.get("name").s() == Some("GND")).unwrap();
+    // every pad goes down into the piece under it, by a via beside itself
+    let vias: Vec<(f64, f64)> = gnd.get("vias").arr().iter().map(|v| (v.get("at").arr()[0].f().unwrap(), v.get("at").arr()[1].f().unwrap())).collect();
+    assert_eq!(vias.len(), 4, "{:?}", vias);
+    for pad in [(2.0, 2.0), (18.0, 8.0), (2.0, 8.0), (18.0, 2.0)] {
+        assert!(vias.iter().any(|v| (v.0 - pad.0).hypot(v.1 - pad.1) < 1.5), "no via at {:?}: {:?}", pad, vias);
+    }
+    // and the two pieces are joined once, by one track that crosses the cut: fill to fill, and no pad
+    // is wired to a pad across it
+    let crossing: Vec<Vec<f64>> = gnd.get("tracks").arr().iter().map(|t| t.get("path").arr().iter().flat_map(|s| if s.get("line").arr().is_empty() { s.get("arc").nums() } else { s.get("line").nums() }).collect::<Vec<f64>>()).filter(|v| v.iter().step_by(2).any(|&x| x < 9.6) && v.iter().step_by(2).any(|&x| x > 10.4)).collect();
+    assert_eq!(crossing.len(), 1, "{}", plan);
+    // astar's own check, which works the joins out apart from the router, finds every net whole
+    let planes = astar::check::scene_planes(&astar::json::parse(&text).unwrap(), &sc);
+    let read = astar::check::plan::Plan::from_json(&p).unwrap();
+    let r = astar::check::check(&sc, &read, &planes);
+    assert_eq!(r.joined, r.nets, "{:?}", r.findings);
+}
+
 fn wired() -> Cfg {
     Cfg { tracks: vec!["GND".into()], ..Cfg::default() }
 }

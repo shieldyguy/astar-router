@@ -47,7 +47,7 @@ impl Router {
         let mut lands: HashMap<u32, u8> = HashMap::new();
         let mut axis: HashMap<u32, u8> = HashMap::new();
         for (pi, pad) in self.sc.pads.iter().enumerate() {
-            if pad.net == 0 || pad.tht || self.sc.nets[pad.net as usize].pads.len() < 2 || self.acc[pi].iter().any(|a| a.via.is_some()) {
+            if pad.net == 0 || pad.tht || self.sc.nets[pad.net as usize].pads.len() < 2 {
                 continue;
             }
             // the pad's long axis, and half its length and half its width
@@ -74,6 +74,15 @@ impl Router {
                 }
                 _ => continue,
             };
+            // A pad with fences has its ways out already, at the fences' ends (`passes::fences`). One whose
+            // fence away from its part did not fit is stood on at its outer end there too; that end is
+            // landed on here as any long pad's end is
+            let away = if ux * (pad.x - pad.fx) + uy * (pad.y - pad.fy) >= 0.0 { 1.0 } else { -1.0 };
+            let fence_at = |sgn: f64| self.acc[pi].iter().filter_map(|a| a.via).any(|e| ((e.0 - pad.x) * ux + (e.1 - pad.y) * uy) * sgn > 0.0);
+            let fenced = fence_at(1.0) || fence_at(-1.0);
+            if fence_at(away) {
+                continue;
+            }
             // how far out the pad lies among its part's pads, along each of its axes: 0 in the middle,
             // 1 on the outermost row (a single row is its own outermost)
             let (mut lo, mut hi) = ((0.0f64, 0.0f64), (0.0f64, 0.0f64));
@@ -114,18 +123,25 @@ impl Router {
                     let off = (-(px - pad.x) * ay + (py - pad.y) * ax).abs();
                     *exits.entry(ci as u32).or_insert(0) |= if off <= band { mask } else { 0 };
                     let t = (px - pad.x) * ax + (py - pad.y) * ay;
-                    let level = centre.iter().any(|&c| (t - c).abs() < pitch * 0.25);
+                    // (a pad with a fence has no node at its centre: it is not crossed)
+                    let level = !fenced && centre.iter().any(|&c| (t - c).abs() < pitch * 0.25);
                     axis.entry(ci as u32).or_insert(h as u8 | if level { LEVEL } else { 0 });
                     if off <= band {
                         // (half a node inside the copper, so that the track's end is in it as KiCad counts; and
                         // only where the net's narrowest track is no wider than the pad, so that the piece
                         // down the middle stays in the pad's own copper)
                         let w_low = self.w_min(pad.net);
-                        if w_low <= 2.0 * half_across + 1e-9 && pad.shape.depth(px, py) >= pitch * 0.5 && sdist(c, pad.net) >= self.t_min(pad.net) && !self.acc[pi].iter().any(|a| a.x as usize == x && a.y as usize == y) {
-                            let t = (px - pad.x) * ax + (py - pad.y) * ay;
+                        let t = (px - pad.x) * ax + (py - pad.y) * ay;
+                        let back = if t > 0.0 { ((h + 4) & 7) as u8 } else { h as u8 };
+                        if fenced {
+                            // (the outer end that `passes::fences` stands on)
+                            if self.acc[pi].iter().any(|a| a.mid.is_some() && a.x as usize == x && a.y as usize == y) {
+                                lands.insert(ci as u32, back);
+                            }
+                        } else if w_low <= 2.0 * half_across + 1e-9 && pad.shape.depth(px, py) >= pitch * 0.5 && sdist(c, pad.net) >= self.t_min(pad.net) && !self.acc[pi].iter().any(|a| a.x as usize == x && a.y as usize == y) {
                             if t.abs() > 1e-6 {
                                 let full = self.sc.nets[pad.net as usize].width <= 2.0 * half_across + 1e-9;
-                                starts.push((pi, x as u16, y as u16, (pad.x + t * ax, pad.y + t * ay), full, t, ci as u32, if t > 0.0 { ((h + 4) & 7) as u8 } else { h as u8 }));
+                                starts.push((pi, x as u16, y as u16, (pad.x + t * ax, pad.y + t * ay), full, t, ci as u32, back));
                             }
                         }
                     }

@@ -366,9 +366,20 @@ fn a_tapped_pin_a_near_pad_a_lone_pin_and_a_wide_net_on_thin_pins() {
     let tap = (15.4275, 12.25);
     assert!(!of("GND").iter().any(|t| t.2.iter().any(|&p| (p.0 - tap.0).hypot(p.1 - tap.1) < 0.4)), "{:?}", of("GND"));
     assert!(!vias("GND").iter().any(|v| (v.0 - tap.0).hypot(v.1 - tap.1) < 1.0), "{:?}", vias("GND"));
-    // the corner pin with no partner: one straight piece along its own line to a via of its own
+    // the corner pin with no partner in its own row: a conductor of one pad, with ground that is down
+    // beside it (the corner pin of the row round the corner, (14.75, 15.4275), tied to its neighbour and
+    // through it to the exposed pad and its four vias). It leaves once and ends on that pad, and no via
+    // is made for it: a conductor ends on a pad or a via of its net that is down, at the price of
+    // sharing, where that is nearer than a via of its own
     let lone: Vec<_> = of("GND").into_iter().filter(|t| t.2.iter().any(|&p| same(p, (15.4275, 14.75)))).collect();
-    assert!(lone.len() == 1 && lone[0].2.len() == 2 && (lone[0].2[1].1 - 14.75).abs() < 1e-9 && vias("GND").iter().any(|&v| (v.0 - lone[0].2[1].0).hypot(v.1 - lone[0].2[1].1) < 0.11), "{:?}", lone);
+    assert!(lone.len() == 1 && same(lone[0].2[0], (15.4275, 14.75)) && same(*lone[0].2.last().unwrap(), (14.75, 15.4275)), "{:?}", lone);
+    // (and its shape: in along the pin's own line, one step at 45 degrees where the two lines meet, out
+    // along the other pin's line; nothing else)
+    let mut shape = lone[0].2.clone();
+    shape.dedup_by(|a, b| same(*a, *b));
+    let want = [(15.4275, 14.75), (14.85, 14.75), (14.75, 14.85), (14.75, 15.4275)];
+    assert!(shape.len() == want.len() && shape.iter().zip(want.iter()).all(|(a, b)| same(*a, *b)), "{:?}", shape);
+    assert!(!vias("GND").iter().any(|v| (v.0 - 15.4275).hypot(v.1 - 14.75) < 2.0), "{:?}", vias("GND"));
     // Q.2 into its tab at the pin's width, and the near pad C1.1 straight up into the tab at the net's
     // width, ending in the tab's edge (its lower edge at y = 11.2): no via, nothing else on the net
     assert!(piece("NEG", 0.28, (23.4, 10.0), (22.74 - 0.14 - 1e-4, 10.0)), "{:?}", of("NEG"));
@@ -382,4 +393,24 @@ fn a_tapped_pin_a_near_pad_a_lone_pin_and_a_wide_net_on_thin_pins() {
     let on_pin = |p: (f64, f64)| (p.0 - 15.4275).abs() <= 0.35 && ((p.1 - 10.25).abs() <= 0.14 || (p.1 - 10.75).abs() <= 0.14);
     assert!(of("VCC").iter().all(|t| !t.2.iter().any(|&p| on_pin(p)) || t.1 <= 0.28 + 1e-9), "{:?}", of("VCC"));
     assert!(of("VCC").iter().any(|t| (t.1 - 0.5).abs() < 1e-9 && t.2.iter().any(|&p| same(p, (18.75, 9.0)))), "{:?}", of("VCC"));
+}
+
+#[test]
+fn a_pin_tied_into_fill_holds_no_lane_as_one_tied_into_a_plane_holds_none() {
+    // tie_rules.json: U's ground pins are tied to its exposed pad, which four vias take down to
+    // In1.Cu, where GND is a plane. The same board with GND a pour drawn on In1.Cu instead: a pin tied
+    // into copper that is down holds no lane in either, so the lanes of the two boards are the same
+    let lanes = |sc: Scene| -> usize {
+        let routed = route(sc, &Cfg { radius_mm: 0.0, ..Cfg::default() }).unwrap();
+        let said = routed.lines(true);
+        let l = said.iter().find(|l| l.trim_start().starts_with("cost terms: lane (")).unwrap_or_else(|| panic!("{:?}", said));
+        l.trim_start()["cost terms: lane (".len()..].split(' ').next().unwrap().parse().unwrap()
+    };
+    let plane = Scene::load(&fixture("tie_rules.json")).unwrap();
+    let mut pour = plane.clone();
+    let gnd = pour.nets.iter().position(|n| n.name == "GND").unwrap();
+    pour.nets[gnd].plane = None;
+    pour.draw_pour(gnd, 1);
+    let (a, b) = (lanes(plane), lanes(pour));
+    assert!(a > 0 && a == b, "{} lane nodes with a plane, {} with a pour", a, b);
 }
