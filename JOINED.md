@@ -177,8 +177,11 @@ then. It was never merged: only `jog` contains it, and it now conflicts with mai
 fresh board `pcb odd --kind jog` counts 94 (136 with the style rules on). Three looked at
 (MUTE_K F.Cu 66.2,-52.0; PG_ANA F.Cu 92.2,-31.8; CH2_OA F.Cu 42.7,-49.7): two parallel runs joined by a
 piece of 0.4 to 0.6 mm, each corner rounded, the two arcs meeting in the middle of the short piece: an S.
-5ef2f47 does not reach it, because the outer lines are parallel and never cross. CH2_OA's is forced (a
-+5VA via beside the run); the other two have nothing beside them that asks for it.
+5ef2f47 does not reach it, because the outer lines are parallel and never cross. Each of the three
+steps aside from something: CH2_OA from a +5VA via, PG_ANA to pass between two EN_ANA vias 1 mm apart,
+MUTE_K from OUT_MUTE's pad at (65.8, 51.3). The step is as long wherever it is taken along the run, so
+the search has no reason to take it at the bend before; a finishing pass has to move it there, and the
+one written to (cac497d) is the one not in main. How many of the 94 could go was not counted.
 
 Sharp and curved. Counted on the fresh board against the board as pcb handed it to astar: 3764 piece
 ends on an arc; 778 sharp corners. 84 of the sharp ones are in copper pcb laid in Python before the
