@@ -100,4 +100,68 @@ In the router's model, in three places, one idea: the terminal is the conductor.
   its fill costs what a plane drop's does, and ending on other copper of the net costs what
   sharing does.
 
-Numbers and pictures: see the end of this file once the runs are in.
+## What the runs showed (21 Dec)
+
+The bare board (`four-layer/router/b0`) through `pcb astar BOARD --closed In2.Cu --tracks ...`,
+`$ASTAR` naming the binary; each run in a scratch copy of the design, the board, plan and log copied
+to `interface/build/pcb/four-layer/joined/{main,new,lanes}`. `main` reproduces `router/fresh` exactly.
+
+| | main 7dd8d43 | joined-pins ccad593 | joined-pins-lanes ea42036 |
+|---|---|---|---|
+| nets joined | 341 of 345 | 341 of 345 | 341 of 345 |
+| nets open | DAC_RSTN, DAC_SDIN18, GND, LINEOUT_VCPFN | the same four | the same four |
+| astar seconds | 24.3 (4.5 kept, 19.5 on boards not kept) | 11.2, routed once | 32.3 (10.0 kept, 22.0 not kept) |
+| whole verb, wall | 83.6 s | 68.4 s | 93.1 s |
+| style rules (exits, cross, pairs) | left out | kept | left out |
+| track, vias (astar's count) | 8065.6 mm, 897 | 8011.0 mm, 878 | 8143.0 mm, 899 |
+| KiCad unrouted | 7 | 7 | 7 |
+| KiCad errors besides (34 via-in-paste, 10 via-in-pad) | 44 | 44 | 44 |
+| KiCad warnings | 257 | 251 | 259 |
+| pcb odd: wrong-way | 30 | 45 | 33 |
+| curl | 7 | 16 | 18 |
+| detour | 17 | 21 | 19 |
+| jog | 94 | 132 | 95 |
+| covers / bead / sharp | 7 / 4 / 5 | 7 / 5 / 6 | 7 / 4 / 6 |
+| twice / loop / dead-end | 17 / 10 / 1 | 20 / 11 / 1 | 18 / 11 / 1 |
+
+Read with care: the odd counts of joined-pins are higher than main's because it keeps the style rules,
+and on this board the style rules make more odd copper, not less. Main's own first board (`--once`, the
+rules on, 340 of 345): wrong-way 46, curl 16, detour 25, jog 136, twice 31. Against that, like for like,
+joined-pins is 45 / 16 / 21 / 132 / 20.
+
+What the fix does and does not do, by the pictures in `four-layer/joined/pics`:
+
+- Done: the ground half. `main-u24.png` against `new-u24.png`: U24.24 no longer runs 4.8 mm down the
+  exposed pad to a via beyond the far corner; it ends in the pad's corner after 0.2 mm. The same at
+  U26 and U34 (`main-u26.png`, `new-u26.png`, `main-u34.png`, `new-u34.png`): the corner ground pins
+  go into the exposed pad.
+- Not done: the +3V3 groups at U24's top left. On joined-pins they are wired as on main (37..39 a via
+  at 37 and a track at 39; 31..34 two pieces). The pricing is in and is not enough.
+
+Why the pricing is not enough (found after the first build, with evidence):
+
+1. A rail group's own via stands in a shared mouth. Every fenced pin holds a lane and a mouth
+   (`passes/fences.rs`), a ground pin that is tied to the exposed pad and never leaves included. The
+   ground class's mouth is 0.756 mm, the pins 0.5 mm apart, so every via site in front of a rail group
+   is also in a ground pin's mouth and costs `mouth_mm`, 6 mm. Verbose log: U24.41 costs 4360 on
+   joined-pins (wired to its neighbour) and 2834 with the ground mouths gone.
+2. With the mouths gone (the lanes branch) the groups are still wired to each other
+   (`lanes-u24.png`, `lanes-once-u24.png`): one wide trunk down the left side with one via for three
+   groups, and on round the corner to 31..34. In the tree model every track of the net is an end;
+   at equal price the nearest end wins, and a neighbour's track is nearer than a site for a 0.81 mm
+   via. A plane drop can end only on a pad or a via, never on a track: that is why the six-layer
+   boards have a via a group (via at (61.6, 31.2), (61.6, 33.4), (61.6, 34.8) on `3-version-2`).
+3. The lanes branch also shows what the ground mouths were doing for their neighbours: without them
+   +3V3 takes the room in front of U48.19 and I2C_SCL is open for room on the first board.
+
+What would finish it: a net with fill to go down into is routed conductor by conductor as the drops
+are, each tied group one job that ends in the fill by a via of its own, or on a via or pad of the net
+at the price of sharing, never on a track; what is not over its fill is then wired to those. That is
+the drop model given to a region pour, and it is not written.
+
+Gate: `./gate.sh --light` fails on joined-pins in two places, neither repaired. `tests/style.rs`
+`a_tapped_pin_a_near_pad_a_lone_pin_and_a_wide_net_on_thin_pins` asserts that a lone ground corner pin
+gets a straight piece to a via of its own; it now runs an L of 1.3 mm inside the ring to the corner pin
+beside it, which is down. `tests/same.sh`: g474's copper differs from the golden in six nets (+3V3, GND,
+SAI_FS, SAI_MCLK, SAI_SDA, SAI_SDB), 41 of 41 joined and `astar check` clean; not reviewed, the golden
+not recorded again. The full gate was not run.
