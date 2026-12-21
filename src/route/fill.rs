@@ -200,6 +200,12 @@ impl Router {
         self.base_of(net, self.pour_zones(net))
     }
 
+    /// A net's pours as they would be filled now, for a caller that comes before the route has them
+    /// (`Router::pours`); None for a net without one.
+    pub(crate) fn pour_now(&self, net: u16) -> Option<Pour> {
+        self.pour_base(net).map(|base| self.filled(&base, net))
+    }
+
     /// What never changes about the fill of a net's plane; None for a net with no plane a zone draws.
     pub(crate) fn plane_base(&self, net: u16) -> Option<PourBase> {
         self.base_of(net, self.plane_zones(net))

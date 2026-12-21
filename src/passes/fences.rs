@@ -5,7 +5,7 @@ use crate::geom::{hypot, Shape};
 use super::{Pass, Step};
 use crate::route::{Access, Router, StaticObj};
 use crate::search::{Price, DX, DY};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub const PASS: Pass = Pass {
     name: "fences",
@@ -27,6 +27,8 @@ impl Router {
         let mut made: Vec<(usize, (f64, f64), (usize, usize), u8, f64)> = Vec::new();
         // outward fences: (net, layer, end point, direction)
         let mut lanes: Vec<(u16, usize, (f64, f64), (f64, f64), f64)> = Vec::new();
+        // (the pad each lane is of)
+        let mut lane_pad: Vec<usize> = Vec::new();
         for outward in [true, false] {
             for pi in 0..np {
                 let pad = &self.sc.pads[pi];
@@ -98,15 +100,31 @@ impl Router {
                     // A lane is the way out of a conductor that still has to get out. A pad whose copper is
                     // in its net's plane already (tied to a pad that is down, `passes::ties`) has none to
                     // keep: its fence is where a track of its net may stand on it, and it holds no lane and
-                    // no mouth against the pins beside it
+                    // no mouth against the pins beside it. (A net with a pour: below, when every fence stands)
                     let down = self.sc.nets[net as usize].plane.map_or(false, |pl| self.old.of_pad.get(&pi).map_or(false, |&k| self.old.isles[k].layers & (1 << pl) != 0));
                     if outward && !down {
                         lanes.push((net, if pad.back { self.f.nl - 1 } else { 0 }, g, (sgn * ux, sgn * uy), half));
+                        lane_pad.push(pi);
                     }
                     break;
                 }
             }
         }
+        // The same for a net with a pour: its fill is the copper it goes down into, and a pad whose island
+        // of old copper lies in that fill is down already
+        let mut fills: HashMap<u16, Option<crate::route::fill::Pour>> = HashMap::new();
+        let mut keep = vec![true; lanes.len()];
+        for (i, &(net, ..)) in lanes.iter().enumerate() {
+            if self.sc.nets[net as usize].plane.is_some() {
+                continue;
+            }
+            let Some(&k) = self.old.of_pad.get(&lane_pad[i]) else { continue };
+            if let Some(pm) = fills.entry(net).or_insert_with(|| self.pour_now(net)) {
+                keep[i] = !self.old.isles[k].nodes.iter().any(|&(l, y, x)| pm.comp[self.f.idx(l as usize, y as usize, x as usize)] != 0);
+            }
+        }
+        let mut kept = keep.iter();
+        lanes.retain(|_| *kept.next().unwrap());
         let mut fenced = vec![false; np];
         for &(pi, e0, (gx, gy), _, half) in &made {
             let pad = &self.sc.pads[pi];

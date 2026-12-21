@@ -4,6 +4,7 @@ use crate::field::{ddist, sdist};
 use crate::geom::{hypot, Shape};
 use super::{Pass, Step};
 use crate::route::{Ask, Job, JobKind, Node, Router};
+use crate::search::{DX, DY};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -72,8 +73,9 @@ impl Router {
     /// its islands of old copper that reach the plane's layer (an exposed pad on its vias, the pins tied
     /// into it, a pad on a via laid first), by the nodes a track of the net may end on in each. A pad
     /// that holds a via (an exposed pad, a tab) joins whatever touches it and is entered anywhere on its
-    /// rim; a pin where a track starts from it. Such a conductor is the plane for the rest of its net:
-    /// what reaches it is down.
+    /// rim: at the nodes where a track coming in first has its round end wholly inside the pad's copper,
+    /// which is where the track is drawn to (`enter_only`). A pin where a track starts from it. Such a
+    /// conductor is the plane for the rest of its net: what reaches it is down.
     pub(crate) fn down_nodes(&mut self, net: u16) -> Rc<HashMap<Node, usize>> {
         if let Some(d) = self.down.get(&net) {
             return d.clone();
@@ -81,7 +83,7 @@ impl Router {
         let mut out: HashMap<Node, usize> = HashMap::new();
         if let Some(pl) = self.sc.nets[net as usize].plane {
             let t = self.t_min(net);
-            let rim = 1.5 * self.f.pitch;
+            let half = self.sc.nets[net as usize].width / 2.0;
             for isle in self.old.isles.iter().filter(|i| i.net == net && i.layers & (1 << pl) != 0) {
                 for &q in isle.pads.iter().filter(|&&q| !self.sc.pads[q].tht && !self.old.tapped.contains(&q)) {
                     let pad = &self.sc.pads[q];
@@ -89,10 +91,18 @@ impl Router {
                     if self.holds_via(q) {
                         let (bx0, by0, bx1, by1) = pad.shape.bbox();
                         let ((x0, y0), (x1, y1)) = (self.f.node_near(bx0, by0), self.f.node_near(bx1, by1));
-                        for y in y0.max(1)..=y1.min(self.f.h - 2) {
-                            for x in x0.max(1)..=x1.min(self.f.w - 2) {
-                                let (px, py) = (self.f.wx(x), self.f.wy(y));
-                                if pad.shape.dist(px, py) > 0.0 || pad.shape.depth(px, py) > rim || sdist(&self.f.cells[self.f.idx(l, y, x)], net) < t {
+                        let (ys, xs) = (y0.max(1)..=y1.min(self.f.h - 2), x0.max(1)..=x1.min(self.f.w - 2));
+                        // (a pad narrower than the track is wide takes it as deep as it goes)
+                        let deep = ys.clone().flat_map(|y| xs.clone().map(move |x| (x, y))).map(|(x, y)| pad.shape.depth(self.f.wx(x), self.f.wy(y))).fold(0.0, f64::max);
+                        let half = half.min(deep);
+                        for y in ys {
+                            for x in xs.clone() {
+                                let inside = |x: usize, y: usize| pad.shape.depth(self.f.wx(x), self.f.wy(y)) >= half - 1e-9;
+                                if !inside(x, y) || sdist(&self.f.cells[self.f.idx(l, y, x)], net) < t {
+                                    continue;
+                                }
+                                // (the first such node on a way in: one a step from a node that is not)
+                                if (0..8).all(|d| inside((x as i32 + DX[d]) as usize, (y as i32 + DY[d]) as usize)) {
                                     continue;
                                 }
                                 out.entry((l as u8, y as u16, x as u16)).or_insert(q);
@@ -141,12 +151,13 @@ impl Router {
         let mut sources = Vec::new();
         self.pad_sources(p, &mut sources);
         // (else it goes down itself, from the pad, from anywhere on that old copper, or from another pad
-        // of it: the conductor is left where that is best, not where its first pad is. A pad that cannot
-        // be left on its layer, an exposed pad in its ring of pins, is no place to leave from)
+        // of it: the conductor is left where that is best, not where its first pad is. Which of its pads
+        // can be left the field says: a pad with no node where a track may stand gives no start
+        // (`pad_sources`), and a search from one shut in on its layer ends in its own copper)
         let mut mates: Vec<usize> = Vec::new();
         if let Some(k) = isle {
             sources.extend(self.old.isles[k].nodes.iter().map(|&(l, y, x)| (l, y, x, 0)));
-            mates = self.old.isles[k].pads.iter().copied().filter(|&q| q != p && !self.sc.pads[q].tht && !self.old.tapped.contains(&q) && !self.ringed(q)).collect();
+            mates = self.old.isles[k].pads.iter().copied().filter(|&q| q != p && !self.sc.pads[q].tht && !self.old.tapped.contains(&q)).collect();
             for &q in &mates {
                 self.pad_sources(q, &mut sources);
             }

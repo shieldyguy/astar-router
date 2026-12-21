@@ -373,6 +373,12 @@ fn a_tapped_pin_a_near_pad_a_lone_pin_and_a_wide_net_on_thin_pins() {
     // sharing, where that is nearer than a via of its own
     let lone: Vec<_> = of("GND").into_iter().filter(|t| t.2.iter().any(|&p| same(p, (15.4275, 14.75)))).collect();
     assert!(lone.len() == 1 && same(lone[0].2[0], (15.4275, 14.75)) && same(*lone[0].2.last().unwrap(), (14.75, 15.4275)), "{:?}", lone);
+    // (and its shape: in along the pin's own line, one step at 45 degrees where the two lines meet, out
+    // along the other pin's line; nothing else)
+    let mut shape = lone[0].2.clone();
+    shape.dedup_by(|a, b| same(*a, *b));
+    let want = [(15.4275, 14.75), (14.85, 14.75), (14.75, 14.85), (14.75, 15.4275)];
+    assert!(shape.len() == want.len() && shape.iter().zip(want.iter()).all(|(a, b)| same(*a, *b)), "{:?}", shape);
     assert!(!vias("GND").iter().any(|v| (v.0 - 15.4275).hypot(v.1 - 14.75) < 2.0), "{:?}", vias("GND"));
     // Q.2 into its tab at the pin's width, and the near pad C1.1 straight up into the tab at the net's
     // width, ending in the tab's edge (its lower edge at y = 11.2): no via, nothing else on the net
