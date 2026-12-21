@@ -75,7 +75,10 @@ impl Router {
         let n = self.jobs.len();
         // (the stated bypass pairs before any other copper of any net: `bypass`)
         let pair = |r: &Router, j: usize| r.jobs[j].kind.name == super::bypass::PAIR.name;
-        let order: Vec<usize> = (0..n).filter(|&j| pair(self, j)).chain((0..n).filter(|&j| !pair(self, j))).collect();
+        // (then the differential pairs, before any plane drop or via of another net: the pair is the net
+        // that cares where it runs, and what comes after stands clear of it)
+        let duo = |r: &Router, j: usize| !pair(r, j) && r.duos.iter().any(|d| !d.off && (d.p == r.jobs[j].net || d.n == r.jobs[j].net));
+        let order: Vec<usize> = (0..n).filter(|&j| pair(self, j)).chain((0..n).filter(|&j| duo(self, j))).chain((0..n).filter(|&j| !pair(self, j) && !duo(self, j))).collect();
         for j in order {
             if self.out_of_time() {
                 break;

@@ -119,8 +119,9 @@ struct Port {
     turn: [Pt; 2],
 }
 
-/// The two parts a pair runs between: the two farthest apart of the parts both nets have a pad on, with
-/// the pad of each net there (the nearest two, where a part has more).
+/// The two ends a pair runs between: the two farthest apart of the parts both nets have a pad on, with
+/// the pad of each net there (the nearest two, where a part has more); or the one part they share and
+/// the two pads their legs end on.
 fn ends(sc: &Scene, p: usize, n: usize) -> Option<[(usize, usize); 2]> {
     let mut shared: Vec<(usize, usize)> = Vec::new();
     for &a in &sc.nets[p].pads {
@@ -140,6 +141,29 @@ fn ends(sc: &Scene, p: usize, n: usize) -> Option<[(usize, usize); 2]> {
         if let Some((_, x, y)) = best {
             shared.push((x, y));
         }
+    }
+    // One part shared: the pair leaves that part's two pins, and its other end is where its legs end,
+    // each on a pad of its own (the nearest two of the two nets' other pads), as long as the legs head
+    // the same way: those two pads nearer each other than they are to the pins the pair leaves.
+    if shared.len() == 1 {
+        let ref_ = &sc.pads[shared[0].0].ref_;
+        let mut best: Option<(f64, usize, usize)> = None;
+        let here = |q: usize| sc.pads[q].ref_ != *ref_;
+        for &x in sc.nets[p].pads.iter().filter(|&&x| here(x)) {
+            for &y in sc.nets[n].pads.iter().filter(|&&y| here(y)) {
+                let d = hypot(sc.pads[x].x - sc.pads[y].x, sc.pads[x].y - sc.pads[y].y);
+                if best.map_or(true, |b| d < b.0) {
+                    best = Some((d, x, y));
+                }
+            }
+        }
+        let (d, x, y) = best?;
+        let near = ((sc.pads[shared[0].0].x + sc.pads[shared[0].1].x) / 2.0, (sc.pads[shared[0].0].y + sc.pads[shared[0].1].y) / 2.0);
+        let far = ((sc.pads[x].x + sc.pads[y].x) / 2.0, (sc.pads[x].y + sc.pads[y].y) / 2.0);
+        if d >= hypot(far.0 - near.0, far.1 - near.1) {
+            return None;
+        }
+        return Some([shared[0], (x, y)]);
     }
     if shared.len() < 2 {
         return None;
@@ -179,7 +203,7 @@ pub(crate) fn plan(sc: &mut Scene, skip: bool) -> (Vec<Duo>, Vec<(u16, String)>)
             continue;
         }
         let Some(e) = ends(sc, p, n) else {
-            not.push(two("its two nets share fewer than two parts".into()));
+            not.push(two("its two nets share no part, or share one and their legs end further apart than they run".into()));
             continue;
         };
         let side = |q: usize| if sc.pads[q].tht { None } else { Some(if sc.pads[q].back { nl - 1 } else { 0 }) };
@@ -327,7 +351,8 @@ impl Router {
                 clear(p, [cp, turn[0], ends[0]]) && clear(n, [cn, turn[1], ends[1]])
             });
             let Some((q, turn)) = fit else { continue };
-            let node = (0..=(far / pitch) as usize).map(|k| self.f.node_near(q.0 + a.0 * k as f64 * pitch, q.1 + a.1 * k as f64 * pitch)).find(|&(x, y)| x > 0 && y > 0 && x + 1 < self.f.w && y + 1 < self.f.h && crate::field::sdist(&self.f.cells[self.f.idx(layer, y, x)], net) >= t_min);
+            // (the first clear node out from the port, none behind it: the line leaves the port forward)
+            let node = (0..=(far / pitch) as usize).map(|k| self.f.node_near(q.0 + a.0 * k as f64 * pitch, q.1 + a.1 * k as f64 * pitch)).find(|&(x, y)| x > 0 && y > 0 && x + 1 < self.f.w && y + 1 < self.f.h && crate::field::sdist(&self.f.cells[self.f.idx(layer, y, x)], net) >= t_min && (self.f.wx(x) - q.0) * a.0 + (self.f.wy(y) - q.1) * a.1 >= -1e-9);
             if let Some(node) = node {
                 out.push(Port { q, out: a, node, turn });
             }
@@ -538,7 +563,8 @@ impl Router {
             crate::json::num(w),
             crate::json::num(gap),
             self.sc.pads[e[0].0].ref_,
-            self.sc.pads[e[1].0].ref_,
+            // (an end on two parts, where the nets share one part only: both are named)
+            if self.sc.pads[e[1].0].ref_ == self.sc.pads[e[1].1].ref_ { self.sc.pads[e[1].0].ref_.clone() } else { format!("{} and {}", self.sc.pads[e[1].0].ref_, self.sc.pads[e[1].1].ref_) },
             if lp >= ln { &self.sc.nets[p as usize].name } else { &self.sc.nets[n as usize].name },
             (lp - ln).abs()
         );

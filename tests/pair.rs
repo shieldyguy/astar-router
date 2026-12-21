@@ -90,3 +90,19 @@ fn a_pair_the_board_carries_track_of_is_not_laid_again() {
     assert!(again.get("nets").arr().iter().all(|n| n.get("tracks").arr().is_empty()), "nothing is left to lay");
     assert!(said(&again).contains("carries track of it already"), "{}", said(&again));
 }
+
+#[test]
+fn a_pair_whose_nets_share_one_part_runs_from_its_pins_to_the_two_pads_its_legs_end_on() {
+    // U1's two pads become the pads of two parts, C1 and C2: the nets share J1 alone. Before, this was two
+    // nets ("share fewer than two parts").
+    let mut j = scene();
+    let J::Obj(top) = &mut j else { panic!() };
+    let J::Arr(pads) = &mut top.iter_mut().find(|(k, _)| k == "pads").unwrap().1 else { panic!() };
+    for q in pads.iter_mut().filter(|q| q.get("ref").s() == Some("U1")) {
+        let name = if q.get("net").s() == Some("DP") { "C1" } else { "C2" };
+        let J::Obj(o) = q else { panic!() };
+        o.iter_mut().find(|(k, _)| k == "ref").unwrap().1 = J::Str(name.into());
+    }
+    let p = plan(&j, &Cfg::default());
+    assert!(said(&p).starts_with("laid as a pair on F.Cu") && said(&p).contains("to the pads of C1 and C2"), "{}", said(&p));
+}
