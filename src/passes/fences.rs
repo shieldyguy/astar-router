@@ -267,6 +267,7 @@ impl Router {
             }
         }
         self.stats.fences = made.len();
+        self.build_fronts();
         // fan lanes: the way out in front of each outward fence. Another net pays to run through it (the
         // cost term "lane"), and no via of another net may stand in its mouth, where it would shut the
         // pin in; where two mouths overlap, a via of either net costs more (the cost term "mouth").
@@ -337,5 +338,98 @@ impl Router {
                 }
             }
         }
+    }
+
+    /// Fronts: a track wider than a fine-pitch pad never stands in front of that pad's end, in the pad's
+    /// own width carried straight out as far as a via of the pad's net needs there (clearance, via,
+    /// clearance), unless it starts or ends on that pad. Whatever the net, the pad's own included, and
+    /// whether or not the pad still has to get out: a bar in the search (`search::Front`), not a price.
+    /// A fine-pitch pad is one that would get fences: too narrow for a track on the grid beside it.
+    fn build_fronts(&mut self) {
+        let pitch = self.cfg.pitch;
+        // (the widest track the board draws: no node further off than that one's reach is in a front)
+        let half_max = self.sc.nets.iter().map(|n| n.width).fold(0.0f64, f64::max) / 2.0;
+        let (mut at, mut home): (Vec<(u32, u32)>, Vec<(u32, u32)>) = (Vec::new(), Vec::new());
+        let mut fronts: Vec<crate::search::Front> = Vec::new();
+        for pi in 0..self.sc.pads.len() {
+            let pad = &self.sc.pads[pi];
+            if pad.tht {
+                continue;
+            }
+            let (ux, uy, half_len, half_short) = match &pad.shape {
+                Shape::Poly { pts, r } if pts.len() == 4 => {
+                    let e0 = (pts[1].0 - pts[0].0, pts[1].1 - pts[0].1);
+                    let e1 = (pts[2].0 - pts[1].0, pts[2].1 - pts[1].1);
+                    let (l0, l1) = (hypot(e0.0, e0.1), hypot(e1.0, e1.1));
+                    if l0 < 1e-9 || l1 < 1e-9 {
+                        continue;
+                    }
+                    if l0 >= l1 {
+                        (e0.0 / l0, e0.1 / l0, l0 / 2.0 + r, l1 / 2.0 + r)
+                    } else {
+                        (e1.0 / l1, e1.1 / l1, l1 / 2.0 + r, l0 / 2.0 + r)
+                    }
+                }
+                Shape::Capsule { ax, ay, bx, by, r } => {
+                    let l = hypot(bx - ax, by - ay);
+                    if l < 1e-6 {
+                        continue;
+                    }
+                    ((bx - ax) / l, (by - ay) / l, l / 2.0 + r, *r)
+                }
+                _ => continue,
+            };
+            let net = pad.net;
+            let clr = self.net_clr(net);
+            let t_mm = self.t_min(net) as f64 * TICK;
+            if half_short >= t_mm + pitch * 0.71 - clr || half_len < 1.3 * half_short || half_short >= half_max - 1e-9 {
+                continue;
+            }
+            let sgn = if ux * (pad.x - pad.fx) + uy * (pad.y - pad.fy) >= 0.0 { 1.0 } else { -1.0 };
+            let (out, l) = ((sgn * ux, sgn * uy), if pad.back { self.f.nl - 1 } else { 0 });
+            let end = (pad.x + out.0 * half_len, pad.y + out.1 * half_len);
+            let depth = 2.0 * clr + self.kind(net).size;
+            let k = fronts.len() as u32;
+            let far = (end.0 + out.0 * (depth + half_max), end.1 + out.1 * (depth + half_max));
+            let m = half_short + half_max + pitch;
+            let (x0, y0) = self.f.node_near(end.0.min(far.0) - m, end.1.min(far.1) - m);
+            let (x1, y1) = self.f.node_near(end.0.max(far.0) + m, end.1.max(far.1) + m);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let (dx, dy) = (self.f.wx(x) - end.0, self.f.wy(y) - end.1);
+                    let (a, o) = (dx * out.0 + dy * out.1, (dy * out.0 - dx * out.1).abs());
+                    if a > -1e-9 && a < depth + half_max && o < half_short + half_max {
+                        at.push((self.f.idx(l, y, x) as u32, k));
+                    }
+                }
+            }
+            // where a track that starts or ends on the pad stands: the pad's copper and its access nodes
+            let b = pad.shape.bbox();
+            let ((x0, y0), (x1, y1)) = (self.f.node_near(b.0, b.1), self.f.node_near(b.2, b.3));
+            let mut own: Vec<u32> = Vec::new();
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    if pad.shape.dist(self.f.wx(x), self.f.wy(y)) <= 0.011 {
+                        own.push(self.f.idx(l, y, x) as u32);
+                    }
+                }
+            }
+            own.extend(self.acc[pi].iter().map(|a| self.f.idx(l, a.y as usize, a.x as usize) as u32));
+            own.sort_unstable();
+            own.dedup();
+            home.extend(own.iter().map(|&i| (i, k)));
+            fronts.push(crate::search::Front { end, out, half: half_short, depth, home: own });
+        }
+        at.sort_unstable();
+        home.sort_unstable();
+        home.dedup();
+        let mut bits = vec![0u64; self.f.cells.len() / 64 + 1];
+        for &(i, _) in &at {
+            bits[i as usize >> 6] |= 1 << (i & 63);
+        }
+        self.costs.fronts = fronts;
+        self.costs.front_at = at;
+        self.costs.front_home = home;
+        self.costs.in_front = bits;
     }
 }

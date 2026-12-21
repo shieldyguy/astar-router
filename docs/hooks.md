@@ -120,6 +120,13 @@ by the width) and `mouth` (no foreign via in a lane's mouth; where two mouths ov
 net costs `mouth_mm` more), both written by the `fences` pass; and `pour` (a step inside another net's
 pour costs `--cross` steps more), written by the `cross` pass.
 
+Not a term, a bar: the **front** of a fine-pitch pad (`search::Front`, written by the `fences` pass,
+read at the search's step test). A track of a net wider than a fine-pitch pad never stands in front of
+that pad's end, in the pad's own width carried straight out as far as a via of the pad's net needs there
+(clearance, via, clearance), unless it starts or ends on that pad; the pad's own net included, a stub
+included. Where the board then leaves a net no way at all, the search is run once more with a stub no
+wider than the pin let through (`Router::solve`, `Query::front_neck`).
+
 How it is kept (T11's to change, not the calls above): all terms are summed as they are written into one
 byte of the field's cell, `Cell::toll`, a price class, with the spared net in `Cell::toll_net`; a cell
 that owes to more than one owner is marked `SEVERAL` and kept in a side table. So the search reads what

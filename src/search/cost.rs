@@ -30,6 +30,14 @@ pub struct Costs {
     /// for the fences' end nodes (`passes::fences`). Such a pad is met at a fence's end, on its axis:
     /// its copper is where a track starts or ends and nothing runs through it
     pub fenced: Vec<u64>,
+    /// the fronts of the fine-pitch pads (`passes::fences`, `Front`); `front_at`: (field index, front),
+    /// sorted, every node where a track of the board's widest net would stand in a front; `front_home`:
+    /// (field index, front), sorted, the nodes a track that starts or ends on the front's pad stands on;
+    /// `in_front`: one bit per node, set where `front_at` has the node (the search asks this first)
+    pub fronts: Vec<Front>,
+    pub front_at: Vec<(u32, u32)>,
+    pub front_home: Vec<(u32, u32)>,
+    pub in_front: Vec<u64>,
     /// the nodes down the middle of such a pad, away from its centre (field index -> the heading from the
     /// node to the centre): a path that ends on one goes on to the centre in that heading, in the pad's
     /// own copper, and the bend it makes there is paid like any other (`passes::exits`)
@@ -48,6 +56,28 @@ pub struct Costs {
     /// via sites reserved for more than one net: node -> (net, the term that reserved it)
     via_several: HashMap<u32, Vec<(u16, TermId)>>,
     via_term: Vec<u8>,
+}
+
+/// The front of a fine-pitch pad: the pad's own width carried straight out past its outer end, as far as
+/// a via of the pad's net needs to stand there clear of what passes (clearance, via, clearance). A track
+/// wider than the pad does not stand in it, of any net, the pad's own included, unless it starts or
+/// ends on that pad: the search closes the step (`Costs::barred`).
+pub struct Front {
+    /// the pad's outer end on its centre line, the way out, half the pad's width, how far out it goes
+    pub end: (f64, f64),
+    pub out: (f64, f64),
+    pub half: f64,
+    pub depth: f64,
+    /// the nodes (field index) a track that starts or ends on the pad stands on: the pad's copper and
+    /// its access nodes
+    pub home: Vec<u32>,
+}
+
+impl Front {
+    /// How far a point is off the front's middle line.
+    pub fn off(&self, x: f64, y: f64) -> f64 {
+        ((y - self.end.1) * self.out.0 - (x - self.end.0) * self.out.1).abs()
+    }
 }
 
 /// A cost term, as its owner named it.
@@ -94,7 +124,7 @@ pub const SEVERAL_NETS: u16 = 0xffff;
 
 impl Costs {
     pub fn new(step: Vec<[u32; 2]>, turn: [u32; 4], narrow_mul: u32, h_orth: u64, h_diag: u64, nodes: usize) -> Costs {
-        Costs { step, turn, narrow_mul, narrow_in: 0, exits: HashMap::new(), exit_price: 0, axis: HashMap::new(), in_pad: Vec::new(), fenced: Vec::new(), lands: HashMap::new(), h_orth, h_diag, terms: Vec::new(), classes: vec![Price::default()], several: HashMap::new(), via_net: vec![0; nodes], via_several: HashMap::new(), via_term: vec![0; nodes] }
+        Costs { step, turn, narrow_mul, narrow_in: 0, exits: HashMap::new(), exit_price: 0, axis: HashMap::new(), in_pad: Vec::new(), fenced: Vec::new(), fronts: Vec::new(), front_at: Vec::new(), front_home: Vec::new(), in_front: Vec::new(), lands: HashMap::new(), h_orth, h_diag, terms: Vec::new(), classes: vec![Price::default()], several: HashMap::new(), via_net: vec![0; nodes], via_several: HashMap::new(), via_term: vec![0; nodes] }
     }
 
     /// Whether the node is one of a pad with a front and a back (`axis` has it).
@@ -107,6 +137,21 @@ impl Costs {
     #[inline]
     pub fn in_fenced(&self, i: usize) -> bool {
         self.fenced.get(i >> 6).map_or(false, |w| w & (1 << (i & 63)) != 0)
+    }
+
+    /// The fronts a track of half width `half` centred on node `i` at (`x`, `y`) would stand in: its
+    /// copper within the front's rectangle, the pad narrower than the track.
+    pub fn fronts_at(&self, i: usize, x: f64, y: f64, half: f64) -> impl Iterator<Item = u32> + '_ {
+        let k = self.front_at.partition_point(|e| (e.0 as usize) < i);
+        self.front_at[k..].iter().take_while(move |e| e.0 as usize == i).map(|e| e.1).filter(move |&k| {
+            let fr = &self.fronts[k as usize];
+            if fr.half >= half - 1e-9 {
+                return false;
+            }
+            let (dx, dy) = (x - fr.end.0, y - fr.end.1);
+            let (a, o) = (dx * fr.out.0 + dy * fr.out.1, (dy * fr.out.0 - dx * fr.out.1).abs());
+            a > -1e-9 && a < fr.depth + half - 1e-9 && o < fr.half + half - 1e-9
+        })
     }
 
     /// A cost term by name: made the first time it is asked for.
@@ -288,6 +333,7 @@ mod tests {
             via_gap2: r.kinds[0].gap2,
             via_steps: r.via_steps,
             max_pops: u64::MAX,
+            front_neck: false,
         };
         let out = r.search.run(&r.f, &r.costs, &r.wear, &r.kinds[0].ok, &[], &q);
         r.search.clear_targets();

@@ -13,7 +13,7 @@
 mod cost;
 mod queue;
 
-pub use cost::{Costs, Price, Term, TermId, SEVERAL, SEVERAL_NETS};
+pub use cost::{Costs, Front, Price, Term, TermId, SEVERAL, SEVERAL_NETS};
 
 use crate::field::{ddist, sdist, Dist, Field, NO_DIR};
 use queue::{Entry, Queue};
@@ -135,6 +135,9 @@ pub struct Query<'a> {
     /// and two vias of one path keep this many steps apart
     pub via_steps: u8,
     pub max_pops: u64,
+    /// a stub may stand in a pin's front (`cost::Front`) where it is no wider than the pin: asked only
+    /// when the board leaves the net no way without it (`Router::solve`)
+    pub front_neck: bool,
 }
 
 pub enum Outcome {
@@ -165,6 +168,8 @@ pub struct Search {
     how: Vec<u8>,
     queue: Queue,
     aside: Vec<Aside>,
+    /// a front has refused a step since this was last cleared (`Router::solve`)
+    pub front_shut: bool,
     tmark: Vec<u64>,
     tlist: Vec<usize>,
     /// goals that cost `Query::dear_cost` to end on
@@ -190,6 +195,7 @@ impl Search {
             how: Vec::new(),
             queue: Queue::new(bshift),
             aside: Vec::new(),
+            front_shut: false,
             tmark: vec![0; (f.w * f.h * f.nl) / 64 + 1],
             tlist: Vec::new(),
             dmark: vec![0; (f.w * f.h * f.nl) / 64 + 1],
@@ -328,6 +334,18 @@ impl Search {
             }
         }
         let wide = q.t_nom > q.t_min;
+        // the fronts this search may stand in: those of the pads it starts on (here) or ends on (asked
+        // when a step first comes to one). 0: not asked yet, 1: open, 2: shut
+        let mut front_open = vec![0u8; c.fronts.len()];
+        if !c.fronts.is_empty() {
+            for &(l, y, x, _) in q.sources {
+                let i = ((l as usize * f.h + y as usize) * f.w + x as usize) as u32;
+                let k = c.front_home.partition_point(|e| e.0 < i);
+                for e in c.front_home[k..].iter().take_while(|e| e.0 == i) {
+                    front_open[e.1 as usize] = 1;
+                }
+            }
+        }
         // the cost terms' prices for this net, by price class
         let tolls = c.price_table(q.toll_mul);
         let mut soft = q.soft;
@@ -507,6 +525,30 @@ impl Search {
                             } else if how == IN {
                                 continue;
                             }
+                        }
+                    }
+                    // a track wider than a fine-pitch pad does not stand in front of that pad's end, unless
+                    // it starts or ends on that pad (`cost::Front`)
+                    if c.in_front.get(ci >> 6).map_or(false, |w| w & (1 << (ci & 63)) != 0) {
+                        // (at the net's own width, in a stub too: a neck is not a way along the row. The
+                        // middle of the front of a pad the search starts or ends on is that pin's way
+                        // out, and open whatever the pins beside it are)
+                        let (mut shut, mut way) = (false, false);
+                        for k in c.fronts_at(ci, to.0, to.1, if narrow && q.front_neck { q.half } else { q.half_nom }) {
+                            let k = k as usize;
+                            if front_open[k] == 0 {
+                                let ends = c.fronts[k].home.iter().any(|&i| (self.tmark[i as usize >> 6] | self.dmark[i as usize >> 6]) & (1 << (i & 63)) != 0);
+                                front_open[k] = if ends { 1 } else { 2 };
+                            }
+                            if front_open[k] == 2 {
+                                shut = true;
+                            } else if c.fronts[k].off(to.0, to.1) <= c.fronts[k].half.max(f.pitch * 0.5) + 1e-9 {
+                                way = true;
+                            }
+                        }
+                        if shut && !way {
+                            self.front_shut = true;
+                            continue;
                         }
                     }
                     let dd = ddist(cell, net);

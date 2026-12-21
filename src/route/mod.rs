@@ -161,6 +161,8 @@ pub struct Router {
     pub(crate) settled: bool,
     /// the last connection asked and not found (`solve`): the board itself leaves it no way
     pub(crate) no_way: bool,
+    /// the search under way may lay a stub in a pin's front (`solve`)
+    pub(crate) front_neck: bool,
     /// per net: the nodes of its stub pockets, sorted (`stub`); empty for a net that is never narrowed
     pub(crate) stubs: Vec<Vec<u32>>,
     /// where nets left open cannot pass at their width (`stub::Pinch`), for the report
@@ -785,6 +787,7 @@ impl Router {
             shun: Vec::new(),
             settled: false,
             no_way: false,
+            front_neck: false,
             stubs: Vec::new(),
             pinches: Vec::new(),
             stats: Stats { build_s: 0.0, route_s: 0.0, routings: 0, rips: 0, rounds: 0, fences: 0, corners: 0, rounded: 0, search_s: 0.0, lay_s: 0.0, lift_s: 0.0 },

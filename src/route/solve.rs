@@ -37,6 +37,21 @@ impl Router {
     /// (`walled_in`): `Router::no_way` then says that the pad is shut in by what stays, and not by the
     /// other nets or by the search's own limit.
     pub(crate) fn solve(&mut self, ask: &Ask) -> Option<(Vec<(u8, u16, u16)>, bool)> {
+        self.search.front_shut = false;
+        let got = self.solve_once(ask);
+        if got.is_some() || !self.no_way || !self.search.front_shut {
+            return got;
+        }
+        // The board leaves no way while the net keeps out of the fronts of the pins it does not start
+        // or end on (`search::Front`): a pin shut in by parts in front of it has only the way past its
+        // neighbours' ends, and takes it in a stub no wider than those pins
+        self.front_neck = true;
+        let got = self.solve_once(ask);
+        self.front_neck = false;
+        got
+    }
+
+    fn solve_once(&mut self, ask: &Ask) -> Option<(Vec<(u8, u16, u16)>, bool)> {
         self.no_way = false;
         let mut last = Outcome::Exhausted;
         for insist in [false, true] {
@@ -104,6 +119,7 @@ impl Router {
             via_gap2: self.kinds[kind].gap2,
             via_steps: self.via_steps,
             max_pops: ask.cap,
+            front_neck: self.front_neck,
         };
         let p0 = self.search.pops;
         let ts = Instant::now();
