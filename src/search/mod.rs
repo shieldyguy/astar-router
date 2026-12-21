@@ -486,6 +486,11 @@ impl Search {
                         continue;
                     }
                     let own = cell.sn1 == net && cell.sd1 == 0;
+                    // the copper of a pad that has fences is stepped onto from a start or as an end, and
+                    // nothing runs through it (`Costs::fenced`)
+                    if own && c.in_fenced(ci) && pd != PAR_SOURCE && (self.tmark[ci >> 6] | self.dmark[ci >> 6]) & (1 << (ci & 63)) == 0 {
+                        continue;
+                    }
                     // a net that keeps its width: the step at its own width, or a stub's
                     let mut narrow = false;
                     if wide && q.held {

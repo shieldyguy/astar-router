@@ -713,7 +713,17 @@ impl Router {
             // (a pad with a front and a back is stood on at its centre and at each end of its middle
             // line, `passes::exits`: the aim is whichever of them is nearest, one point, so a greedy search
             // has no flat stretch of estimate to put its last bend off along)
-            let tbox = (aim.2 as i32, aim.1 as i32, aim.2 as i32, aim.1 as i32);
+            let mut tbox = (aim.2 as i32, aim.1 as i32, aim.2 as i32, aim.1 as i32);
+            // (a pad with fences is met at the end of either: which one, the way there settles, not the
+            // straight line from the start, which for a pin on the far side of its part points at the end
+            // behind the pad. The aim is the stretch between the two)
+            if let Some(&i) = at.get(&aim).and_then(|v| v.iter().find(|&&i| g.joined[i])) {
+                if self.acc[pads[i]].iter().any(|a| a.via.is_some()) {
+                    for a in &self.acc[pads[i]] {
+                        tbox = (tbox.0.min(a.x as i32), tbox.1.min(a.y as i32), tbox.2.max(a.x as i32), tbox.3.max(a.y as i32));
+                    }
+                }
+            }
             let ask = Ask {
                 net,
                 sources,

@@ -136,6 +136,45 @@ impl Router {
                 c.fdir = head;
             }
         }
+        // The copper of a pad that has fences is where a track of its net starts or ends, and nothing runs
+        // through it: a track meets the pad at a fence's end, on the pad's axis, and never crosses the pad
+        // to come in by its far end (the search: `Costs::fenced`). That copper is the pad's own and each
+        // fence's as far as its end node: the round end beyond the node is the way onto it
+        self.costs.fenced = vec![0; self.f.cells.len() / 64 + 1];
+        for &(pi, e0, (gx, gy), _, half) in &made {
+            let pad = &self.sc.pads[pi];
+            let l = if pad.back { self.f.nl - 1 } else { 0 };
+            let (c, g) = ((pad.x, pad.y), (self.f.wx(gx), self.f.wy(gy)));
+            // (how far along the pad's centre line, from its centre, the fence's end node stands)
+            let d = hypot(e0.0 - c.0, e0.1 - c.1);
+            let u = ((e0.0 - c.0) / d, (e0.1 - c.1) / d);
+            let end = (g.0 - c.0) * u.0 + (g.1 - c.1) * u.1;
+            let run = [Shape::Capsule { ax: c.0, ay: c.1, bx: e0.0, by: e0.1, r: half }, Shape::Capsule { ax: e0.0, ay: e0.1, bx: g.0, by: g.1, r: half }];
+            let mut b = pad.shape.bbox();
+            for s in &run {
+                let sb = s.bbox();
+                b = (b.0.min(sb.0), b.1.min(sb.1), b.2.max(sb.2), b.3.max(sb.3));
+            }
+            let ((x0, y0), (x1, y1)) = (self.f.node_near(b.0, b.1), self.f.node_near(b.2, b.3));
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let (px, py) = (self.f.wx(x), self.f.wy(y));
+                    let i = self.f.idx(l, y, x);
+                    let cell = &self.f.cells[i];
+                    if cell.sn1 != pad.net || cell.sd1 != 0 {
+                        continue;
+                    }
+                    let along = (px - c.0) * u.0 + (py - c.1) * u.1;
+                    if pad.shape.dist(px, py) <= 0.0 || (along < end - pitch * 0.5 && run.iter().any(|s| s.dist(px, py) <= 0.0)) {
+                        self.costs.fenced[i >> 6] |= 1 << (i & 63);
+                    }
+                }
+            }
+        }
+        for &(pi, _, (gx, gy), _, _) in &made {
+            let i = self.f.idx(if self.sc.pads[pi].back { self.f.nl - 1 } else { 0 }, gy, gx);
+            self.costs.fenced[i >> 6] &= !(1 << (i & 63));
+        }
         self.stats.fences = made.len();
         // fan lanes: the way out in front of each outward fence. Another net pays to run through it (the
         // cost term "lane"), and no via of another net may stand in its mouth, where it would shut the
