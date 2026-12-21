@@ -132,9 +132,10 @@ joined-pins is 45 / 16 / 21 / 132 / 20.
 What the fix does and does not do, by the pictures in `four-layer/joined/pics`:
 
 - Done: the ground half. `main-u24.png` against `new-u24.png`: U24.24 no longer runs 4.8 mm down the
-  exposed pad to a via beyond the far corner; it ends in the pad's corner after 0.2 mm. The same at
-  U26 and U34 (`main-u26.png`, `new-u26.png`, `main-u34.png`, `new-u34.png`): the corner ground pins
-  go into the exposed pad.
+  exposed pad to a via beyond the far corner; it ends in the pad's corner after 0.2 mm. U26.30, a
+  ground corner pin on the bottom side, had a stub out to a via of its own and now goes into the
+  exposed pad's corner (`main-u26.png`, `new-u26.png`); U34 shows the same in its copper list
+  (`main-u34.png`, `new-u34.png`, drawn, not studied).
 - Not done: the +3V3 groups at U24's top left. On joined-pins they are wired as on main (37..39 a via
   at 37 and a track at 39; 31..34 two pieces). The pricing is in and is not enough.
 
@@ -165,3 +166,25 @@ gets a straight piece to a via of its own; it now runs an L of 1.3 mm inside the
 beside it, which is down. `tests/same.sh`: g474's copper differs from the golden in six nets (+3V3, GND,
 SAI_FS, SAI_MCLK, SAI_SDA, SAI_SDB), 41 of 41 joined and `astar check` clean; not reviewed, the golden
 not recorded again. The full gate was not run.
+
+## Two more things the owner saw
+
+Overshoot. The work on it is two commits. 5ef2f47 (20 Dec, in main, `finish/tight.rs` and
+`route/ends.rs::meet_drawn`): three pieces that two will do for become two where the outer lines cross.
+cac497d (19 Dec, branch `jog`, worktree `~/astar-router-jog`): "two hops end to end are drawn as the
+shortest run or elbow between their ends", the hook and the jog by name, 100 hooks to 74 on this board
+then. It was never merged: only `jog` contains it, and it now conflicts with main in `tight.rs`. On the
+fresh board `pcb odd --kind jog` counts 94 (136 with the style rules on). Three looked at
+(MUTE_K F.Cu 66.2,-52.0; PG_ANA F.Cu 92.2,-31.8; CH2_OA F.Cu 42.7,-49.7): two parallel runs joined by a
+piece of 0.4 to 0.6 mm, each corner rounded, the two arcs meeting in the middle of the short piece: an S.
+5ef2f47 does not reach it, because the outer lines are parallel and never cross. CH2_OA's is forced (a
++5VA via beside the run); the other two have nothing beside them that asks for it.
+
+Sharp and curved. Counted on the fresh board against the board as pcb handed it to astar: 3764 piece
+ends on an arc; 778 sharp corners. 84 of the sharp ones are in copper pcb laid in Python before the
+route (the tap runs and the bypass capacitors' tracks: straight pieces, no arc), 45 where a routed
+piece meets one of those, 649 in routed copper: 546 within 0.3 mm of a pad, 71 at a via, 77 in the open.
+`finish/arcs.rs` says why: it rounds routed copper only, and leaves a corner alone at a pad, at a via,
+where another track of the net joins, where the width changes, and where the legs are too short. So
+one board carries three corner rules: pcb's Python runs (always sharp), astar's routed copper (an arc
+unless one of five exceptions), and copper a reroute or a free keeps (as it was).
