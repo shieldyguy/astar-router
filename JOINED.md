@@ -279,7 +279,8 @@ back. Main draws it too (U24.16, MCLK_ADC). Three causes, each fixed in the mode
    a pin on the far side of its part that is the end of the fence toward the part, behind the pad; at
    twice the weight the search never opened the outer end (seen with a probe on SAI_FS: the outer node
    a target and never reached, the goal the inner node). The aim is now the stretch between the pad's
-   access nodes (`src/route/net.rs`, where the Ask's box is built).
+   access nodes (`src/route/net.rs`, where the Ask's box is built). Since f772646 only where the end
+   toward the part is the nearer: the fourth round, below.
 2. The pad's own copper. It cost a quarter a step and carried none of the long-pad rules (`exits`
    skipped a fenced pad), so the cheapest way to the inner end was through the pad. The copper of a pad
    that has fences, the pad's own and each fence's as far as its end node, is now stepped onto from a
@@ -287,8 +288,8 @@ back. Main draws it too (U24.16, MCLK_ADC). Three causes, each fixed in the mode
    in `search/mod.rs`).
 3. U24.16 has no fence away from its part: its centre line in front of the pad is too near pin 17's
    bypass track, so its only access node was the inner end. A pad whose outward fence did not fit has
-   its outer end stood on as a long pad's end is (`passes/exits.rs`). Only such pads: doing it for
-   every pad with one fence lost a net on dock.
+   its outer end stood on as a long pad's end is (first in `passes/exits.rs`; in `passes/fences.rs`
+   since f772646). Only such pads: doing it for every pad with one fence lost a net on dock.
 
 By router output, the copper lists of the two pins:
 
@@ -300,9 +301,9 @@ By router output, the copper lists of the two pins:
   through the pad to (11.35, 22.06), (11.25, 22.06), back to the centre. Now: via (10.95, 23.762),
   (11.1, 23.612), (11.25, 23.25), the centre; 25.58 mm against main's 26.77.
 
-Known limit: with the exits pass left out (the fallback board routed without the style rules) a pad
-whose outward fence did not fit is again met at its inner end alone; the outer node is made in
-`passes/exits.rs`.
+The limit this round left (with the exits pass out, a pad whose outward fence did not fit was met at
+its inner end alone, the outer node being made in `passes/exits.rs`) is gone since f772646: the node
+is made in `passes/fences.rs`.
 
 ### Goldens recorded again (fed55f1), each differing net against main 7dd8d43
 
@@ -313,6 +314,10 @@ Net-(U4-AUXOUT2), Net-(U4-LAUXIN), Net-(U4-RAUXIN), SAI_FS, SAI_SDA, SAI_SDB, GN
 SWO 0.58, VCP_RX 0.43 mm longer; +3V3 7.1 mm shorter with two more vias). Whole boards, branch
 against main: g474 827.2 mm and 95 vias against 829.4 mm and 103, 349071 nodes expanded against
 349722; dock 435.1 mm against 436.6 mm, 55 vias both, 3650747 expanded against 3651160.
+
+Wrong in that list: Net-(J1-CC2) was a regression, not better. The golden of fed55f1 held 14.96 mm
+with no via and 12 bends, round R3 and the connector, against main's 8.14 mm with two vias; length
+plus 5 mm a via called that better. The golden of ba15c6d replaces it: the fourth round, below.
 
 ### The shape rules the reviewer named (846cfb7)
 
@@ -392,6 +397,94 @@ paths as worked in here.
 
 Not verified in this round: the full gate (the light gate passes on 846cfb7); `pcb odd` on main's
 boards was not run again (figures from the earlier rounds); U26, U34 and U48 groups not drawn.
+
+## The outer end in the fence rule, and the aim (21 Dec, fourth round)
+
+After the second review (merge after two named fixes). Commits f772646 (code), ba15c6d (g474 golden).
+
+### 1. The outer end of a fenced pad is opened by the fence pass
+
+The review: with `--skip exits` the branch joined 340 of 345 on the bare board (AUD_LRCK open) where
+main joins 341, and the board the fallback routes has exits out too.
+
+Changed: a pad whose outward fence did not fit is stood on at its outer end in `passes/fences.rs`,
+which also leaves the pad's copper level with that node and beyond out of `Costs::fenced`.
+`passes/exits.rs` gives that node the direction a track lands in and does nothing else for a pad
+with fences. With exits on, dock and g474 came out the same copper as before the change.
+
+That alone did not bring the net back: still 340. U24.26 has both fences (end nodes (68.20, 29.90)
+outward and (68.20, 31.10) inward) and was shut in by ADC_SD, the track into R261.1 and AUD_BCLK, in
+a pocket with no room for a via. Switched off for one run each, in scratch builds: the closed-pad
+rule off, still 340 (AUD_BCLK open); the aim as on main, 341. The cause was the aim (2, below). No pad
+of this board has fences and no outer end to be met at (counted in a scratch build: none).
+
+### 2. The aim is the outer end where that is the nearer
+
+`route_tree` aims a search at the tree node nearest the start in a straight line, one point. 193cb6f
+made that the stretch between the two ends of a pad with fences, because a search aimed at the inner
+end never opened the outer one. The search is greedy (twice the weight, the first goal popped is
+kept), so with no end preferred it finds other ways first.
+
+g474 Net-(J1-CC2), R4 to J1.B5 (pad centre (34.75, 41.65), the connector's origin (33, 49), so the
+outer end is the one at y 41.1):
+
+| | copper | cost by the prices | nodes expanded |
+|---|---|---|---|
+| main 7dd8d43 | 8.14 mm, two vias, 4 bends, in from (34.75, 40.85), the outer end | 17229 | 3399 |
+| fed55f1 to 2b3d4b5 | 14.96 mm, no via, 12 bends, round R3 and the connector, in from (34.75, 42.21), the inner end | 15735 | 3494 |
+| f772646 | main's copper | 17229 | 3399 |
+
+Both ends were legal ends on main. By the prices the way round is the cheaper: two vias at 5 mm
+outweigh 6.8 mm of track. Main did not lay it because its search, aimed at the outer end, found the
+two-via way first. With the stretch aim switched off the branch laid main's copper; with the
+closed-pad rule switched off, still the way round.
+
+Now the aim is the pad's outer end, one point, where that end is the nearest in a straight line, as
+on main, and the stretch only where the end toward the part is the nearer (`Router::faces_out` in
+`src/route/access.rs`, used in `src/route/net.rs`). The prices are untouched and a via is still 5.
+The way round is still the cheaper by them: nothing in the model prices a run round a part, and the
+aim keeps the search off it without forbidding it.
+
+Tried and dropped, the outer end as the aim always: Net-(J1-CC2) main's copper and 341 with
+`--skip exits` on the first board (9.9 s), but the normal run 11.15 s, 33.4 M expanded, 8165.3 mm
+and 938 vias; dock 0.95 s against 0.49 s with other copper (435.3 mm, 57 vias); g474 833.7 mm and
+104 vias.
+
+### The numbers, one run each
+
+| | main 7dd8d43 | 2b3d4b5 | f772646 |
+|---|---|---|---|
+| g474 | 42 of 42, 829.4 mm, 103 vias | 827.2 mm, 95 vias | 821.5 mm, 97 vias |
+| g474, nodes expanded | 349722 | 349071 | 354713 |
+| g474 `--skip exits` | 42 of 42, 829.8 mm, 104 vias | | 42 of 42, 820.5 mm, 97 vias |
+| dock | 436.6 mm, 55 vias | 435.1 mm, 55 vias | the same copper as 2b3d4b5 |
+| bare board, nets joined | 341 of 345 (`--once` 340) | 341 | 341 |
+| bare board, astar s | 24.3, two boards (`--once` 6.5) | 6.6 | 8.9 and 9.4, two runs |
+| bare board, nodes expanded, M | (`--once` 24.7) | 25.3 | 29.4 |
+| bare board, track mm, vias | 8065.6, 897 | 8013.7, 919 | 8061.5, 926 |
+| KiCad unrouted, errors, warnings | 7, 44, 257 | 7, 44, 254 | 7, 44, 253 |
+| wrong-way, curl, detour, jog, loop | 30, 7, 17, 94, 10 (`--once` 46, 16, 25, 136, loop not counted) | 44, 17, 22, 138, 7 | 46, 19, 27, 139, 9 |
+| bare board `--skip exits` | 341, 7.0 s, on the first board | 340, 16.0 s (AUD_LRCK open) | 341, 16.2 s, on the second board |
+
+The bare board is 2.3 to 2.9 s slower than 2b3d4b5 and expands 16 % more; twice 31, covers 7, bead 7,
+sharp 5 and dead-end 1 are the same on both.
+
+`--skip exits` on f772646: the first board joins 340 (+5VA open: no way to U31.8, C216.1 among the
+other nets; 8.5 s with `--once`); the board routed without exits, cross and pairs joins 341 and is
+kept. With the closed-pad rule switched off for one run the first board joins 341 in 6.9 s
+(7996.1 mm, 917 vias), so that rule still costs the fifth net on that board. Why was not found: it
+is not a pad without an outer end. The fifth net is at the margin on this board in every build:
+main's own first board with exits on joins 340.
+
+g474 against main, 16 nets differ, each named in the message of ba15c6d: 9 better, 1 the same, 6
+worse (I2C_SCL 27.23 to 29.69 mm with 18 bends against 10, NRST, SAI_MCLK, SWO, VCP_RX, +3V3).
+Net-(J1-CC2), LINK_RX, LINK_TX and SAI_SCK are main's copper. SAI_FS meets U4.7 by a via on the
+pin's line at (11.25, 23.86) and 1.25 mm straight in.
+
+Not verified in this round: the full gate; a test of the outer-end opening with exits out (no scene
+with a pad whose outward fence does not fit); the U24, U26, U34 and U48 groups were not drawn again;
+every figure is one run. Not touched: I2C_SCL and SWO on g474, and `ringed` picking the via in the
+pad (`src/route/net.rs`, `src/passes/drops.rs`).
 
 ## Two more things the owner saw
 
