@@ -85,7 +85,8 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
          --bypass CAP=PIN: a near pair, CAP to PIN, that is the pin's way to the rest of its net: the track
                       from the pin to its capacitor is laid as --near lays it, and the net goes on from the
                       capacitor's pad, so the via to the net's pour stands at the capacitor and the pin is
-                      fed through it. Where the two cannot be joined on their layer, PIN is a pad like any
+                      fed through it. Where the two cannot be joined on their layer, PIN is a pad like any;
+                      astar: bypass: lines say how many pairs got their track and name the others, with why
          --drops NET: the net is joined off this board (a block laid out alone, its ground the host's pour):
                       its pads go down by vias (a pad may share one) and nothing joins the vias here
          exit: 0 every net joined, 1 nets open, 2 the input could not be taken, 3 a stub at a pad narrower than its net asks (with --strict),

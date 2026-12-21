@@ -46,8 +46,11 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   capacitor's pad: the via to the net's pour stands at the capacitor and the pin is fed through it. It is
   the caller's to say; astar guesses no pair. A pair with no free way on its layer when its net is laid
   (the two on opposite sides, or far apart with other nets between) is not joined so and the pin is a pad
-  like any; no line says which, so count them on the board. On a 345-net board with 52 pairs stated: 46
-  joined by a track, the via nearer the capacitor at 44 of 47, in 15 s, no net lost.
+  like any. The run says how many pairs got their track and names each that did not, with why
+  (`astar: bypass: C43.1=U9.19 (+3V3) has no track of its own from pin to capacitor: the way on F.Cu is
+  held by GND`; the two on opposite sides; its net open). A pad is named REF.NUM as the board has it. On a
+  345-net board with 52 pairs stated: 44 with a track of their own, the via nearer the capacitor at 44
+  of 47, in 15 s, no net lost.
 - Copper the board already has is joined as KiCad counts it: whatever copper of a net overlaps is one,
   pads lying on pads included. Lay the nets you want by hand first; astar builds on them.
 - The layers a net is routed on: `--route-on 'CLK*=B.Cu'` (several: `'CLK*=B.Cu,SPI_*=F.Cu+In2.Cu'`). Its

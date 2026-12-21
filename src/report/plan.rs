@@ -207,6 +207,36 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
             out.push(format!("astar: closed: {}.{} ({}) at {:.2},{:.2} is not joined to its pour on {}", pad.ref_, pad.num, r.sc.nets[pad.net as usize].name, pad.x, pad.y, name));
         }
     }
+    // the stated bypass pairs: how many are joined, and each that is not, with why
+    if !r.cfg.bypass.is_empty() {
+        let find = |name: &str| r.sc.pads.iter().position(|p| format!("{}.{}", p.ref_, p.num) == *name);
+        let mut not: Vec<String> = Vec::new();
+        for (c, p) in &r.cfg.bypass {
+            let (Some(cap), Some(pin)) = (find(c), find(p)) else { continue };
+            let net = r.sc.pads[cap].net;
+            let open = r.jobs.iter().any(|j| j.net == net && (j.open.contains(&cap) || j.open.contains(&pin)));
+            let (a, b) = (&r.sc.pads[cap], &r.sc.pads[pin]);
+            let across = a.back != b.back && !a.tht && !b.tht;
+            // (not among the near pairs to join: the board came with the two joined on their layer)
+            let came = !across && !r.old.near.iter().any(|x| x.0 == cap) && !r.old.tapped.contains(&cap);
+            if (r.bypass_ok.contains(&cap) || came) && !open && r.sc.nets[net as usize].wanted() {
+                continue;
+            }
+            let why = if !r.sc.nets[net as usize].wanted() {
+                "its net is not routed in this run".to_string()
+            } else if across {
+                "the two are on opposite sides of the board".to_string()
+            } else if open {
+                format!("its net {} is open at one of the two", r.sc.nets[net as usize].name)
+            } else {
+                r.bypass_why.get(&cap).cloned().unwrap_or_else(|| "its capacitor is a tapped pin's pad".to_string())
+            };
+            not.push(format!("astar: bypass: {}={} ({}) has no track of its own from pin to capacitor: {}", c, p, r.sc.nets[net as usize].name, why));
+        }
+        let n = r.cfg.bypass.len();
+        out.push(format!("astar: bypass: {} of {} stated pairs are joined pin to capacitor by a track of their own on their layer, the net going on from the capacitor{}", n - not.len(), n, if not.is_empty() { "" } else { "; in the others the pin is a pad like any, joined as its net is:" }));
+        out.extend(not);
+    }
     let stubs = r.notes.iter().filter(|n| n.kind == "stub").count();
     if stubs > 0 {
         out.push(format!("astar: note: {} {} narrower than asked at a pad, in a stub where the full width did not fit, and at full width everywhere else (the plan's notes say where; --strict exits 3 for it)", stubs, if stubs == 1 { "net is" } else { "nets are" }));

@@ -113,6 +113,10 @@ pub struct Router {
     pub(crate) old: old::Old,
     /// the pieces laid between neighbouring pins of one part on one net (`passes::ties`): the net, the piece
     pub ties: Vec<(u16, Track)>,
+    /// the capacitors' pads of the stated bypass pairs (`Cfg::bypass`) whose track to their pin is laid
+    pub bypass_ok: Vec<usize>,
+    /// and of those that are not, why
+    pub bypass_why: HashMap<usize, String>,
     /// how many of them take a pin into the pad it points at
     pub faced: usize,
     /// the guides: a net taken from one pad to another through checkpoints (`guide`)
@@ -754,6 +758,8 @@ impl Router {
             by_ends: None,
             old: old::Old::default(),
             ties: Vec::new(),
+            bypass_ok: Vec::new(),
+            bypass_why: HashMap::new(),
             faced: 0,
             guided: Vec::new(),
             tie_pads: Vec::new(),

@@ -71,4 +71,11 @@ fn a_bypass_pair_takes_its_pin_to_the_pour_from_the_capacitor() {
     let r = whole(board(), &Cfg { near: pair.clone(), bypass: pair, ..Cfg::default() });
     assert_eq!(at_pin(&r), 0, "{:?}", vias(&r));
     assert!(vias(&r).iter().any(|&v| d(v, cap) < 1.5), "{:?}", vias(&r));
+    assert!(r.lines(false).iter().any(|l| l.starts_with("astar: bypass: 1 of 1 stated pairs")), "{:?}", r.lines(false));
+    // a pair across the board has no track on one layer: the run says so, and the pin is a pad like any
+    let pair = vec![("TP1.1".to_string(), "U1.6".to_string())];
+    let r = whole(board(), &Cfg { near: pair.clone(), bypass: pair, ..Cfg::default() });
+    let said = r.lines(false);
+    assert!(said.iter().any(|l| l.starts_with("astar: bypass: 0 of 1 stated pairs")), "{:?}", said);
+    assert!(said.iter().any(|l| l.starts_with("astar: bypass: TP1.1=U1.6 (AUX) has no track of its own") && l.ends_with("opposite sides of the board")), "{:?}", said);
 }

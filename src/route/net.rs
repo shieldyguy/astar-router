@@ -3,6 +3,11 @@
 use super::{Ask, End, Job, JobKind, Node, Router};
 use crate::geom::hypot;
 use crate::scene::Scene;
+
+/// A pad's name, REF.NUM.
+fn pname(sc: &Scene, p: usize) -> String {
+    format!("{}.{}", sc.pads[p].ref_, sc.pads[p].num)
+}
 use std::collections::HashMap;
 
 /// What comes into a net's tree.
@@ -135,6 +140,75 @@ impl Router {
         self.route_tree(j);
     }
 
+    /// A near pair's way (`Scene::near`): from pad `b` to the copper its mates stand in, on their own
+    /// layer. The pad it goes to, the layer, and what the search found (the path, whether it runs
+    /// through other copper).
+    fn near_way(&mut self, net: u16, b: usize, mates: &[usize]) -> Option<(usize, usize, Option<(Vec<Node>, bool)>)> {
+        let room = |q: usize| self.sc.pads[b].shape.gap(&self.sc.pads[q].shape);
+        let &t = mates.iter().filter(|&&q| self.sc.pads[q].back == self.sc.pads[b].back || self.sc.pads[q].tht).min_by(|&&p, &&q| room(p).partial_cmp(&room(q)).unwrap())?;
+        let l = self.pad_layers(b)[0];
+        let mut sources = Vec::new();
+        self.pad_sources(b, &mut sources);
+        let (ux, uy) = self.f.node_near(self.sc.pads[b].x, self.sc.pads[b].y);
+        let (mut aim, mut best) = (None, i64::MAX);
+        for a in &self.acc[t] {
+            self.search.mark_target(&self.f, l, a.y as usize, a.x as usize);
+            let (dx, dy) = (a.x as i64 - ux as i64, a.y as i64 - uy as i64);
+            if dx * dx + dy * dy < best {
+                best = dx * dx + dy * dy;
+                aim = Some((a.x, a.y));
+            }
+        }
+        let Some(aim) = aim.filter(|_| !sources.is_empty()) else {
+            self.search.clear_targets();
+            return None;
+        };
+        let ask = Ask {
+            net,
+            sources,
+            tbox: (aim.0 as i32, aim.1 as i32, aim.0 as i32, aim.1 as i32),
+            tlayers: 1 << l,
+            plane_goal: None,
+            own_vias: Vec::new(),
+            own_pads: Vec::new(),
+            via_mm: 1000.0,
+            rip_mm: self.cfg.rip_mm,
+            hard: 20_000,
+            cap: 20_000,
+            shut: false,
+            what: if self.cfg.verbose { format!("near {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[b].ref_, self.sc.pads[b].num) } else { String::new() },
+        };
+        let found = self.solve(&ask);
+        self.search.clear_targets();
+        Some((t, l, found))
+    }
+
+    /// Why a near pair's way (`near_way`) is not one to lay, or None where it is: no way on the layer,
+    /// or the nets whose copper holds it.
+    fn near_fault(&self, net: u16, l: usize, found: &Option<(Vec<Node>, bool)>) -> Option<String> {
+        let on = &self.sc.layers[l];
+        match found {
+            None => Some(format!("no way on {} within what the search may try", on)),
+            Some((path, _)) if path.iter().any(|n| n.0 as usize != l) => Some(format!("no way that stays on {}", on)),
+            Some((_, false)) => None,
+            Some((path, true)) => {
+                let reach = self.t_min(net) as f64 * crate::field::TICK + 1e-6;
+                let mut who: Vec<u16> = Vec::new();
+                for &(pl, y, x) in path {
+                    let mut hit: Vec<(u32, u16)> = Vec::new();
+                    self.f.foreign_near(pl as usize, y as usize, x as usize, net, reach, &mut hit);
+                    for (_, n) in hit {
+                        if !who.contains(&n) {
+                            who.push(n);
+                        }
+                    }
+                }
+                let names: Vec<&str> = who.iter().take(4).map(|&n| self.sc.nets[n as usize].name.as_str()).collect();
+                Some(if names.is_empty() { format!("the way on {} is held by copper that stays", on) } else { format!("the way on {} is held by {}", on, names.join(", ")) })
+            }
+        }
+    }
+
     /// A net's pads joined into a tree (`route_net`). A net with its half of a pair's run on the board
     /// already (`Job::trunk`) starts its tree at the two ends of that track.
     pub(crate) fn route_tree(&mut self, j: usize) {
@@ -224,43 +298,23 @@ impl Router {
             if self.sc.pads[b].net != net || self.old.tapped.contains(&b) {
                 continue;
             }
-            let room = |q: usize| self.sc.pads[b].shape.gap(&self.sc.pads[q].shape);
-            let Some(&t) = mates.iter().filter(|&&q| self.sc.pads[q].back == self.sc.pads[b].back || self.sc.pads[q].tht).min_by(|&&p, &&q| room(p).partial_cmp(&room(q)).unwrap()) else { continue };
+            let stated = self.cfg.bypass.iter().any(|x| x.0 == pname(&self.sc, b) && mates.iter().any(|&q| x.1 == pname(&self.sc, q)));
+            let Some((t, l, found)) = self.near_way(net, b, &mates) else { continue };
             let Some(it) = pads.iter().position(|&p| p == t) else { continue };
-            let l = self.pad_layers(b)[0];
-            let mut sources = Vec::new();
-            self.pad_sources(b, &mut sources);
-            let (ux, uy) = self.f.node_near(self.sc.pads[b].x, self.sc.pads[b].y);
-            let (mut aim, mut best) = (None, i64::MAX);
-            for a in &self.acc[t] {
-                self.search.mark_target(&self.f, l, a.y as usize, a.x as usize);
-                let (dx, dy) = (a.x as i64 - ux as i64, a.y as i64 - uy as i64);
-                if dx * dx + dy * dy < best {
-                    best = dx * dx + dy * dy;
-                    aim = Some((a.x, a.y));
+            if stated {
+                match self.near_fault(net, l, &found) {
+                    Some(why) => {
+                        self.bypass_ok.retain(|&c| c != b);
+                        self.bypass_why.insert(b, why);
+                    }
+                    None => {
+                        self.bypass_why.remove(&b);
+                        if !self.bypass_ok.contains(&b) {
+                            self.bypass_ok.push(b);
+                        }
+                    }
                 }
             }
-            let Some(aim) = aim.filter(|_| !sources.is_empty()) else {
-                self.search.clear_targets();
-                continue;
-            };
-            let ask = Ask {
-                net,
-                sources,
-                tbox: (aim.0 as i32, aim.1 as i32, aim.0 as i32, aim.1 as i32),
-                tlayers: 1 << l,
-                plane_goal: None,
-                own_vias: Vec::new(),
-                own_pads: Vec::new(),
-                via_mm: 1000.0,
-                rip_mm: self.cfg.rip_mm,
-                hard: 20_000,
-                cap: 20_000,
-                shut: false,
-                what: if self.cfg.verbose { format!("near {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[b].ref_, self.sc.pads[b].num) } else { String::new() },
-            };
-            let found = self.solve(&ask);
-            self.search.clear_targets();
             let Some((path, false)) = found else { continue };
             if path.iter().any(|n| n.0 as usize != l) {
                 continue;
@@ -272,8 +326,7 @@ impl Router {
             self.commit(j, &path, Some(b), Some(t));
             links.push((Link::Pad(ib), Link::Pad(it), path));
             // a bypass pair (`Cfg::bypass`): the pin, and what stands in its copper, goes on from the capacitor
-            let name = |p: usize| format!("{}.{}", self.sc.pads[p].ref_, self.sc.pads[p].num);
-            if self.cfg.bypass.iter().any(|x| x.0 == name(b) && mates.iter().any(|&q| x.1 == name(q))) {
+            if stated {
                 by.extend(mates.iter().filter_map(|q| pads.iter().position(|p| p == q)).map(|i| (i, ib)));
             }
         }
