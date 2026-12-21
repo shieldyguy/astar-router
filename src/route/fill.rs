@@ -234,7 +234,24 @@ impl Router {
                     set(&mut zb, y * w + x);
                 }
             });
-            ring(f, &z.outline, hw + EPS, |i| unset(&mut zb, i));
+            // (where another pour of the net on the layer laps over the line, the two fills are one copper:
+            // a node stays when the disc round it lies in the two together)
+            let mates: Vec<&&Zone> = zones.iter().filter(|o| o.layer == l && !std::ptr::eq(**o, *z)).collect();
+            let within = |o: &Zone, x: f64, y: f64| Shape::Poly { pts: o.outline.clone(), r: 0.0 }.dist(x, y) == 0.0 && !o.holes.iter().any(|h| h.len() >= 3 && Shape::Poly { pts: h.clone(), r: 0.0 }.dist(x, y) == 0.0);
+            ring(f, &z.outline, hw + EPS, |i| {
+                let (x, y) = (f.wx(i % w), f.wy(i / w));
+                let r = hw + 2.0 * EPS;
+                let lapped = !mates.is_empty()
+                    && mates.iter().any(|o| within(o, x, y))
+                    && (0..8).all(|k| {
+                        let t = k as f64 * std::f64::consts::FRAC_PI_4;
+                        let (qx, qy) = (x + r * t.cos(), y + r * t.sin());
+                        within(z, qx, qy) || mates.iter().any(|o| within(o, qx, qy))
+                    });
+                if !lapped {
+                    unset(&mut zb, i);
+                }
+            });
             // not in its holes, in an area that keeps pours out, or in another net's pour that goes first
             let cut = |pts: &[(f64, f64)], need: f64, zb: &mut Vec<u64>| {
                 scan(f, pts, |y, xa, xb| {
@@ -761,6 +778,32 @@ mod tests {
         assert_ne!(pm.pad_group[1], pm.pad_group[2]);
         assert!(!gnd.tracks.is_empty() || !gnd.vias.is_empty());
         assert!((0..r.jobs.len()).all(|j| !r.pour_stale(j)), "no net leans on fill that is not there");
+    }
+
+    /// Two pours of the one net on the one layer that lap over each other by 0.2 mm are one copper: the
+    /// pads in the one are joined to the pad in the other, and nothing is laid.
+    #[test]
+    fn two_pours_that_lap_are_one() {
+        let pad = |r: &str, x: f64, y: f64| format!(r#"{{"ref": "{r}", "num": "1", "net": "GND", "at": [{x}, {y}], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#, x - 0.4, y - 0.4, x + 0.4, y - 0.4, x + 0.4, y + 0.4, x - 0.4, y + 0.4);
+        let zone = |x0: f64, x1: f64| format!(r#"{{"net": "GND", "layer": "F.Cu", "outline": [[{x0}, 0], [{x1}, 0], [{x1}, 10], [{x0}, 10]], "pads": "solid", "min_width": 0.25}}"#);
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+                "outline": [{{"line": [0, 0, 20, 0]}}, {{"line": [20, 0, 20, 10]}}, {{"line": [20, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+                "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+                "nets": [{{"name": "GND", "role": "ground"}}],
+                "pads": [{}, {}, {}],
+                "copper": {{"zones": [{}, {}]}}}}"#,
+            pad("C1", 3.0, 5.0),
+            pad("C2", 7.0, 3.0),
+            pad("C3", 17.0, 5.0),
+            zone(0.0, 10.1),
+            zone(9.9, 20.0)
+        );
+        let r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg::default()).unwrap().router;
+        let gnd = r.jobs.iter().find(|j| r.sc.nets[j.net as usize].name == "GND").unwrap();
+        let pm = r.pour(gnd.net).unwrap();
+        assert!(pm.pad_group.iter().all(|&g| g == pm.pad_group[0]), "the two fills are one piece");
+        assert!(gnd.open.is_empty() && gnd.tracks.is_empty() && gnd.vias.is_empty(), "nothing to lay");
     }
 
     /// The pour on the back, the pads on the front: no pad touches the fill, each goes down to it by a via.

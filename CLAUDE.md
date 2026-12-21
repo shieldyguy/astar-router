@@ -110,7 +110,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   pour and gives no net a layer. A zone over half an inner layer or more is a plane: the layer is
   closed to tracks and every pad of the net gets a via of its own beside it (`--share MM`: what
   sharing another pad's via costs; 0 shares freely); a through-hole pin of a plane left with fewer
-  than two spokes gets a short track on the plane's layer. A net with no zone is wired as a net. A
+  than two spokes gets a short track on the plane's layer. A net has one plane: with such a zone on
+  two inner layers, the layer it shares with the fewest pours of other nets is the plane, and the
+  other stays open to tracks, its zones pours like any (ground under rail pours: the rails' layer
+  is the open one). Pours of one net that lap over each other are one copper. A net with no zone is wired as a net. A
   ground of three pads or more with no zone is refused, exit 2:
   `astar: GND has no pour on this board, and astar draws none: pcb pour BOARD --add GND LAYER draws it ...`.
   `--tracks GND` wires it as a net.

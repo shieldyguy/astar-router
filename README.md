@@ -218,7 +218,8 @@ every run.
    every layer is poured nothing is charged: there no layer is the better one to cross on.
    **The board is the declaration.** A zone drawn for a net is its pour; a zone over half an inner
    layer or more makes that layer the net's plane, closed to tracks, and every pad of the net goes a
-   via down. A pour on an outer layer, or over a region of an inner one, leaves the layer open to
+   via down (a net has one plane: of two such layers, the one it shares with the fewest pours of
+   other nets). A pour on an outer layer, or over a region of an inner one, leaves the layer open to
    tracks and the net leans on the fill. A plane meets its net's through-hole pins by its zone's
    reliefs: where other nets' pins or vias leave such a pin fewer than two spokes, it gets short
    tracks of its own on the plane's layer, as a pad in a pour does (9). `--tracks GND` wires a ground

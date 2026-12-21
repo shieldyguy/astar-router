@@ -157,19 +157,21 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
     }
 
     // planes: a zone on an inner layer that covers half the board or more makes that layer its net's
-    // plane. A net has one plane: the larger, then the lower. A pour on an outer layer is no plane: it
+    // plane. A net has one plane: the layer it shares with the fewest pours of other nets, then the larger, then the lower. A pour on an outer layer is no plane: it
     // shares the layer with the parts and their tracks and refills round them, so the layer stays open to
     // routing, and the pour's net is routed like any other and leans on the fill (`route::fill`). Every zone is in `copper`.
     let (bw, bh) = (ob.2 - ob.0, ob.3 - ob.1);
     let mut planes: Vec<(String, String, f64)> = Vec::new();
     let inner = |layer: &str| b.cu(layer).map_or(false, |l| l > 0 && l + 1 < b.copper.len());
+    // (how many pours of other nets a layer carries: a plane cut up by rails is the worse plane)
+    let shared = |net: &str, layer: &str| rest.pours.iter().filter(|(n, l, _)| l == layer && n != net).count();
     for (net, layer, area) in &rest.pours {
         if !inner(layer) || cover(*area, bw, bh) < 0.5 {
             continue;
         }
         match planes.iter_mut().find(|p| p.0 == *net) {
             Some(p) => {
-                if (inner(layer), *area, b.cu(layer)) > (inner(&p.1), p.2, b.cu(&p.1)) {
+                if (std::cmp::Reverse(shared(net, layer)), *area, b.cu(layer)) > (std::cmp::Reverse(shared(net, &p.1)), p.2, b.cu(&p.1)) {
                     *p = (net.clone(), layer.clone(), *area);
                 }
             }
