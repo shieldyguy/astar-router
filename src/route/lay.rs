@@ -132,7 +132,28 @@ impl Router {
         let thin = |p: usize| !self.sc.pads[p].tht && self.pad_width(p) < w_nom - 1e-9;
         let stands = |given: Option<usize>, n: (u8, u16, u16)| if !wide { None } else { self.sc.nets[net as usize].pads.iter().copied().find(|&p| thin(p) && on(p, n)).or(given.filter(|&p| thin(p))) };
         let (thin_from, thin_to) = (stands(from_pad, path[0]), stands(to_pad, path[end_k]));
-        let thin_pads: Vec<usize> = [thin_from, thin_to].into_iter().flatten().collect();
+        // The neck, by its geometry: where the track at its full width would lie on a pad of its net
+        // that is narrower than it, it is no wider than that pad. That is the pad itself and half the
+        // track's width round it, however the path came there: from the pad, from a fence's end, from a
+        // tie between two pads. The neck goes on past the pad no further than the pad is wide (one
+        // square of it): a rail many times its pad's width is not thin for half its own width.
+        // (the net's narrow pads near this path)
+        let thin_pads: Vec<usize> = if !wide {
+            Vec::new()
+        } else {
+            let reach = w_nom + 2.0 * self.f.pitch;
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+            for &(_, y, x) in path {
+                let (px, py) = (self.f.wx(x as usize), self.f.wy(y as usize));
+                (x0, y0, x1, y1) = (x0.min(px), y0.min(py), x1.max(px), y1.max(py));
+            }
+            self.sc.nets[net as usize].pads.iter().copied().filter(|&p| {
+                let b = self.sc.pads[p].shape.bbox();
+                b.2 >= x0 - reach && b.0 <= x1 + reach && b.3 >= y0 - reach && b.1 <= y1 + reach && thin(p)
+            }).collect()
+        };
+        let thin_shapes: Vec<(Vec<usize>, crate::geom::Shape, f64)> = thin_pads.iter().map(|&p| (self.pad_layers(p), self.sc.pads[p].shape.clone(), (w_nom / 2.0).min(self.pad_width(p)) - 1e-6)).collect();
+        let necked = move |l: usize, at: (f64, f64)| thin_shapes.iter().any(|(ls, s, by)| ls.contains(&l) && s.dist(at.0, at.1) < *by);
         if let Some(p) = thin_from {
             for k in (0..m).take_while(|&k| on(p, path[k])) {
                 narrow[k] = true;
@@ -286,7 +307,7 @@ impl Router {
                 }
                 // (on a pad narrower than the net's track, at most the pad's width: wherever the ends were drawn)
                 for q in pts.iter_mut() {
-                    if thin_pads.iter().any(|&p| self.pad_layers(p).contains(&(l as usize)) && self.sc.pads[p].shape.dist(q.0 .0, q.0 .1) <= 0.0) {
+                    if necked(l as usize, q.0) {
                         q.1 = false;
                     }
                 }
@@ -347,7 +368,7 @@ impl Router {
                 // (a piece that stands on a pad narrower than the net's track: no wider than that pad)
                 let mut most = w_nom;
                 for &p in &thin_pads {
-                    if self.pad_layers(p).contains(&(t.layer as usize)) && t.pts.iter().any(|q| self.sc.pads[p].shape.dist(q.0, q.1) <= 0.0) {
+                    if self.pad_layers(p).contains(&(t.layer as usize)) && t.pts.iter().any(|q| self.sc.pads[p].shape.dist(q.0, q.1) < (w_nom / 2.0).min(self.pad_width(p)) - 1e-6) {
                         most = most.min(self.pad_width(p));
                     }
                 }
