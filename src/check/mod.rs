@@ -725,7 +725,10 @@ pub fn check(sc: &Scene, plan: &Plan, planes: &[(u16, usize)]) -> Report {
                         Piece::Arc(v) => arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), CHORD),
                     };
                     for p in pts {
-                        let d = own.iter().map(|q| q.shape.dist(p.0, p.1)).fold(f64::MAX, f64::min);
+                        // (the neck: where the track at its full width would lie on a pad of its net
+                        // narrower than it, it is no wider than that pad: half the net's width round
+                        // such a pad is narrow by the pad's geometry, however far the stub reach goes)
+                        let d = own.iter().map(|q| q.shape.dist(p.0, p.1) - if pad_width(&q.shape) < asks - EPS { (asks / 2.0 - stub).max(0.0) } else { 0.0 }).fold(f64::MAX, f64::min);
                         if d > worst.0 {
                             worst = (d, p);
                         }
@@ -902,4 +905,16 @@ pub fn command(args: &[String]) -> i32 {
     }
     eprintln!("astar check: {} findings ({}); {} of {} nets joined", rep.findings.len(), rep.tally(), rep.joined, rep.nets);
     1
+}
+
+/// A pad's width: across its length where it has one, else its least extent (`Router::pad_width`).
+fn pad_width(s: &crate::geom::Shape) -> f64 {
+    match s {
+        crate::geom::Shape::Poly { pts, r } if pts.len() == 4 => (pts[1].0 - pts[0].0).hypot(pts[1].1 - pts[0].1).min((pts[2].0 - pts[1].0).hypot(pts[2].1 - pts[1].1)) + 2.0 * r,
+        crate::geom::Shape::Capsule { r, .. } | crate::geom::Shape::Circle { r, .. } => 2.0 * r,
+        s => {
+            let b = s.bbox();
+            (b.2 - b.0).min(b.3 - b.1)
+        }
+    }
 }

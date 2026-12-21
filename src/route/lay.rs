@@ -135,8 +135,8 @@ impl Router {
         // The neck, by its geometry: where the track at its full width would lie on a pad of its net
         // that is narrower than it, it is no wider than that pad. That is the pad itself and half the
         // track's width round it, however the path came there: from the pad, from a fence's end, from a
-        // tie between two pads. The neck goes on past the pad no further than the pad is wide (one
-        // square of it): a rail many times its pad's width is not thin for half its own width.
+        // tie between two pads. The neck runs until the full-width track's copper is clear of the pad:
+        // half the track's width past it, whatever the two widths are.
         // (the net's narrow pads near this path)
         let thin_pads: Vec<usize> = if !wide {
             Vec::new()
@@ -152,7 +152,7 @@ impl Router {
                 b.2 >= x0 - reach && b.0 <= x1 + reach && b.3 >= y0 - reach && b.1 <= y1 + reach && thin(p)
             }).collect()
         };
-        let thin_shapes: Vec<(Vec<usize>, crate::geom::Shape, f64)> = thin_pads.iter().map(|&p| (self.pad_layers(p), self.sc.pads[p].shape.clone(), (w_nom / 2.0).min(self.pad_width(p)) - 1e-6)).collect();
+        let thin_shapes: Vec<(Vec<usize>, crate::geom::Shape, f64)> = thin_pads.iter().map(|&p| (self.pad_layers(p), self.sc.pads[p].shape.clone(), w_nom / 2.0 - 1e-6)).collect();
         let necked = move |l: usize, at: (f64, f64)| thin_shapes.iter().any(|(ls, s, by)| ls.contains(&l) && s.dist(at.0, at.1) < *by);
         if let Some(p) = thin_from {
             for k in (0..m).take_while(|&k| on(p, path[k])) {
@@ -368,7 +368,7 @@ impl Router {
                 // (a piece that stands on a pad narrower than the net's track: no wider than that pad)
                 let mut most = w_nom;
                 for &p in &thin_pads {
-                    if self.pad_layers(p).contains(&(t.layer as usize)) && t.pts.iter().any(|q| self.sc.pads[p].shape.dist(q.0, q.1) < (w_nom / 2.0).min(self.pad_width(p)) - 1e-6) {
+                    if self.pad_layers(p).contains(&(t.layer as usize)) && t.pts.iter().any(|q| self.sc.pads[p].shape.dist(q.0, q.1) < w_nom / 2.0 - 1e-6) {
                         most = most.min(self.pad_width(p));
                     }
                 }
