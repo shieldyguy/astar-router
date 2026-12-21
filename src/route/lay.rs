@@ -2,31 +2,12 @@
 
 use super::ends::{Pt, NO_NODE};
 use super::{Access, Router, Track};
+use crate::estimate::{judge, Candidate, PathSpec, ViaSpec, POUR_FAR};
 use crate::field::{ddist, sdist, Dist, DynObj, Kind, ALL_LAYERS, TICK};
 use crate::geom::hypot;
 use std::time::Instant;
 
 impl Router {
-    /// The widest a stub's narrow track may be drawn, from the width it has up to `most`: the most at which
-    /// every piece of it keeps its clearance from fixed and routed copper, to a hundredth of a
-    /// millimetre.
-    fn widest(&self, net: u16, t: &Track, most: f64) -> f64 {
-        let clear = |w: f64| t.pts.windows(2).all(|s| self.piece_clear(s[0], s[1], w / 2.0, net, t.layer as usize));
-        if clear(most) {
-            return most;
-        }
-        let (mut lo, mut hi) = (t.width, most);
-        for _ in 0..8 {
-            let mid = (lo + hi) / 2.0;
-            if clear(mid) {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        ((lo * 100.0 + 1e-9).floor() / 100.0).max(t.width)
-    }
-
     /// A pad's width: across its length where it has one, else its least extent.
     pub(crate) fn pad_width(&self, p: usize) -> f64 {
         match &self.sc.pads[p].shape {
@@ -108,7 +89,7 @@ impl Router {
         let tc = Instant::now();
         let net = self.jobs[j].net;
         let n = &self.sc.nets[net as usize];
-        let (w_nom, w_min) = (n.width, self.w_min(net));
+        let w_min = self.w_min(net);
         let (t_min, t_nom) = (self.t_min(net), self.t_nom(net));
         let wide = self.wide(net);
         let mut tracks: Vec<Track> = Vec::new();
@@ -122,6 +103,35 @@ impl Router {
         let m = path.len();
         let lands = m >= 2 && n.plane == Some(path[m - 1].0 as usize) && path[m - 2].0 != path[m - 1].0 && self.jobs[j].pad.is_some();
         let end_k = if lands { m - 2 } else { (0..m).rev().find(|&k| self.costs.step[path[k].0 as usize][0] != 0).unwrap_or(m - 1) };
+        // The width: the net's own, or the width of the narrowest pad the path stands on at its ends
+        // where that is less, unless the estimate says the net's own width moves the whole path (the
+        // pin, this track at its length over the copper next to its layer, its via and the spreading
+        // into the plane where it drops to one) by a tenth. A path at its pad's width is one width from
+        // end to end: it has no neck.
+        let mut w_nom = n.width;
+        let mut slim = false;
+        if let (true, Some((st, under))) = (self.wide(net), self.stack.as_ref()) {
+            let on = |p: usize, n: (u8, u16, u16)| self.pad_layers(p).contains(&(n.0 as usize)) && self.sc.pads[p].shape.dist(self.f.wx(n.2 as usize), self.f.wy(n.1 as usize)) <= 0.0;
+            let thin = |p: usize| !self.sc.pads[p].tht && self.pad_width(p) < n.width - 1e-9;
+            let stands = |given: Option<usize>, n: (u8, u16, u16)| self.sc.nets[net as usize].pads.iter().copied().find(|&p| thin(p) && on(p, n)).or(given.filter(|&p| thin(p)));
+            let w0 = [stands(from_pad, path[0]), stands(to_pad, path[end_k])].into_iter().flatten().map(|p| self.pad_width(p)).fold(f64::MAX, f64::min);
+            if w0 < n.width {
+                let w0 = w0.max(w_min);
+                let l0 = path[0].0 as usize;
+                // (its length: from the edges of the pads its ends stand on)
+                let ends: Vec<usize> = [from_pad, to_pad, stands(from_pad, path[0]), stands(to_pad, path[end_k])].into_iter().flatten().collect();
+                let off = |n: (u8, u16, u16)| !ends.iter().any(|&p| on(p, n));
+                let length: f64 = path[..=end_k].windows(2).filter(|s| s[0].0 == s[1].0 && (off(s[0]) || off(s[1]))).map(|s| hypot(s[0].1 as f64 - s[1].1 as f64, s[0].2 as f64 - s[1].2 as f64) * self.f.pitch).sum();
+                let to = path[m - 1].0 as usize;
+                let (size, drill) = self.sc.via_of(net as usize);
+                let via = (to != l0).then_some(ViaSpec { drill, pad: size, from: l0, to });
+                let spec = PathSpec { pin: None, stub_length: length.max(self.f.pitch), stub_width: w0, stub_layer: l0, plane_layer: under[l0], via, pour_far: (lands && via.is_some()).then_some(POUR_FAR), amps: 0.0 };
+                if !judge(st, &spec, &Candidate::Wider(n.width)).pays {
+                    w_nom = w0;
+                    slim = true;
+                }
+            }
+        }
         // where the track is narrow: in a stub (`stub`), and nowhere else
         let mut narrow = self.narrow_nodes(net, path);
         // on a pad narrower than the net's track the track is no wider than the pad: its nodes in that
@@ -359,21 +369,13 @@ impl Router {
             i = k + 1;
         }
 
-        // a stub is as wide as there is room for: once the nets have found their ways (`redraw`), each
-        // narrow piece is widened to the most that is clear of what stands beside it, measured
-        // exactly, up to the net's own width. (While they are finding them a stub is drawn at its
-        // narrowest: what it does not take, another net may need.)
-        if wide && self.settled {
+        // a path at its pad's width is that width wherever it is clear at it: once the nets have found
+        // their ways (`redraw`), a piece drawn at the narrowest where the net's own width did not fit
+        // is at the pad's width too where that fits, measured exactly
+        if slim && self.settled {
             for t in tracks.iter_mut().filter(|t| t.width < w_nom - 1e-9) {
-                // (a piece that stands on a pad narrower than the net's track: no wider than that pad)
-                let mut most = w_nom;
-                for &p in &thin_pads {
-                    if self.pad_layers(p).contains(&(t.layer as usize)) && t.pts.iter().any(|q| self.sc.pads[p].shape.dist(q.0, q.1) < w_nom / 2.0 - 1e-6) {
-                        most = most.min(self.pad_width(p));
-                    }
-                }
-                if most > t.width {
-                    t.width = self.widest(net, t, most);
+                if t.pts.windows(2).all(|s| self.piece_clear(s[0], s[1], w_nom / 2.0, net, t.layer as usize)) {
+                    t.width = w_nom;
                 }
             }
         }

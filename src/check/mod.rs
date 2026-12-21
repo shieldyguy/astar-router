@@ -705,14 +705,23 @@ pub fn check(sc: &Scene, plan: &Plan, planes: &[(u16, usize)]) -> Report {
     // a net keeps its width: a track narrower than its net asks is a stub, no further from a pad of
     // the net on its layer than the plan's stub reach (and a step of the grid, as above). A pair's run
     // is at the pair's own width.
+    // Or, where the scene carries its stackup, it is a track at the width of a pad it leaves, which the
+    // router draws where the estimate says the net's width would not move the piece's path by a tenth
+    // (`route::lay`). Which piece of a track that was, a plan does not say: what is measured here is
+    // that such a track is no narrower than the narrowest pad of its net.
     if let Some(stub) = plan.stub {
         let slack = plan.pitch.unwrap_or(0.1) + EPS;
+        let est = crate::route::stack_of(sc).is_some();
         for n in &plan.nets {
             let Some(ni) = sc.nets.iter().position(|x| x.name == n.name) else { continue };
             let pair = sc.pairs.iter().filter(|p| p.p as usize == ni || p.n as usize == ni).filter_map(|p| p.width).fold(f64::MAX, f64::min);
             let asks = sc.nets[ni].width.min(pair);
+            let least = sc.nets[ni].pads.iter().map(|&p| &sc.pads[p]).filter(|p| !p.tht).map(|p| pad_width(&p.shape)).fold(f64::MAX, f64::min);
             for t in n.tracks.iter().filter(|t| t.width < asks - EPS) {
                 let Some(l) = sc.layers.iter().position(|x| *x == t.layer) else { continue };
+                if est && t.width >= least - EPS {
+                    continue;
+                }
                 let own: Vec<&crate::scene::Pad> = sc.nets[ni].pads.iter().map(|&p| &sc.pads[p]).filter(|p| p.tht || (if p.back { nl - 1 } else { 0 }) == l).collect();
                 let mut worst: (f64, Pt) = (0.0, (0.0, 0.0));
                 for piece in &t.path {

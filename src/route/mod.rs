@@ -32,6 +32,7 @@ pub use net::NET;
 pub use exact::{StaticIndex, StaticObj};
 pub(crate) use solve::Ask;
 
+use crate::estimate::{self, Candidate, PathSpec, Stackup, ViaSpec};
 use crate::field::{Dist, Field, Kind, TICK};
 use crate::geom::Shape;
 use crate::passes::Clock;
@@ -163,6 +164,8 @@ pub struct Router {
     pub(crate) shun: Vec<u16>,
     /// the rounds and the mending are over: the nets have their ways, and what is drawn now is drawn for good
     pub(crate) settled: bool,
+    /// the stackup as the estimate reads it, and per layer the solid copper next to it (`stack_of`)
+    pub(crate) stack: Option<(Stackup, Vec<Option<usize>>)>,
     /// the last connection asked and not found (`solve`): the board itself leaves it no way
     pub(crate) no_way: bool,
     /// the search under way may lay a stub in a pin's front (`solve`)
@@ -279,6 +282,38 @@ pub fn like(pattern: &str, name: &str) -> bool {
     p[i..].iter().all(|&c| c == '*')
 }
 
+/// The scene's stackup as the estimate reads it (`estimate`): each copper layer's thickness and what lies
+/// between each two, and per layer the solid copper next to it (a layer that is some net's plane), which
+/// is what a track on it runs over. None where the scene carries no stackup of its own layers.
+pub(crate) fn stack_of(sc: &Scene) -> Option<(Stackup, Vec<Option<usize>>)> {
+    use crate::scene::StackKind;
+    let mut copper = Vec::new();
+    let mut dielectric: Vec<f64> = Vec::new();
+    for l in &sc.stackup {
+        match l.kind {
+            StackKind::Copper => {
+                copper.push(l.thickness);
+                dielectric.push(0.0);
+            }
+            StackKind::Core | StackKind::Prepreg => {
+                if let Some(d) = dielectric.last_mut() {
+                    *d += l.thickness;
+                }
+            }
+            StackKind::Mask => {}
+        }
+    }
+    dielectric.pop();
+    if copper.len() < 2 || copper.len() != sc.layers.len() || copper.iter().chain(dielectric.iter()).any(|&t| !(t > 0.0)) {
+        return None;
+    }
+    let solid = |l: usize| sc.nets.iter().any(|n| n.plane == Some(l));
+    let k = copper.len();
+    let under = (0..k).map(|l| [l.checked_sub(1), Some(l + 1).filter(|&b| b < k)].into_iter().flatten().filter(|&b| solid(b)).min_by(|&a, &b| dielectric[a.min(l)].total_cmp(&dielectric[b.min(l)]))).collect();
+    let d = Stackup::four_layer_1v6();
+    Some((Stackup { copper, dielectric, via_plating: d.via_plating, temp: d.temp, rise: d.rise }, under))
+}
+
 /// What the settings ask of the nets: which are routed (`--nets`, `--except`, within what the scene asks
 /// for itself), and which are kept to layers (`--route-on`, over the scene's own).
 pub fn ask(sc: &mut Scene, cfg: &Cfg) {
@@ -289,6 +324,25 @@ pub fn ask(sc: &mut Scene, cfg: &Cfg) {
         }
         for (_, names) in cfg.route_on.iter().filter(|(p, _)| like(p, &n.name)) {
             n.keep = names.iter().filter_map(|l| layers.iter().position(|x| x == l)).fold(0, |m, l| m | (1 << l));
+        }
+    }
+    // a net's via is the board's own, unless the estimate says its class's via moves the whole path of a
+    // pin through that via by a tenth: the pin, the shortest stub a via can stand at the end of (one via
+    // across), the barrel, the spreading into the plane. (The scene carries no currents: none is judged
+    // to carry more than it may.)
+    if let Some((st, _)) = stack_of(sc) {
+        let board = (sc.rules.via, sc.rules.drill);
+        for i in 1..sc.nets.len() {
+            let v = sc.via_of(i);
+            if (v.0 - board.0).abs() < 1e-9 && (v.1 - board.1).abs() < 1e-9 {
+                continue;
+            }
+            let to = sc.nets[i].plane.unwrap_or(st.copper.len() - 1).max(1);
+            let path = PathSpec { pin: None, stub_length: board.0, stub_width: sc.rules.track.min(sc.nets[i].width), stub_layer: 0, plane_layer: Some(1), via: Some(ViaSpec { drill: board.1, pad: board.0, from: 0, to }), pour_far: Some(estimate::POUR_FAR), amps: 0.0 };
+            if !estimate::judge(&st, &path, &Candidate::Via { drill: v.1, pad: v.0 }).pays {
+                sc.nets[i].via = Some(board.0);
+                sc.nets[i].drill = Some(board.1);
+            }
         }
     }
     for (pad, to) in &cfg.near {
@@ -513,6 +567,7 @@ impl Router {
 
     /// The field, the exact index and the pads' access nodes of a board; no fence, no job, no copper yet.
     pub fn new(sc: Scene, cfg: Cfg) -> Result<Router, String> {
+        let est = stack_of(&sc);
         check(&sc, &cfg)?;
         let t0 = Instant::now();
         let mut sc = sc;
@@ -794,6 +849,7 @@ impl Router {
             tried: Vec::new(),
             shun: Vec::new(),
             settled: false,
+            stack: est,
             no_way: false,
             front_neck: false,
             front_path: std::cell::RefCell::new(None),

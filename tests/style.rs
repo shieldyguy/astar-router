@@ -96,6 +96,46 @@ fn off(p: (f64, f64), r: (f64, f64, f64, f64)) -> f64 {
 }
 
 #[test]
+fn a_track_is_the_width_of_the_pad_it_leaves_unless_the_estimate_says_the_nets_width_moves_its_path_by_a_tenth() {
+    // PWR asks 0.5 mm and leaves a pin 0.3 mm wide. With the board's stackup in the scene the width is
+    // judged by what it does to the path from the pin (`estimate`).
+    let width = |plan: &str| tracks(plan).into_iter().filter(|t| t.0 == "PWR").map(|t| t.1).collect::<Vec<f64>>();
+    // 1.2 mm to its other pad: 0.5 mm in place of 0.3 mm moves the path by less than a tenth, and the
+    // track is 0.3 mm from pad to pad, with no step
+    let near = route(Scene::load(&fixture("stub_near.json")).unwrap(), &Cfg::default()).unwrap();
+    assert!(near.open_nets().is_empty());
+    let w = width(&near.plan());
+    assert!(!w.is_empty() && w.iter().all(|w| (w - 0.3).abs() < 1e-9), "{:?}", w);
+    // 5.2 mm to its other pad for a net that asks 0.8 mm: the net's width pays, and the run is at it past the neck at the pin
+    let mut far = Scene::load(&fixture("stub_pin.json")).unwrap();
+    far.stackup = Scene::load(&fixture("stub_near.json")).unwrap().stackup;
+    let pwr = far.nets.iter().position(|n| n.name == "PWR").unwrap();
+    far.nets[pwr].width = 0.8;
+    let far = route(far, &Cfg::default()).unwrap();
+    let w = width(&far.plan());
+    assert!(w.iter().any(|w| (w - 0.8).abs() < 1e-9) && w.iter().any(|w| *w < 0.8 - 1e-9), "{:?}", w);
+    // with no stackup in the scene nothing is judged: the same near pad is reached at the net's width
+    let mut bare = Scene::load(&fixture("stub_near.json")).unwrap();
+    bare.stackup.clear();
+    let w = width(&route(bare, &Cfg::default()).unwrap().plan());
+    assert!(w.iter().any(|w| (w - 0.5).abs() < 1e-9), "{:?}", w);
+}
+
+#[test]
+fn a_nets_via_is_the_boards_unless_the_estimate_says_its_own_moves_the_path_by_a_tenth() {
+    let mut sc = Scene::load(&fixture("stub_near.json")).unwrap();
+    let pwr = sc.nets.iter().position(|n| n.name == "PWR").unwrap();
+    (sc.nets[pwr].via, sc.nets[pwr].drill) = (Some(0.8128), Some(0.4064));
+    let mut bare = sc.clone();
+    bare.stackup.clear();
+    astar::route::ask(&mut sc, &Cfg::default());
+    assert_eq!(sc.via_of(pwr), (0.6, 0.3));
+    // (no stackup, nothing judged)
+    astar::route::ask(&mut bare, &Cfg::default());
+    assert_eq!(bare.via_of(pwr), (0.8128, 0.4064));
+}
+
+#[test]
 fn a_fine_pitch_pin_is_left_by_a_stub_and_the_run_keeps_its_width() {
     // PWR asks 0.5 mm; its pin, U.2, is 0.3 mm wide between two others at 0.5 mm pitch, where 0.5 mm does
     // not fit. It leaves the pin narrow and is at its width from where the pins end to its other pad
