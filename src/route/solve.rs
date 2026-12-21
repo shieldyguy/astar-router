@@ -46,7 +46,6 @@ impl Router {
         // or end on (`search::Front`): a pin shut in by parts in front of it has only the way past its
         // neighbours' ends, and takes it in a stub no wider than those pins
         self.front_neck = true;
-        if std::env::var("ASTAR_DEBUG").is_ok() { eprintln!("RETRY {} {}", self.sc.nets[ask.net as usize].name, ask.what); }
         let got = self.solve_once(ask);
         self.front_neck = false;
         got
