@@ -113,6 +113,11 @@ impl Router {
             if self.cfg.verbose {
                 let open = (0..n).filter(|&j| !self.jobs[j].open.is_empty()).count();
                 eprintln!("round {}: {} jobs to route again ({} with a pad open), {:.2} s, {} expanded", round, bad.len(), open, t.elapsed().as_secs_f64(), self.search.pops);
+                if bad.len() <= 8 {
+                    // (few enough to name: which nets keep each other going)
+                    let names: Vec<String> = bad.iter().map(|&j| format!("{} {}{}", self.jobs[j].kind.name, self.sc.nets[self.jobs[j].net as usize].name, if self.clashing(j) { "" } else { " (not clashing)" })).collect();
+                    eprintln!("  again: {}", names.join(", "));
+                }
             }
             // rounds that come back to the same jobs to route again are going round in a circle (nets
             // that each want another's place, whatever a clash costs by now; the same set every round, or
