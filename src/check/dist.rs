@@ -159,9 +159,122 @@ pub fn gap(a: &Solid, b: &Solid) -> (f64, Pt) {
     (g, best.1)
 }
 
+/// An area of many edges (a pour's last fill: tens of thousands), with its edges by where they are, so that
+/// asking whether a small piece touches it costs what lies near the piece and not the whole outline.
+pub struct AreaIndex {
+    x0: f64,
+    y0: f64,
+    nx: usize,
+    ny: usize,
+    /// per square of `CELL` mm: the edges that pass its box
+    cells: Vec<Vec<(Pt, Pt)>>,
+    /// per row of `CELL` mm: the edges that reach into it
+    rows: Vec<Vec<(Pt, Pt)>>,
+    r: f64,
+}
+
+const CELL: f64 = 1.0;
+
+impl AreaIndex {
+    /// None for a segment, and for an area of so few edges that measuring it whole is as quick.
+    pub fn new(s: &Solid) -> Option<AreaIndex> {
+        let Solid::Area { outer, holes, r } = s else { return None };
+        if outer.len() + holes.iter().map(|h| h.len()).sum::<usize>() < 48 {
+            return None;
+        }
+        let b = s.bbox();
+        let (nx, ny) = (((b.2 - b.0) / CELL) as usize + 1, ((b.3 - b.1) / CELL) as usize + 1);
+        let mut me = AreaIndex { x0: b.0, y0: b.1, nx, ny, cells: vec![Vec::new(); nx * ny], rows: vec![Vec::new(); ny], r: *r };
+        s.spine(&mut |a, b| {
+            let (c0, c1) = (me.col(a.0.min(b.0)), me.col(a.0.max(b.0)));
+            let (r0, r1) = (me.row(a.1.min(b.1)), me.row(a.1.max(b.1)));
+            for y in r0..=r1 {
+                me.rows[y].push((a, b));
+                for x in c0..=c1 {
+                    me.cells[y * nx + x].push((a, b));
+                }
+            }
+        });
+        Some(me)
+    }
+    fn col(&self, x: f64) -> usize {
+        (((x - self.x0) / CELL).max(0.0) as usize).min(self.nx - 1)
+    }
+    fn row(&self, y: f64) -> usize {
+        (((y - self.y0) / CELL).max(0.0) as usize).min(self.ny - 1)
+    }
+    /// Even-odd over the outline and its holes at once: a hole's edges turn the count back.
+    fn holds(&self, p: Pt) -> bool {
+        let mut inside = false;
+        for &(a, b) in &self.rows[self.row(p.1)] {
+            if (a.1 > p.1) != (b.1 > p.1) && p.0 < (b.0 - a.0) * (p.1 - a.1) / (b.1 - a.1) + a.0 {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+    /// Do two areas overlap: an edge of one meets an edge of the other, or one lies inside the other.
+    pub fn meets(&self, o: &AreaIndex) -> bool {
+        let (a, b) = if self.cells.len() <= o.cells.len() { (self, o) } else { (o, self) };
+        let first = |ix: &AreaIndex| ix.rows.iter().flatten().next().map(|e| e.0);
+        if first(a).map_or(false, |p| b.holds(p)) || first(b).map_or(false, |p| a.holds(p)) {
+            return true;
+        }
+        // (both stand on squares of one size, each from its own corner: an edge asks the squares its box is in)
+        a.rows.iter().flatten().any(|&(p, q)| {
+            if p.0.max(q.0) < b.x0 || p.1.max(q.1) < b.y0 {
+                return false;
+            }
+            (b.row(p.1.min(q.1))..=b.row(p.1.max(q.1))).any(|y| (b.col(p.0.min(q.0))..=b.col(p.0.max(q.0))).any(|x| b.cells[y * b.nx + x].iter().any(|&(s, t)| seg_seg(p, q, s, t).0 <= 0.0)))
+        })
+    }
+    /// Does the piece overlap the area by at least `by`? What `gap(piece, area) <= -by` says.
+    pub fn touches(&self, piece: &Solid, by: f64) -> bool {
+        if self.holds(piece.any_point()) {
+            return true;
+        }
+        let need = piece.r() + self.r - by;
+        let mut hit = false;
+        piece.spine(&mut |p, q| {
+            if hit || need < 0.0 {
+                return;
+            }
+            for y in self.row(p.1.min(q.1) - need)..=self.row(p.1.max(q.1) + need) {
+                for x in self.col(p.0.min(q.0) - need)..=self.col(p.0.max(q.0) + need) {
+                    if self.cells[y * self.nx + x].iter().any(|&(s, t)| seg_seg(p, q, s, t).0 <= need) {
+                        hit = true;
+                        return;
+                    }
+                }
+            }
+        });
+        hit
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_indexed_area_answers_as_the_whole_one_does() {
+        // a comb of forty teeth with a hole in its back: every small piece, asked both ways
+        let mut outer = vec![(0.0, 0.0), (40.0, 0.0), (40.0, 6.0)];
+        for k in (0..40).rev() {
+            outer.extend([(k as f64 + 0.6, 6.0), (k as f64 + 0.6, 3.0), (k as f64 + 0.2, 3.0), (k as f64 + 0.2, 6.0)]);
+        }
+        outer.push((0.0, 6.0));
+        let area = Solid::Area { outer, holes: vec![vec![(10.0, 1.0), (12.0, 1.0), (12.0, 2.0), (10.0, 2.0)]], r: 0.0 };
+        let ix = AreaIndex::new(&area).unwrap();
+        for i in 0..420 {
+            for j in 0..70 {
+                let (x, y) = (i as f64 * 0.1 - 0.95, j as f64 * 0.1 - 0.45);
+                for piece in [Solid::circle(x, y, 0.13), Solid::Cap { a: (x, y), b: (x + 0.37, y + 0.21), r: 0.05 }] {
+                    assert_eq!(ix.touches(&piece, 1e-4), gap(&piece, &area).0 <= -1e-4, "({}, {})", x, y);
+                }
+            }
+        }
+    }
 
     fn cap(ax: f64, ay: f64, bx: f64, by: f64, r: f64) -> Solid {
         Solid::Cap { a: (ax, ay), b: (bx, by), r }

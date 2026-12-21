@@ -49,7 +49,7 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                                                whatever copper the board has
        astar route SCENE.json PLAN.json [--pitch MM] [--weight W] [--weight-soft W] [--via MM] [--plane-via MM]
              [--share MM] [--turn MM] [--inner X] [--rip MM] [--rip-drop MM] [--fence MM] [--lane MM] [--toll X]
-             [--rounds N] [--pressure X] [--radius MM] [--seconds S] [--skip PASS] [--strict] [-v]
+             [--rounds N] [--pressure X] [--radius MM] [--seconds S] [--skip PASS] [--once] [--strict] [-v]
              [--cross X] [--drops NET[,NET]] [--nets NET[,NET]] [--except NET[,NET]]
              [--route-on NET=LAYER[+LAYER][,...]] [--closed LAYER[,LAYER]] [--stub MM] [--tracks NET[,NET]] [--taps PIN=PAD[,...]] [--near PAD=TO[,...]]
          pours:       a net's pour is a zone drawn on the board, on any layer, over the board or a region,
@@ -59,6 +59,8 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       over half an inner layer or more is a plane: the layer is closed to tracks and
                       every pad of the net gets a via. A ground with no pour is refused (exit 2)
          --tracks NET: the net is wired as a net though the board draws no pour of it (a ground)
+         --once: a board that stays open is not routed again whole with the pad-exit rules firmer and then
+                      without the style rules (the seconds on boards not kept): what is open is astar free's
          --closed LAYER: no track is laid on the layer (--closed In2.Cu); the pours on it are fill all the same,
                       and a pad of a poured net goes down to its pour by a via. The run says how many such pads
                       are joined and names the others (astar: closed: ...)
@@ -263,6 +265,7 @@ fn route_command(args: &[String], old_form: bool, cfg: Cfg, free: Option<astar::
             "--pitch" => cfg.pitch = val(&mut i),
             "--weight" => cfg.weight = val(&mut i),
             "--weight-soft" => cfg.weight_soft = val(&mut i),
+            "--once" => cfg.once = true,
             "--fence" => cfg.fence_mm = val(&mut i),
             "--lane" => cfg.lane_mm = val(&mut i),
             "--toll" => cfg.lane_toll = val(&mut i),

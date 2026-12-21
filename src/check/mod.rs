@@ -524,8 +524,19 @@ pub fn check(sc: &Scene, plan: &Plan, planes: &[(u16, usize)]) -> Report {
     let layer_name = |m: u32| sc.layers[m.trailing_zeros() as usize].clone();
     let mut worst: HashMap<(u32, u32, &'static str), (f64, Finding)> = HashMap::new();
     let mut seen = vec![u32::MAX; prims.len()];
+    // (a pour's last fill is an outline of tens of thousands of edges that lies in every cell of the board:
+    // its box is worked out once, and what touches it is asked of its index)
+    let boxes: Vec<(f64, f64, f64, f64)> = prims.iter().map(|p| p.solid.bbox()).collect();
+    let areas: Vec<Option<dist::AreaIndex>> = prims.iter().map(|p| if p.what == What::Island { dist::AreaIndex::new(&p.solid) } else { None }).collect();
+    let touch = |i: usize, j: usize| match (&areas[i], &areas[j]) {
+        (None, Some(ix)) => ix.touches(&prims[i].solid, TOUCH),
+        (Some(ix), None) => ix.touches(&prims[j].solid, TOUCH),
+        // (two outlines of thousands of edges: every edge of the one against what lies near it of the other)
+        (Some(a), Some(b)) => a.meets(b),
+        _ => gap(&prims[i].solid, &prims[j].solid).0 <= -TOUCH,
+    };
     for (i, a) in prims.iter().enumerate() {
-        let abox = a.solid.bbox();
+        let abox = boxes[i];
         grid.cells_of(&a.solid, reach, &mut cells);
         for &c in &cells {
             for &j in &grid.cells[c as usize] {
@@ -536,10 +547,10 @@ pub fn check(sc: &Scene, plan: &Plan, planes: &[(u16, usize)]) -> Report {
                 seen[ju] = i as u32;
                 let o = &prims[ju];
                 let common = a.lmask & o.lmask;
-                if common == 0 {
+                if common == 0 || ((a.what == What::Island || o.what == What::Island) && a.net != o.net) {
                     continue;
                 }
-                let obox = o.solid.bbox();
+                let obox = boxes[ju];
                 let apart = (obox.0 - abox.2).max(abox.0 - obox.2).max(obox.1 - abox.3).max(abox.1 - obox.3);
                 if apart > reach {
                     continue;
@@ -549,7 +560,7 @@ pub fn check(sc: &Scene, plan: &Plan, planes: &[(u16, usize)]) -> Report {
                     (true, true) => {
                         if a.net == o.net {
                             // one net: are the two joined?
-                            if a.net != 0 && a.node != o.node && apart <= 0.0 && sets.find(a.node) != sets.find(o.node) && gap(&a.solid, &o.solid).0 <= -TOUCH {
+                            if a.net != 0 && a.node != o.node && apart <= 0.0 && sets.find(a.node) != sets.find(o.node) && touch(i, ju) {
                                 sets.join(a.node, o.node);
                             }
                             continue;

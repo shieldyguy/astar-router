@@ -49,6 +49,11 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   open and says so; it can also cost a neighbour its way on a tight board, which the run reports like any
   open net. The plan's notes say how much runs where, and astar's check holds the plan to the rule.
   KiCad's DRC knows nothing of this rule.
+- A board with a net left open for want of room is routed again whole, up to twice (every long pad
+  left by its end, then without the style rules), and the better board kept: the run line's seconds
+  "on boards not kept". `--once` routes it the once; `astar free --pin ...` then frees what is open.
+  On a 345-net board that was the same copper in 6 s of astar where the tries took 29; on a small
+  tight board (dock) the tries join a net that free does not. The tries stay the default.
 - A layer no track may run on: `--closed In2.Cu` (several: `--closed In1.Cu,In2.Cu`). Nothing is laid
   on it; every pour on it is fill all the same, whichever nets' (ground under rail pours), and a pad
   of a poured net goes down to its pour by a via, as to a plane. `astar: closed: ...` says how many
