@@ -751,6 +751,9 @@ impl Search {
                     }
                 }
                 None => {
+                    // a via up out of the fill the way starts in (a source on a layer without tracks) is
+                    // that fill's own way out: it costs what a via down into fill does
+                    let lifts = q.fill_cost != 0 && !own && c.step[l][0] == 0 && self.par[b] == PAR_SOURCE;
                     for l2 in 0..nl {
                         // (a layer with no tracks is landed on only where the goal is: fill to go down into)
                         let shut = c.step[l2][0] == 0 && {
@@ -763,8 +766,15 @@ impl Search {
                         // a via that lands in what the net goes down into (its pour's fill) is that copper's
                         // own way in: it costs what a plane drop's via does, and it is an end
                         let i2 = (l2 * f.h + y) * f.w + x;
-                        let lands = q.fill_cost != 0 && !own && self.tmark[i2 >> 6] & (1 << (i2 & 63)) != 0;
-                        let ng = if lands { e.g.saturating_add(q.fill_cost.saturating_add(pen)) } else { ng };
+                        // (down a via the net has already it is that via shared, at the price of sharing)
+                        let lands = q.fill_cost != 0 && self.tmark[i2 >> 6] & (1 << (i2 & 63)) != 0;
+                        let ng = if !lands {
+                            if lifts { e.g.saturating_add(q.fill_cost.saturating_add(pen)) } else { ng }
+                        } else if own {
+                            e.g.saturating_add(q.dear_cost)
+                        } else {
+                            e.g.saturating_add(q.fill_cost.saturating_add(pen))
+                        };
                         if put_aside {
                             self.aside.push(Aside { g: ng, x: x as u16, y: y as u16, l: l2 as u8, par, since: 0, how: FULL });
                             continue;

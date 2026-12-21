@@ -366,9 +366,14 @@ fn a_tapped_pin_a_near_pad_a_lone_pin_and_a_wide_net_on_thin_pins() {
     let tap = (15.4275, 12.25);
     assert!(!of("GND").iter().any(|t| t.2.iter().any(|&p| (p.0 - tap.0).hypot(p.1 - tap.1) < 0.4)), "{:?}", of("GND"));
     assert!(!vias("GND").iter().any(|v| (v.0 - tap.0).hypot(v.1 - tap.1) < 1.0), "{:?}", vias("GND"));
-    // the corner pin with no partner: one straight piece along its own line to a via of its own
+    // the corner pin with no partner in its own row: a conductor of one pad, with ground that is down
+    // beside it (the corner pin of the row round the corner, (14.75, 15.4275), tied to its neighbour and
+    // through it to the exposed pad and its four vias). It leaves once and ends on that pad, and no via
+    // is made for it: a conductor ends on a pad or a via of its net that is down, at the price of
+    // sharing, where that is nearer than a via of its own
     let lone: Vec<_> = of("GND").into_iter().filter(|t| t.2.iter().any(|&p| same(p, (15.4275, 14.75)))).collect();
-    assert!(lone.len() == 1 && lone[0].2.len() == 2 && (lone[0].2[1].1 - 14.75).abs() < 1e-9 && vias("GND").iter().any(|&v| (v.0 - lone[0].2[1].0).hypot(v.1 - lone[0].2[1].1) < 0.11), "{:?}", lone);
+    assert!(lone.len() == 1 && same(lone[0].2[0], (15.4275, 14.75)) && same(*lone[0].2.last().unwrap(), (14.75, 15.4275)), "{:?}", lone);
+    assert!(!vias("GND").iter().any(|v| (v.0 - 15.4275).hypot(v.1 - 14.75) < 2.0), "{:?}", vias("GND"));
     // Q.2 into its tab at the pin's width, and the near pad C1.1 straight up into the tab at the net's
     // width, ending in the tab's edge (its lower edge at y = 11.2): no via, nothing else on the net
     assert!(piece("NEG", 0.28, (23.4, 10.0), (22.74 - 0.14 - 1e-4, 10.0)), "{:?}", of("NEG"));

@@ -95,7 +95,12 @@ impl Router {
                         da.partial_cmp(&db).unwrap()
                     });
                     made.push((pi, e0, (gx, gy), head.unwrap_or(0) as u8, half));
-                    if outward {
+                    // A lane is the way out of a conductor that still has to get out. A pad whose copper is
+                    // in its net's plane already (tied to a pad that is down, `passes::ties`) has none to
+                    // keep: its fence is where a track of its net may stand on it, and it holds no lane and
+                    // no mouth against the pins beside it
+                    let down = self.sc.nets[net as usize].plane.map_or(false, |pl| self.old.of_pad.get(&pi).map_or(false, |&k| self.old.isles[k].layers & (1 << pl) != 0));
+                    if outward && !down {
                         lanes.push((net, if pad.back { self.f.nl - 1 } else { 0 }, g, (sgn * ux, sgn * uy), half));
                     }
                     break;

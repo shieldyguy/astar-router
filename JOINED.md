@@ -158,14 +158,112 @@ Why the pricing is not enough (found after the first build, with evidence):
 What would finish it: a net with fill to go down into is routed conductor by conductor as the drops
 are, each tied group one job that ends in the fill by a via of its own, or on a via or pad of the net
 at the price of sharing, never on a track; what is not over its fill is then wired to those. That is
-the drop model given to a region pour, and it is not written.
+the drop model given to a region pour. It is written now: the section after this one.
 
-Gate: `./gate.sh --light` fails on joined-pins in two places, neither repaired. `tests/style.rs`
+Gate (as it stood after the first round; the next section has it as it stands now): `./gate.sh --light`
+failed in two places, neither repaired then. `tests/style.rs`
 `a_tapped_pin_a_near_pad_a_lone_pin_and_a_wide_net_on_thin_pins` asserts that a lone ground corner pin
 gets a straight piece to a via of its own; it now runs an L of 1.3 mm inside the ring to the corner pin
 beside it, which is down. `tests/same.sh`: g474's copper differs from the golden in six nets (+3V3, GND,
 SAI_FS, SAI_MCLK, SAI_SDA, SAI_SDB), 41 of 41 joined and `astar check` clean; not reviewed, the golden
 not recorded again. The full gate was not run.
+
+## Conductor by conductor (21 Dec, second round)
+
+A net that has fill to go down into (a rail pour on any layer, closed or not) is routed as the drops
+of a plane are, conductor by conductor. In `route/net.rs::route_tree`, `search/mod.rs`, `passes/fences.rs`:
+
+- A conductor of such a net ends in the fill by a via of its own, or on a pad or a via of the net at
+  the price of sharing. It never ends on a track of the net: `Grown.stand` holds the nodes of the
+  tree that are a pad's or a via's, and those and the fill are the only ends.
+- A piece of the net's fill that the tree has not reached is joined to it when the next pad to route
+  stands over that piece: one way from the piece's fill to the tree's fill, pads or vias. Before this
+  such a piece was never a place to go down into: +3V3's region under U24 on In2.Cu was not, which is
+  why its pads were wired by tracks. A piece that finds no way stays out and its pads are wired as
+  pads without fill are.
+- A via up out of the fill a way starts in costs what a via down into fill does; a via the net has
+  already is shared at the price of sharing.
+- A pad whose copper is in its net's plane already holds no lane and no mouth. This is the one piece
+  of the lanes experiment the model needs: without it a rail group's own via stands in a ground pin's
+  mouth and costs 6 mm.
+
+Tried on the way and dropped: joining every piece of fill before any pad is routed. The 16 mm link
+took room first; DAC_SDIN18 lost a second connection (8 unrouted), a signal via landed in SW4.7's
+outline (45 errors) and the board was routed three times (24.4 s).
+
+The bare board, the same command, the run in `four-layer/joined/conductor`:
+
+| | main 7dd8d43 | conductor |
+|---|---|---|
+| nets joined | 341 of 345 | 341 of 345 |
+| nets open | DAC_RSTN, DAC_SDIN18, GND, LINEOUT_VCPFN | the same four |
+| astar seconds | 24.3 (4.5 kept, 19.5 on boards not kept) | 8.1, routed once |
+| whole verb, wall | 83.6 s | 65.0 s |
+| style rules (exits, cross, pairs) | left out | kept |
+| track, vias (astar's count) | 8065.6 mm, 897 | 8082.3 mm, 914 |
+| KiCad unrouted | 7 | 7 |
+| KiCad errors besides (34 via-in-paste, 10 via-in-pad) | 44 | 44 |
+| KiCad warnings | 257 | 252 |
+| pcb odd: wrong-way | 30 | 54 |
+| curl | 7 | 17 |
+| detour | 17 | 27 |
+| jog | 94 | 135 |
+| covers / bead / sharp | 7 / 4 / 5 | 7 / 6 / 8 |
+| twice / loop / dead-end | 17 / 10 / 1 | 30 / 10 / 1 |
+
+The odd counts were not chased in this round. Like for like they stand against main's first board
+(the style rules on, 340 of 345): wrong-way 46, curl 16, detour 25, jog 136, twice 31.
+
+U24's +3V3 groups (`pics/conductor-u24.png`, the bottom side `conductor-u24-bottom.png`; main is
+`main-u24.png`): each is one bar with one piece leaving it.
+
+| group | main | conductor |
+|---|---|---|
+| 37 38 39 | a via at 37 and a track at 39 | from 37 to a via at the corner, (62.7, 30.5), 0.8 mm from the pin |
+| 41 42 | a wide track off to the left, where 39's and 44's go too | from 41 to a via of its own, (61.2, 33.3), 1.4 mm |
+| 44 45 | a track off to the left | from 44 to a via of its own, (61.2, 34.8), 1.4 mm |
+| 21 22 23 | one piece from 23 to a via | from 23 to a via of its own, (70.8, 31.8), 1.4 mm |
+| 31 32 33 34 | two pieces, a via each | one piece from 33, about 3 mm round 34 to 36, to the corner via of 37..39 |
+
+31..34 has no via of its own. The +3V3 fill on In2.Cu ends at y = 30.3, the outer ends of the top
+row's pads, so there is none in front of that row; the nearest is at the corner, and the via standing
+there is shared at the price of sharing. That is the pour's outline on this board, not the model.
+U24.16, a signal, runs past its pad's inner end on both boards (straight on main, a small hook here).
+
+Board-wide, tied groups carrying more than one piece of copper (`allgroups.py`, a count of pieces that
+touch a group's pads, not of exits): main 13, conductor 17. Main's three rail ones are U24's (ground,
+37..39, 31..34) and are gone. Of the 17: 13 are on signal nets (8 diode pairs, 5 resistor networks;
+10 on main, whose board is the one without the style rules); U26's and U34's exposed pads, where the
+piece is the corner ground pin coming into the pad; U6's -5VA pair, one exit drawn as an L whose
+corner is on the pad; U32's -5VA pair, its own exit from pin 9 and a second conductor of the net ending
+on pin 4, which the model allows. The four were read from their copper lists, not from pictures.
+
+Gate, `./gate.sh --light`:
+
+- `tests/style.rs`, the lone ground corner pin (U.13 of `tie_rules.json`). The test said: one straight
+  piece to a via of its own. Under the one-conductor model that is wrong: the pin is a conductor of one
+  pad, ground that is down is a millimetre off (the corner pin of the row round the corner, tied to its
+  neighbour and through it to the exposed pad and its four vias), and a conductor ends on a pad of its
+  net that is down where that is nearer than a via of its own. It now leaves once, ends on that pad
+  and gets no via. The test states that; the 12 style tests pass.
+- `tests/same.sh`, g474: six nets differ from the golden, all from one change. U4's exposed-pad ground
+  group (five pads) has one way down on both; main took it from the right-row pin (12.41, 20.45) by a
+  1.44 mm stub to a via at (13.85, 20.46), in front of the SAI pins; the group's best exit is the
+  top-row pin (11.25, 17.79), 1.23 mm straight up to a via. Net by net:
+  GND better (0.21 mm less, the same 38 vias, the via out of the signals' way);
+  +3V3 better (its piece along y = 19.95 is one straight segment, was five round that via);
+  SAI_MCLK better (pin to via 1.24 mm straight, was 1.58 mm in three; 10.45 against 10.52 mm);
+  SAI_SDA better (1.58 mm in three, was 1.91 in five; 17.82 against 17.84);
+  SAI_SDB better (1.78 mm in three, was 2.01 in five; 21.26 against 21.32);
+  SAI_FS worse: 26.99 against 26.77 mm. With SAI_SDB's via 0.2 mm nearer the part its B.Cu run fits
+  along y = 22.86 and comes up beside its pin's line, at (10.75, 23.46), and the F.Cu piece from that
+  via crosses its own pad, runs up it to 0.15 mm past the inner end and comes back to the centre:
+  2.29 mm where main has 1.25 mm straight from a via on the pin's line. It is the search with the
+  fences on (it is there with exits, cross, tight or arcs left out, and gone with fences left out);
+  why the outer end of the pad is not taken was not found.
+  The golden is not recorded again: one of the six is worse, and recording would hide it.
+
+Not verified: one board; the full gate not run; U26, U34 and U48 not drawn on this build.
 
 ## Two more things the owner saw
 
