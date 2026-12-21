@@ -262,8 +262,130 @@ Gate, `./gate.sh --light`:
   fences on (it is there with exits, cross, tight or arcs left out, and gone with fences left out);
   why the outer end of the pad is not taken was not found.
   The golden is not recorded again: one of the six is worse, and recording would hide it.
+  (Third round, below: the cause was found and fixed, and the goldens were then recorded again.)
 
 Not verified: one board; the full gate not run; U26, U34 and U48 not drawn on this build.
+
+## Pad entry, the shape rules, tests (21 Dec, third round)
+
+After the independent review (merge after named fixes). Commits 193cb6f, fed55f1, 846cfb7.
+
+### A track meets a fenced pad at an end, on its axis (193cb6f)
+
+The fault: the search reached a pad's inner access node by running through the pad, overshot and came
+back. Main draws it too (U24.16, MCLK_ADC). Three causes, each fixed in the model:
+
+1. The aim. `route_tree` aimed the search at the tree node nearest the start in a straight line. For
+   a pin on the far side of its part that is the end of the fence toward the part, behind the pad; at
+   twice the weight the search never opened the outer end (seen with a probe on SAI_FS: the outer node
+   a target and never reached, the goal the inner node). The aim is now the stretch between the pad's
+   access nodes (`src/route/net.rs`, where the Ask's box is built).
+2. The pad's own copper. It cost a quarter a step and carried none of the long-pad rules (`exits`
+   skipped a fenced pad), so the cheapest way to the inner end was through the pad. The copper of a pad
+   that has fences, the pad's own and each fence's as far as its end node, is now stepped onto from a
+   start or as an end and nothing runs through it (`Costs::fenced`, built in `passes/fences.rs`, kept
+   in `search/mod.rs`).
+3. U24.16 has no fence away from its part: its centre line in front of the pad is too near pin 17's
+   bypass track, so its only access node was the inner end. A pad whose outward fence did not fit has
+   its outer end stood on as a long pad's end is (`passes/exits.rs`). Only such pads: doing it for
+   every pad with one fence lost a net on dock.
+
+By router output, the copper lists of the two pins:
+
+- U24.16 (pad centre 69.427, 35.25). Main: along y = 35.3 through the pad to (68.9, 35.3), (68.9,
+  35.25) and back to the centre. 31c9030: the same with a 0.18 mm hook. Now: via (70.5, 35.5),
+  (70.4, 35.4), (70.159, 35.3), (69.8, 35.3), (69.75, 35.25), the centre. Nothing past the inner end.
+  Pictures `joined/pics/main-u24-16.png`, `conductor-u24-16.png`, `entry-u24-16.png`.
+- g474, SAI_FS at U4.7 (pad centre 11.25, 22.607). 31c9030: via (10.75, 23.46), (11.35, 22.86), up
+  through the pad to (11.35, 22.06), (11.25, 22.06), back to the centre. Now: via (10.95, 23.762),
+  (11.1, 23.612), (11.25, 23.25), the centre; 25.58 mm against main's 26.77.
+
+Known limit: with the exits pass left out (the fallback board routed without the style rules) a pad
+whose outward fence did not fit is again met at its inner end alone; the outer node is made in
+`passes/exits.rs`.
+
+### Goldens recorded again (fed55f1), each differing net against main 7dd8d43
+
+Length plus 5 mm a via, bends where level. dock: MCU_USB_DM_C better (9.32 to 7.80 mm); the other 27
+the same copper. g474, 20 nets differ: 12 better (DAC_R, I2C_SDA, LINK_RX, LINK_TX, Net-(J1-CC2),
+Net-(U4-AUXOUT2), Net-(U4-LAUXIN), Net-(U4-RAUXIN), SAI_FS, SAI_SDA, SAI_SDB, GND), 1 the same
+(VBUS), 7 worse (I2C_SCL 2.46 mm longer with 8 more bends, NRST 0.22, SAI_MCLK 0.18, SAI_SCK 0.08,
+SWO 0.58, VCP_RX 0.43 mm longer; +3V3 7.1 mm shorter with two more vias). Whole boards, branch
+against main: g474 827.2 mm and 95 vias against 829.4 mm and 103, 349071 nodes expanded against
+349722; dock 435.1 mm against 436.6 mm, 55 vias both, 3650747 expanded against 3651160.
+
+### The shape rules the reviewer named (846cfb7)
+
+- `drops.rs`, `!self.ringed(q)`: gone. A conductor's other pads are all places to leave from; a pad
+  with no node where a track may stand gives no start (`pad_sources`), and a search from one shut in
+  on its layer ends in its own copper. 113 more nodes expanded on the 345-net board, the same copper.
+  `ringed` still decides two things the review did not name: the via in the pad for an exposed pad's
+  own drop (`drops.rs`) and for one of a net with no plane (`net.rs`).
+- `drops.rs`, `rim = 1.5 * pitch`: gone. A pad that holds a via is entered at the nodes where a track
+  coming in first has its round end wholly inside the pad's copper (half the net's width deep, one
+  step from a node that is not), which is where `enter_only` draws the track to. On the 345-net board
+  two ground tracks differ: at U34.13 the track now runs straight in to (65, 23.5016), where it ended
+  on the rim and a second crooked 0.1 mm piece went on; at (39.8, 34.5) the same copper is one track
+  where it was two. Pictures `joined/pics/entry-gnd-65.png`, `shape-gnd-65.png`.
+- `fences.rs`, the lane test: a pin of a net with a pour whose island of old copper lies in that fill
+  holds no lane, as a pin of a plane net tied into its plane holds none. No copper changed on the
+  three boards.
+- `net.rs`, `lacks`: not done. Linking a piece only when that is cheaper than its pads going direct
+  takes the link's cost, and for each pad over the piece its cost into the piece and its cost to the
+  tree as it stands: searches that lay no copper. The pad search is the body of `route_tree`'s loop
+  and would have to be taken out of it so it can run without laying, and `solve` would have to give
+  its cost. On the 345-net board the rule decides one piece: +3V3's fill under U24, linked by a
+  17 mm run at a cost of 38.8; eight conductors then go down into it for 2.2 to 9.6 each (C173.1,
+  U24.21, C236.1, C237.1, U24.31, U24.37, U24.41, U24.44), 32 together, where each direct way would
+  be about the link's own length. So the link is the cheaper there by the log's figures, and the
+  rule would not change that board; that is read from the costs, not run. Dock and g474 link no piece.
+
+### Tests
+
+- `tests/pour.rs`, `pour_cut.json`: a pour cut in two by an area that bars fill. Each pad goes down
+  into the piece under it by its own via, the pieces are joined by one track across the cut (1.4 mm on
+  the back at y = 8), and astar's own check finds every net whole.
+- `tests/style.rs`, the lone corner pin: its track is pinned by its shape, (15.4275, 14.75),
+  (14.85, 14.75), (14.75, 14.85), (14.75, 15.4275), not only by its ends.
+
+### The same bare board, five builds
+
+| | main 7dd8d43 | main `--once` | 31c9030 | 193cb6f | 846cfb7 |
+|---|---|---|---|---|---|
+| nets joined | 341 of 345 | 340 | 341 | 341 | 341 |
+| astar, s | 24.3 (two boards) | 6.5 | 8.1 | 6.6 | 6.6 |
+| nodes expanded, M | | 24.7 | 33.1 | 25.3 | 25.3 |
+| track mm, vias | 8065.6, 897 | 8092.4, 894 | 8082.3, 914 | 8013.7, 919 | 8013.7, 919 |
+| KiCad unrouted, errors, warnings | 7, 44, 257 | | 7, 44, 252 | 7, 44, 254 | 7, 44, 254 |
+| wrong-way (on nets with no zone) | 30 | 46 (42) | 54 (50) | 44 | 44 (41) |
+| curl, detour, jog | 7, 17, 94 | 16, 25, 136 | 17, 27, 135 | 17, 22, 137 | 17, 22, 138 |
+| twice, loop | 17, 10 | 31, | 30, 10 | 29, 7 | 31, 7 |
+
+Main's kept board is the one routed without the style rules; `--once` is main with them on, the like
+for like. Against it the pad-entry fix brings the search from 33.1 M nodes to 25.3 M (2.5 % over
+24.7 M; route 5.5 s against 5.3 s here) and the wrong-way runs on nets with no zone from 50 to 41
+(42 on main `--once`). The shape rules change neither. Jog 138: the one more is the ground track at
+(39.8, 34.5), the same copper drawn as one track. Twice 31: the two more are on LINEOUT_VANEG and
+PHONES_VANEG, whose every segment and via is the same in the two boards; why `pcb odd` counts them
+on one and not the other was not found.
+
+### One idea coded twice
+
+A plane net goes down by `route_drop`, one job a conductor: the plane is reached by a via anywhere it
+holds (`plane_goal`, `fill_cost`), old copper that is down by `down_nodes` marked as targets, pads and
+vias of drops that stand by `own_pads` and `own_vias`. A pour net goes down inside `route_tree`, one
+job a net: the fill by `fill_t` marked as targets, pads and vias by `Grown.stand` marked dear, the
+price by `priced` and `best`. Unifying them would take: one statement of a net's down copper (what is
+reached free, what at the price of sharing) built by one function for both; a pour's conductors as
+jobs of their own with what leans on what, as drops have, so `route_tree` keeps only nets with no
+fill; the fill of a pour kept per net and updated as vias land, where `route_tree` fills it again on
+each call; a fill piece's link as a job the pads over it lean on; one rule for what a track may end
+on (a drop may end on its net's own copper at a quarter, the tree never on a track). Every plane and
+pour net would then be laid by other code: all goldens recorded again. Not tried; read from the two
+paths as worked in here.
+
+Not verified in this round: the full gate (the light gate passes on 846cfb7); `pcb odd` on main's
+boards was not run again (figures from the earlier rounds); U26, U34 and U48 groups not drawn.
 
 ## Two more things the owner saw
 
