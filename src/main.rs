@@ -42,6 +42,8 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                                                the pads the route leaves shut in, freed: the copper within 2 mm of
                                                                each (then 3) lifted, whichever net's, and that patch routed
                                                                again with the pad's net in it; what was lifted is said, a line a pad
+                                                               (every X,Y and DX,DY above is in mm in KiCad's own frame, as the
+                                                               board file has it: X to the right, Y down, so --by 0,1 moves down)
        astar ties IN.kicad_pcb [--taps PIN=PAD[,...]]          the ties of the board (astar --passes), one a line: PAD PAD NET into|beside,
                                                                whatever copper the board has
        astar route SCENE.json PLAN.json [--pitch MM] [--weight W] [--weight-soft W] [--via MM] [--plane-via MM]

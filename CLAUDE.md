@@ -97,6 +97,8 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   `--except` say whose open pads are freed; a net that loses copper to the lift is laid again whichever
   it is. About 35 s on a 345-net board with 16 pads shut in; 6 s with `--pin` or `--move`; `-v` says
   where the time went. Refill and judge as after a route.
+- Every `X,Y` and `DX,DY` (`--through`, `--at`, `--by`) is in mm in KiCad's own frame, as the board
+  file has it: X to the right, Y down. `--by 0,1` moves down.
 - A net left open says what is in its way: `astar: open: NET: ...` names the pad or keep-out that shuts
   a pad in, or the nets whose copper the nearest way runs through, with the place.
 - **Pours are drawn on the board before the route.** A net's pour is a zone on the board: any layer, the
