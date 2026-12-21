@@ -46,8 +46,6 @@ impl Router {
         let mut starts: Vec<(usize, u16, u16, (f64, f64), bool, f64, u32, u8)> = Vec::new();
         let mut lands: HashMap<u32, u8> = HashMap::new();
         let mut axis: HashMap<u32, u8> = HashMap::new();
-        // the pads with a fence at one end only (the pad, its axis)
-        let mut half_fenced: Vec<(usize, f64, f64)> = Vec::new();
         for (pi, pad) in self.sc.pads.iter().enumerate() {
             if pad.net == 0 || pad.tht || self.sc.nets[pad.net as usize].pads.len() < 2 {
                 continue;
@@ -77,12 +75,11 @@ impl Router {
                 _ => continue,
             };
             // A pad with fences has its ways out already, at the fences' ends (`passes::fences`). One whose
-            // fence away from its part did not fit has only the end toward the part to be met at, and
-            // a track from outside goes round the pad, or through it, to come in from behind: its outer
-            // end is stood on as any long pad's is
+            // fence away from its part did not fit is stood on at its outer end there too; that end is
+            // landed on here as any long pad's end is
             let away = if ux * (pad.x - pad.fx) + uy * (pad.y - pad.fy) >= 0.0 { 1.0 } else { -1.0 };
             let fence_at = |sgn: f64| self.acc[pi].iter().filter_map(|a| a.via).any(|e| ((e.0 - pad.x) * ux + (e.1 - pad.y) * uy) * sgn > 0.0);
-            let fenced = (fence_at(1.0), fence_at(-1.0));
+            let fenced = fence_at(1.0) || fence_at(-1.0);
             if fence_at(away) {
                 continue;
             }
@@ -105,9 +102,6 @@ impl Router {
                 continue;
             }
             let (ax, ay, half_across) = (ux, uy, half_short);
-            if fenced.0 || fenced.1 {
-                half_fenced.push((pi, ux, uy));
-            }
             // the axis as one of the eight headings; a pad turned to none of them has no exit to prefer
             let Some(h) = (0..8).find(|&h| (DX[h] as f64 * ax + DY[h] as f64 * ay) / hypot(DX[h] as f64, DY[h] as f64) > 0.985) else { continue };
             let mask = (1u8 << h) | (1u8 << ((h + 4) & 7));
@@ -130,18 +124,24 @@ impl Router {
                     *exits.entry(ci as u32).or_insert(0) |= if off <= band { mask } else { 0 };
                     let t = (px - pad.x) * ax + (py - pad.y) * ay;
                     // (a pad with a fence has no node at its centre: it is not crossed)
-                    let level = !(fenced.0 || fenced.1) && centre.iter().any(|&c| (t - c).abs() < pitch * 0.25);
+                    let level = !fenced && centre.iter().any(|&c| (t - c).abs() < pitch * 0.25);
                     axis.entry(ci as u32).or_insert(h as u8 | if level { LEVEL } else { 0 });
                     if off <= band {
                         // (half a node inside the copper, so that the track's end is in it as KiCad counts; and
                         // only where the net's narrowest track is no wider than the pad, so that the piece
                         // down the middle stays in the pad's own copper)
                         let w_low = self.w_min(pad.net);
-                        if w_low <= 2.0 * half_across + 1e-9 && pad.shape.depth(px, py) >= pitch * 0.5 && sdist(c, pad.net) >= self.t_min(pad.net) && !self.acc[pi].iter().any(|a| a.x as usize == x && a.y as usize == y) {
-                            let t = (px - pad.x) * ax + (py - pad.y) * ay;
-                            if t.abs() > 1e-6 && !(if t > 0.0 { fenced.0 } else { fenced.1 }) {
+                        let t = (px - pad.x) * ax + (py - pad.y) * ay;
+                        let back = if t > 0.0 { ((h + 4) & 7) as u8 } else { h as u8 };
+                        if fenced {
+                            // (the outer end that `passes::fences` stands on)
+                            if self.acc[pi].iter().any(|a| a.mid.is_some() && a.x as usize == x && a.y as usize == y) {
+                                lands.insert(ci as u32, back);
+                            }
+                        } else if w_low <= 2.0 * half_across + 1e-9 && pad.shape.depth(px, py) >= pitch * 0.5 && sdist(c, pad.net) >= self.t_min(pad.net) && !self.acc[pi].iter().any(|a| a.x as usize == x && a.y as usize == y) {
+                            if t.abs() > 1e-6 {
                                 let full = self.sc.nets[pad.net as usize].width <= 2.0 * half_across + 1e-9;
-                                starts.push((pi, x as u16, y as u16, (pad.x + t * ax, pad.y + t * ay), full, t, ci as u32, if t > 0.0 { ((h + 4) & 7) as u8 } else { h as u8 }));
+                                starts.push((pi, x as u16, y as u16, (pad.x + t * ax, pad.y + t * ay), full, t, ci as u32, back));
                             }
                         }
                     }
@@ -153,26 +153,6 @@ impl Router {
         for s in &starts {
             let e = far.entry((s.0, s.5 > 0.0)).or_insert(0.0);
             *e = e.max(s.5.abs());
-        }
-        // (the copper of a pad with a fence is closed to a track but as its start or its end,
-        // `Costs::fenced`: at an end stood on here, as far as the end node; what lies level with the node
-        // and beyond is the way onto it)
-        for &(pi, ux, uy) in &half_fenced {
-            let pad = &self.sc.pads[pi];
-            let l = if pad.back { self.f.nl - 1 } else { 0 };
-            let b = pad.shape.bbox();
-            let ((x0, y0), (x1, y1)) = (self.f.node_near(b.0, b.1), self.f.node_near(b.2, b.3));
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    let t = (self.f.wx(x) - pad.x) * ux + (self.f.wy(y) - pad.y) * uy;
-                    if far.get(&(pi, t > 0.0)).map_or(false, |&ft| t.abs() >= ft - 1e-6) {
-                        let i = self.f.idx(l, y, x);
-                        if let Some(w) = self.costs.fenced.get_mut(i >> 6) {
-                            *w &= !(1 << (i & 63));
-                        }
-                    }
-                }
-            }
         }
         for (pi, x, y, mid, full, t, ci, back) in starts {
             if t.abs() >= far[&(pi, t > 0.0)] - 1e-6 {

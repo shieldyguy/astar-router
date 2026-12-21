@@ -714,12 +714,14 @@ impl Router {
             // line, `passes::exits`: the aim is whichever of them is nearest, one point, so a greedy search
             // has no flat stretch of estimate to put its last bend off along)
             let mut tbox = (aim.2 as i32, aim.1 as i32, aim.2 as i32, aim.1 as i32);
-            // (a pad with fences is met at the end of either: which one, the way there settles, not the
-            // straight line from the start, which for a pin on the far side of its part points at the end
-            // behind the pad. The aim is the stretch between the two)
+            // (a pad with fences is met from outside its part at its outer end, and where that end is the
+            // nearest the aim is that one point. Where the end toward the part is the nearer in a
+            // straight line, the start is inside the part or has the part between it and the pin, and
+            // which end is met the way there settles: the aim is then the stretch between the pad's ends)
             if let Some(&i) = at.get(&aim).and_then(|v| v.iter().find(|&&i| g.joined[i])) {
-                if self.acc[pads[i]].iter().any(|a| a.via.is_some()) {
-                    for a in &self.acc[pads[i]] {
+                let p = pads[i];
+                if self.acc[p].iter().any(|a| a.via.is_some()) && !self.access_at(p, aim.2, aim.1).map_or(false, |a| self.faces_out(p, &a)) {
+                    for a in &self.acc[p] {
                         tbox = (tbox.0.min(a.x as i32), tbox.1.min(a.y as i32), tbox.2.max(a.x as i32), tbox.3.max(a.y as i32));
                     }
                 }

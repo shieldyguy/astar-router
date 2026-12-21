@@ -219,6 +219,13 @@ impl Router {
         self.acc[p].iter().copied().find(|a| a.x == x && a.y == y)
     }
 
+    /// Is this access node of a pad at the pad's outer end: the end of its fence away from its part,
+    /// or the outer end of the pad itself where that fence did not fit (`passes::fences`)?
+    pub(crate) fn faces_out(&self, p: usize, a: &Access) -> bool {
+        let pad = &self.sc.pads[p];
+        a.via.or(a.mid).map_or(false, |q| (q.0 - pad.x) * (pad.x - pad.fx) + (q.1 - pad.y) * (pad.y - pad.fy) > 0.0)
+    }
+
     pub(crate) fn pad_sources(&self, p: usize, out: &mut Vec<(u8, u16, u16, u32)>) {
         for a in &self.acc[p] {
             let d = if a.via.is_some() { 0.0 } else { hypot(self.f.wx(a.x as usize) - self.sc.pads[p].x, self.f.wy(a.y as usize) - self.sc.pads[p].y) };
