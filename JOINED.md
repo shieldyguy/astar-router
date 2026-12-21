@@ -473,8 +473,13 @@ sharp 5 and dead-end 1 are the same on both.
 other nets; 8.5 s with `--once`); the board routed without exits, cross and pairs joins 341 and is
 kept. With the closed-pad rule switched off for one run the first board joins 341 in 6.9 s
 (7996.1 mm, 917 vias), so that rule still costs the fifth net on that board. Why was not found: it
-is not a pad without an outer end. The fifth net is at the margin on this board in every build:
-main's own first board with exits on joins 340.
+is not a pad without an outer end. By the two plans: on the board that leaves it open EN_ANA (F.Cu)
+and PG_ANA (B.Cu) run through the corner between U31.8 and C216.1; on the board routed with the rule
+off neither is there, and C216.1 goes 1.2 mm to a via at (32.5, 30.9). The fifth net is at the
+margin on this board in every build: main's own first board with exits on joins 340.
+
+With exits out U24.16 is met at its outer end, on the first board and on the one kept: (70.159,
+35.3), (69.8, 35.3), (69.75, 35.25), the centre, the same copper as with exits on.
 
 g474 against main, 16 nets differ, each named in the message of ba15c6d: 9 better, 1 the same, 6
 worse (I2C_SCL 27.23 to 29.69 mm with 18 bends against 10, NRST, SAI_MCLK, SWO, VCP_RX, +3V3).
