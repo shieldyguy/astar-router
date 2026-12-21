@@ -394,3 +394,23 @@ fn a_tapped_pin_a_near_pad_a_lone_pin_and_a_wide_net_on_thin_pins() {
     assert!(of("VCC").iter().all(|t| !t.2.iter().any(|&p| on_pin(p)) || t.1 <= 0.28 + 1e-9), "{:?}", of("VCC"));
     assert!(of("VCC").iter().any(|t| (t.1 - 0.5).abs() < 1e-9 && t.2.iter().any(|&p| same(p, (18.75, 9.0)))), "{:?}", of("VCC"));
 }
+
+#[test]
+fn a_pin_tied_into_fill_holds_no_lane_as_one_tied_into_a_plane_holds_none() {
+    // tie_rules.json: U's ground pins are tied to its exposed pad, which four vias take down to
+    // In1.Cu, where GND is a plane. The same board with GND a pour drawn on In1.Cu instead: a pin tied
+    // into copper that is down holds no lane in either, so the lanes of the two boards are the same
+    let lanes = |sc: Scene| -> usize {
+        let routed = route(sc, &Cfg { radius_mm: 0.0, ..Cfg::default() }).unwrap();
+        let said = routed.lines(true);
+        let l = said.iter().find(|l| l.trim_start().starts_with("cost terms: lane (")).unwrap_or_else(|| panic!("{:?}", said));
+        l.trim_start()["cost terms: lane (".len()..].split(' ').next().unwrap().parse().unwrap()
+    };
+    let plane = Scene::load(&fixture("tie_rules.json")).unwrap();
+    let mut pour = plane.clone();
+    let gnd = pour.nets.iter().position(|n| n.name == "GND").unwrap();
+    pour.nets[gnd].plane = None;
+    pour.draw_pour(gnd, 1);
+    let (a, b) = (lanes(plane), lanes(pour));
+    assert!(a > 0 && a == b, "{} lane nodes with a plane, {} with a pour", a, b);
+}

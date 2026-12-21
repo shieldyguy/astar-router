@@ -328,13 +328,15 @@ against main: g474 827.2 mm and 95 vias against 829.4 mm and 103, 349071 nodes e
   on the rim and a second crooked 0.1 mm piece went on; at (39.8, 34.5) the same copper is one track
   where it was two. Pictures `joined/pics/entry-gnd-65.png`, `shape-gnd-65.png`.
 - `fences.rs`, the lane test: a pin of a net with a pour whose island of old copper lies in that fill
-  holds no lane, as a pin of a plane net tied into its plane holds none. No copper changed on the
-  three boards.
+  holds no lane, as a pin of a plane net tied into its plane holds none. No pin of the three boards
+  is in that case (the 345-net board prices the same 10857 lane nodes before and after), so no copper
+  changed; a test shows the rule at work (below).
 - `net.rs`, `lacks`: not done. Linking a piece only when that is cheaper than its pads going direct
   takes the link's cost, and for each pad over the piece its cost into the piece and its cost to the
   tree as it stands: searches that lay no copper. The pad search is the body of `route_tree`'s loop
-  and would have to be taken out of it so it can run without laying, and `solve` would have to give
-  its cost. On the 345-net board the rule decides one piece: +3V3's fill under U24, linked by a
+  (its sources, marks, aim and Ask) and would have to be taken out of it so it can run without
+  laying; the search's cost is in `Outcome::Found` and `solve` drops it. Two more searches for every
+  pad over a cut-off piece, to be measured. On the 345-net board the rule decides one piece: +3V3's fill under U24, linked by a
   17 mm run at a cost of 38.8; eight conductors then go down into it for 2.2 to 9.6 each (C173.1,
   U24.21, C236.1, C237.1, U24.31, U24.37, U24.41, U24.44), 32 together, where each direct way would
   be about the link's own length. So the link is the cheaper there by the log's figures, and the
@@ -347,6 +349,8 @@ against main: g474 827.2 mm and 95 vias against 829.4 mm and 103, 349071 nodes e
   the back at y = 8), and astar's own check finds every net whole.
 - `tests/style.rs`, the lone corner pin: its track is pinned by its shape, (15.4275, 14.75),
   (14.85, 14.75), (14.75, 14.85), (14.75, 15.4275), not only by its ends.
+- `tests/style.rs`, a pin tied into fill: `tie_rules.json` with GND a pour drawn on In1.Cu in place
+  of the plane has the same 410 lane nodes as with the plane; 779 with the rule switched off.
 
 ### The same bare board, five builds
 
@@ -366,8 +370,10 @@ for like. Against it the pad-entry fix brings the search from 33.1 M nodes to 25
 24.7 M; route 5.5 s against 5.3 s here) and the wrong-way runs on nets with no zone from 50 to 41
 (42 on main `--once`). The shape rules change neither. Jog 138: the one more is the ground track at
 (39.8, 34.5), the same copper drawn as one track. Twice 31: the two more are on LINEOUT_VANEG and
-PHONES_VANEG, whose every segment and via is the same in the two boards; why `pcb odd` counts them
-on one and not the other was not found.
+PHONES_VANEG, where the two boards carry the same copper segment for segment: two runs of the net
+drawn over each other for 1.4 mm into one pad ((33.1, 31.3) and (33.6, 31.3) to (35.0006, 31.3) on
+B.Cu). `pcb odd` lists it on the one board and misses it on the other, and counts 31 again on a
+second run of the same build. The doubled run itself is in both builds and was not looked into.
 
 ### One idea coded twice
 
