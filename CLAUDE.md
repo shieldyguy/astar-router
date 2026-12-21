@@ -88,7 +88,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   copper did not come back to are taken off, and the rest of the board is not touched. `--pin` frees
   the pads named on the board as it is, with no route first. `--move` moves the part first, where
   `astar scoot --part` would refuse for want of room, and frees its pads where they were and where they
-  are, with the pads `--pin` names: the way to give a shut-in pin room.
+  are, with the pads `--pin` names: the way to give a shut-in pin room. With `--pin` or `--move` only
+  the nets that lost copper are laid; one astar counts as not joined on the board as it came (a pour
+  KiCad fills can join what astar's model of the fill does not) keeps its copper and is named, since
+  laid again it would be wired across the board.
   `astar: free: ...` says what was lifted round each pad and what became of it; a pad still open at the
   full reach wants room, not order: move a part there. Exit 0 all joined, 1 some open. `--nets` and
   `--except` say whose open pads are freed; a net that loses copper to the lift is laid again whichever

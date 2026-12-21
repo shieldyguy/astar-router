@@ -1130,6 +1130,11 @@ pub struct Lifted {
 /// only copper, and is not a route's to lay again. A via that stands whole inside a pad of its own net
 /// stays too: it is the pad's (an exposed pad's vias to its plane). Nothing else on the board changes.
 pub fn lift_window(rd: &Read, sc: &Scene, windows: &[(Pt, f64)]) -> Result<Lifted, String> {
+    lift_window_sparing(rd, sc, windows, &[])
+}
+
+/// As `lift_window`, with the copper of the nets named in `spare` left where it lies.
+pub fn lift_window_sparing(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: &[String]) -> Result<Lifted, String> {
     let w = Work::new(rd, sc);
     let d = &rd.board.doc;
     let taps: Vec<(f64, f64, f64, f64)> = sc.keepouts.iter().filter(|k| k.name.starts_with("tap ")).filter_map(|k| super::shapes::bbox(&k.poly)).collect();
@@ -1137,7 +1142,7 @@ pub fn lift_window(rd: &Read, sc: &Scene, windows: &[(Pt, f64)]) -> Result<Lifte
     let mut out = Lifted { text: String::new(), nets: Vec::new(), tracks: 0, vias: 0, stumps: Vec::new() };
     let mut all: Vec<Bit> = Vec::new();
     for (pi, pc) in w.pcs.iter().enumerate() {
-        if in_tap(pc.a) && in_tap(pc.b) {
+        if (in_tap(pc.a) && in_tap(pc.b)) || spare.contains(&pc.net) {
             continue;
         }
         let layer = sc.layers[pc.layer].clone();
@@ -1211,7 +1216,7 @@ pub fn lift_window(rd: &Read, sc: &Scene, windows: &[(Pt, f64)]) -> Result<Lifte
         }
     }
     let mut edits = Edits::new();
-    for v in w.vias.iter().filter(|v| !in_tap(v.at) && !w.in_own_pad(v) && windows.iter().any(|(c, r)| near(v.at, *c) < r + v.size / 2.0)) {
+    for v in w.vias.iter().filter(|v| !in_tap(v.at) && !w.in_own_pad(v) && !spare.contains(&v.net) && windows.iter().any(|(c, r)| near(v.at, *c) < r + v.size / 2.0)) {
         edits.remove(d, v.id);
         out.vias += 1;
         if !out.nets.contains(&v.net) {
