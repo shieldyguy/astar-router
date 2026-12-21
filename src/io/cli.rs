@@ -250,7 +250,7 @@ pub fn scoot_command(args: &[String]) -> i32 {
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
     let (Some(part), Some(by), Some(out)) = (flag("--part"), flag("--by").and_then(|v| crate::route::guide::place_of(v)), flag("-o").or(flag("--out"))) else { return code };
     // (the flags that take a value, to find the board among the rest)
-    let takes = ["-o", "--out", "--plan", "--part", "--by", "--lead", "--seed", "--over", "--net", "--at"];
+    let takes = ["-o", "--out", "--plan", "--part", "--by", "--lead", "--seed", "--over", "--net", "--at", "--closed"];
     let board = (0..args.len()).find(|&i| !args[i].starts_with('-') && (i == 0 || !takes.contains(&args[i - 1].as_str())));
     let Some(board) = board.map(|i| args[i].as_str()) else { return code };
     if code != exit::OPEN {
@@ -262,6 +262,7 @@ pub fn scoot_command(args: &[String]) -> i32 {
     let ask = super::free::Ask { moved: Some((part.clone(), (by.0, by.1))), whole_or_nothing: true, ..Default::default() };
     let mut cfg = Cfg::default();
     cfg.verbose = args.iter().any(|a| a == "-v" || a == "--verbose");
+    cfg.closed = flag("--closed").map_or(Vec::new(), |v| v.split(',').filter(|n| !n.is_empty()).map(str::to_string).collect());
     let freed = super::free::free_board(&run, &cfg, &ask);
     match freed {
         exit::WHOLE => eprintln!("astar: scoot: {} moved {}, {} mm, with the copper round it laid again", part, by.0, by.1),
@@ -274,8 +275,9 @@ pub fn scoot_command(args: &[String]) -> i32 {
 fn scoot_strict(args: &[String]) -> i32 {
     const USAGE: &str = "usage: astar scoot IN.kicad_pcb -o OUT.kicad_pcb --part REF --by DX,DY [--lead MM]
        astar scoot IN.kicad_pcb -o OUT.kicad_pcb --net NET --at X,Y[@LAYER] --by DX,DY [--over MM] [--lead MM]
-       [--plan PLAN.json] [--seed N] [-v]";
+       [--plan PLAN.json] [--seed N] [--closed LAYER[,LAYER]] [-v]";
     let (mut files, mut out, mut plan_out, mut seed, mut verbose) = (Vec::new(), None, None, 0u64, false);
+    let mut closed: Vec<String> = Vec::new();
     let (mut part, mut net, mut at, mut by, mut over, mut lead): (Option<&str>, Option<&str>, Option<(f64, f64, Option<String>)>, Option<(f64, f64)>, f64, Option<f64>) = (None, None, None, None, 2.0, None);
     let mut i = 0;
     while i < args.len() {
@@ -284,6 +286,10 @@ fn scoot_strict(args: &[String]) -> i32 {
             "--plan" => plan_out = value(args, &mut i),
             "--part" => part = value(args, &mut i),
             "--net" => net = value(args, &mut i),
+            "--closed" => match value(args, &mut i) {
+                Some(v) => closed = v.split(',').filter(|n| !n.is_empty()).map(str::to_string).collect(),
+                None => return fail(USAGE),
+            },
             "--at" => match value(args, &mut i).and_then(crate::route::guide::place_of) {
                 Some(p) => at = Some(p),
                 None => return fail(USAGE),
@@ -345,6 +351,7 @@ fn scoot_strict(args: &[String]) -> i32 {
         };
         let mut cfg = Cfg::default();
         cfg.verbose = verbose;
+        cfg.closed = closed.clone();
         cfg.nets = sco.nets.clone();
         cfg.guides = sco.guides.clone();
         let mut faults: Vec<String> = match &what {

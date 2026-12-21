@@ -191,6 +191,22 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
     for n in r.notes.iter().filter(|n| n.kind == "unused") {
         out.push(format!("astar: note: {}", n.detail));
     }
+    // a layer the run closed: no track on it, and the pads of the nets poured on it, joined or named
+    for name in &r.cfg.closed {
+        let Some(l) = r.sc.layers.iter().position(|x| x == name) else { continue };
+        let mut nets: Vec<u16> = r.sc.copper.zones.iter().filter(|z| z.layer == l && z.net != 0 && z.outline.len() >= 3).map(|z| z.net).filter(|&n| r.sc.nets[n as usize].wanted() && r.sc.nets[n as usize].plane.is_none()).collect();
+        nets.sort();
+        nets.dedup();
+        let pads: usize = nets.iter().map(|&n| r.sc.nets[n as usize].pads.len()).sum();
+        let mut open: Vec<usize> = r.jobs.iter().filter(|j| nets.contains(&j.net)).flat_map(|j| j.open.iter().copied()).collect();
+        open.sort();
+        open.dedup();
+        out.push(format!("astar: closed: {} takes no track; {} of {} pads of the {} nets poured on it are joined, each to its pour by a via or a pad in it, or by track on another layer", name, pads - open.len().min(pads), pads, nets.len()));
+        for &p in &open {
+            let pad = &r.sc.pads[p];
+            out.push(format!("astar: closed: {}.{} ({}) at {:.2},{:.2} is not joined to its pour on {}", pad.ref_, pad.num, r.sc.nets[pad.net as usize].name, pad.x, pad.y, name));
+        }
+    }
     let stubs = r.notes.iter().filter(|n| n.kind == "stub").count();
     if stubs > 0 {
         out.push(format!("astar: note: {} {} narrower than asked at a pad, in a stub where the full width did not fit, and at full width everywhere else (the plan's notes say where; --strict exits 3 for it)", stubs, if stubs == 1 { "net is" } else { "nets are" }));

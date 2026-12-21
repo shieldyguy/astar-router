@@ -44,6 +44,9 @@ pub struct Cfg {
     /// nets whose tracks are kept to layers (`--route-on 'CLK*=B.Cu'`): a name with `*`, and the layers its
     /// tracks may run on. Vias are not part of it: a through via goes through every layer as always.
     pub route_on: Vec<(String, Vec<String>)>,
+    /// copper layers no track is laid on (`--closed In2.Cu`): the pours on such a layer are fill all the
+    /// same, and a pad of a poured net goes down to its pour there by a via
+    pub closed: Vec<String>,
     /// taps (`--taps PIN=PAD`): a pin, REF.NUM, whose only copper is one run from PAD, over the scene's own
     pub taps: Vec<(String, String)>,
     /// near pairs (`--near PAD=TO`): PAD is joined to the copper TO stands in by a track on their own
@@ -111,6 +114,7 @@ impl Default for Cfg {
             nets: Vec::new(),
             except: Vec::new(),
             route_on: Vec::new(),
+            closed: Vec::new(),
             taps: Vec::new(),
             near: Vec::new(),
             guides: Vec::new(),

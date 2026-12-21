@@ -693,7 +693,12 @@ impl Search {
                 }
                 None => {
                     for l2 in 0..nl {
-                        if l2 == l || c.step[l2][0] == 0 || q.keep.map_or(false, |k| k.off(l2, f.wx(x), f.wy(y))) {
+                        // (a layer with no tracks is landed on only where the goal is: fill to go down into)
+                        let shut = c.step[l2][0] == 0 && {
+                            let i = (l2 * f.h + y) * f.w + x;
+                            self.tmark[i >> 6] & (1 << (i & 63)) == 0
+                        };
+                        if l2 == l || shut || q.keep.map_or(false, |k| k.off(l2, f.wx(x), f.wy(y))) {
                             continue;
                         }
                         if put_aside {

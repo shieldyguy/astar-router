@@ -31,6 +31,7 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                                                in place of the board, as astar route
        astar scoot IN.kicad_pcb -o OUT.kicad_pcb --part REF --by DX,DY [--lead MM]
        astar scoot IN.kicad_pcb -o OUT.kicad_pcb --net NET --at X,Y[@LAYER] --by DX,DY [--over MM] [--lead MM]
+             [--closed LAYER[,LAYER]]
                                                                a part, or --over mm (2) of the track of NET at X,Y, moved aside by
                                                                DX,DY mm with the copper on it kept joined. What moves moves as it
                                                                is, and copper held by nothing else moves with it; a track held
@@ -50,7 +51,7 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
              [--share MM] [--turn MM] [--inner X] [--rip MM] [--rip-drop MM] [--fence MM] [--lane MM] [--toll X]
              [--rounds N] [--pressure X] [--radius MM] [--seconds S] [--skip PASS] [--strict] [-v]
              [--cross X] [--drops NET[,NET]] [--nets NET[,NET]] [--except NET[,NET]]
-             [--route-on NET=LAYER[+LAYER][,...]] [--stub MM] [--tracks NET[,NET]] [--taps PIN=PAD[,...]] [--near PAD=TO[,...]]
+             [--route-on NET=LAYER[+LAYER][,...]] [--closed LAYER[,LAYER]] [--stub MM] [--tracks NET[,NET]] [--taps PIN=PAD[,...]] [--near PAD=TO[,...]]
          pours:       a net's pour is a zone drawn on the board, on any layer, over the board or a region,
                       several nets on one layer: pcb pour BOARD --add NET LAYER [--rect X,Y,W,H] draws
                       one, pcb via BOARD NET drops a via to it beside each pad. astar reads the zones,
@@ -58,6 +59,9 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       over half an inner layer or more is a plane: the layer is closed to tracks and
                       every pad of the net gets a via. A ground with no pour is refused (exit 2)
          --tracks NET: the net is wired as a net though the board draws no pour of it (a ground)
+         --closed LAYER: no track is laid on the layer (--closed In2.Cu); the pours on it are fill all the same,
+                      and a pad of a poured net goes down to its pour by a via. The run says how many such pads
+                      are joined and names the others (astar: closed: ...)
          --route-on NET=LAYER: the net's tracks run on these layers only (--route-on 'CLK*=B.Cu'); its vias go
                       through every layer as always. A pad of it on another layer is left by a stub to a
                       via, no longer than --stub
@@ -262,12 +266,17 @@ fn route_command(args: &[String], old_form: bool, cfg: Cfg, free: Option<astar::
             "--fence" => cfg.fence_mm = val(&mut i),
             "--lane" => cfg.lane_mm = val(&mut i),
             "--toll" => cfg.lane_toll = val(&mut i),
-            "--drops" | "--tracks" => {
+            "--drops" | "--tracks" | "--closed" => {
                 let flag = a.to_string();
                 i += 1;
                 match args.get(i) {
-                    Some(names) if !names.starts_with("--") => (if flag == "--drops" { &mut cfg.drops } else { &mut cfg.tracks }).extend(names.split(',').filter(|n| !n.is_empty()).map(str::to_string)),
-                    _ => refuse(&format!("{} takes the name of a net (or several, with commas between)", flag)),
+                    Some(names) if !names.starts_with("--") => (match flag.as_str() {
+                        "--drops" => &mut cfg.drops,
+                        "--tracks" => &mut cfg.tracks,
+                        _ => &mut cfg.closed,
+                    })
+                    .extend(names.split(',').filter(|n| !n.is_empty()).map(str::to_string)),
+                    _ => refuse(&format!("{} takes the name of a {} (or several, with commas between)", flag, if flag == "--closed" { "copper layer" } else { "net" })),
                 }
             }
             "--nets" | "--except" => {

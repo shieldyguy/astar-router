@@ -402,8 +402,13 @@ pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
             cfg.max_cells / 1_000_000
         ));
     }
-    if (0..sc.layers.len()).all(|l| sc.nets.iter().any(|n| n.plane == Some(l))) {
-        return Err("every copper layer is a net's plane: there is no layer left for tracks".into());
+    for l in &cfg.closed {
+        if !sc.layers.contains(l) {
+            return Err(format!("--closed {}: the board has no copper layer {} (it has {})", l, l, sc.layers.join(", ")));
+        }
+    }
+    if (0..sc.layers.len()).all(|l| cfg.closed.contains(&sc.layers[l]) || sc.nets.iter().any(|n| n.plane == Some(l))) {
+        return Err("every copper layer is a net's plane or closed: there is no layer left for tracks".into());
     }
     Ok(())
 }
@@ -685,7 +690,8 @@ impl Router {
         let via_r_s = via_small.map_or(0.0, |(s, d)| via_r(s, d));
         let t_via_s = if via_small.is_some() { Self::thr(pitch, via_r_s, clr, false) } else { 0 };
         let plane_layers: Vec<usize> = sc.nets.iter().enumerate().filter(|(i, _)| !hosted.contains(&(*i as u16))).filter_map(|(_, n)| n.plane).collect();
-        let routable: Vec<usize> = (0..nl).filter(|l| !plane_layers.contains(l)).collect();
+        // (a layer the run closes carries no track either: its pours are fill, gone down to by a via)
+        let routable: Vec<usize> = (0..nl).filter(|l| !plane_layers.contains(l) && !cfg.closed.contains(&sc.layers[*l])).collect();
 
         let orth = (1000.0 * pitch).round().max(1.0);
         let diag = (1414.2 * pitch).round().max(1.0);

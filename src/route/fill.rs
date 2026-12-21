@@ -181,7 +181,7 @@ impl Router {
     /// The pours of a net that the board fills again round new copper: not a plane (the drops' business),
     /// not a shape drawn in copper.
     fn pour_zones(&self, net: u16) -> Vec<&Zone> {
-        self.sc.copper.zones.iter().filter(|z| z.net == net && z.outline.len() >= 3 && !(z.locked && z.min_width == Some(0.0)) && self.routable.contains(&z.layer)).collect()
+        self.sc.copper.zones.iter().filter(|z| z.net == net && z.outline.len() >= 3 && !(z.locked && z.min_width == Some(0.0)) && (self.routable.contains(&z.layer) || self.cfg.closed.contains(&self.sc.layers[z.layer]))).collect()
     }
 
     /// The zones of a net that has a plane: the one that draws the plane, on its own layer, which is
@@ -804,6 +804,33 @@ mod tests {
         let pm = r.pour(gnd.net).unwrap();
         assert!(pm.pad_group.iter().all(|&g| g == pm.pad_group[0]), "the two fills are one piece");
         assert!(gnd.open.is_empty() && gnd.tracks.is_empty() && gnd.vias.is_empty(), "nothing to lay");
+    }
+
+    /// A layer the run closes (`Cfg::closed`) takes no track, and a pour on it is fill all the same: the
+    /// pads of its net, on the front, go down to it by a via each and are joined by it.
+    #[test]
+    fn a_pour_on_a_closed_layer_is_gone_down_to() {
+        let pad = |r: &str, net: &str, x: f64, y: f64| format!(r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{x}, {y}], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#, x - 0.4, y - 0.4, x + 0.4, y - 0.4, x + 0.4, y + 0.4, x - 0.4, y + 0.4);
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]}},
+                "outline": [{{"line": [0, 0, 20, 0]}}, {{"line": [20, 0, 20, 10]}}, {{"line": [20, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+                "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+                "nets": [{{"name": "VCC"}}, {{"name": "SIG"}}],
+                "pads": [{}, {}, {}, {}],
+                "copper": {{"zones": [{{"net": "VCC", "layer": "In2.Cu", "outline": [[0, 0], [20, 0], [20, 10], [0, 10]], "pads": "solid", "min_width": 0.25}}]}}}}"#,
+            pad("C1", "VCC", 3.0, 5.0),
+            pad("C2", "VCC", 17.0, 5.0),
+            pad("R1", "SIG", 10.0, 1.5),
+            pad("R2", "SIG", 10.0, 8.5)
+        );
+        let cfg = Cfg { closed: vec!["In2.Cu".to_string()], ..Cfg::default() };
+        let r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &cfg).unwrap().router;
+        assert!(r.jobs.iter().all(|j| j.done && j.open.is_empty()), "both nets are joined");
+        assert!(r.jobs.iter().flat_map(|j| j.tracks.iter()).all(|t| t.layer != 2), "no track on the closed layer");
+        let vcc = r.jobs.iter().find(|j| r.sc.nets[j.net as usize].name == "VCC").unwrap();
+        assert_eq!(vcc.vias.len(), 2, "each pad goes down to the pour");
+        let reach: f64 = vcc.tracks.iter().flat_map(|t| t.pts.windows(2)).map(|w| crate::geom::hypot(w[1].0 - w[0].0, w[1].1 - w[0].1)).sum();
+        assert!(reach < 6.0, "and is not wired to the other across the board ({} mm)", reach);
     }
 
     /// The pour on the back, the pads on the front: no pad touches the fill, each goes down to it by a via.

@@ -49,6 +49,12 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   open and says so; it can also cost a neighbour its way on a tight board, which the run reports like any
   open net. The plan's notes say how much runs where, and astar's check holds the plan to the rule.
   KiCad's DRC knows nothing of this rule.
+- A layer no track may run on: `--closed In2.Cu` (several: `--closed In1.Cu,In2.Cu`). Nothing is laid
+  on it; every pour on it is fill all the same, whichever nets' (ground under rail pours), and a pad
+  of a poured net goes down to its pour by a via, as to a plane. `astar: closed: ...` says how many
+  pads of those nets are joined and names each that is not. It is the caller's to say: astar closes
+  only a net's plane by itself. `astar free` and `astar scoot` take it as `astar route` does; say it
+  again there, or their new copper may use the layer. astar's check does not hold a plan to it.
 - One net by hand, through checkpoints (a prototype, on its branch):
 
       astar guide IN.kicad_pcb -o OUT.kicad_pcb --net NET --from REF.NUM --to REF.NUM --through X,Y[@LAYER] [X,Y ...]
