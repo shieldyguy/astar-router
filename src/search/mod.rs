@@ -529,8 +529,10 @@ impl Search {
                         }
                     }
                     // a track wider than a fine-pitch pad does not stand in front of that pad's end, unless
-                    // it starts or ends on that pad (`cost::Front`)
-                    if q.front_bar && c.in_front.get(ci >> 6).map_or(false, |w| w & (1 << (ci & 63)) != 0) {
+                    // it starts or ends on that pad (`cost::Front`). A node in the copper of a pad of the net's
+                    // own is that pad, which the board put there, and no track in a front: a capacitor that
+                    // stands in front of a chip's pins is reached and left across its own copper
+                    if q.front_bar && !own && c.in_front.get(ci >> 6).map_or(false, |w| w & (1 << (ci & 63)) != 0) {
                         // (at the net's own width, in a stub too: a neck is not a way along the row. The
                         // middle of the front of a pad the search starts or ends on is that pin's way
                         // out, and open whatever the pins beside it are)

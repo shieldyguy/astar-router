@@ -72,7 +72,10 @@ the seconds add up to the run's. They are in the plan's `timing_s.passes` and, w
 A job is what the negotiation routes, lifts and routes again. Its kind says how. Today: `NET`
 (`src/route/net.rs`: a net's pads joined one at a time into a tree), `DROP` (`src/passes/drops.rs`:
 one surface pad into its net's plane) and `RELIEF` (`src/route/fill.rs`: the short tracks a plane's pin
-gets where its relief has too few spokes). A tap is a new `const JobKind` in its own file and a plan
+gets where its relief has too few spokes) and `PAIR` (`src/route/bypass.rs`: a stated bypass pair's
+track from capacitor to pin, routed before every other job, the nearest pairs first; locked where it
+is no longer than a few lengths of the capacitor's pad, else lifted and laid again as any job is, and
+the net's `NET` job, tied to it by `deps`, starts with the track in its tree). A tap is a new `const JobKind` in its own file and a plan
 pass that adds jobs of it. A differential pair is no kind of its own: it is its two nets' `NET` jobs,
 tied (`deps`), with a track each laid first that the net's tree starts from (`Job::trunk`,
 `src/route/duo.rs`).
@@ -124,7 +127,8 @@ Not a term, a bar: the **front** of a fine-pitch pad (`search::Front`, written b
 read at the search's step test). A track of a net wider than a fine-pitch pad never stands in front of
 that pad's end, in the pad's own width carried straight out as far as a via of the pad's net needs there
 (clearance, via, clearance), unless it starts or ends on that pad; the pad's own net included, a stub
-included. Where the board then leaves a net no way at all, the search is run once more with a stub no
+included. A node in the copper of a pad of the track's own net is that pad and no track in a front: a
+capacitor that stands in front of a chip's pins is reached and left across its own copper. Where the board then leaves a net no way at all, the search is run once more with a stub no
 wider than the pin let through (`Router::solve`, `Query::front_neck`).
 
 How it is kept (T11's to change, not the calls above): all terms are summed as they are written into one

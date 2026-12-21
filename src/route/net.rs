@@ -189,7 +189,7 @@ impl Router {
 
     /// Why a near pair's way (`near_way`) is not one to lay, or None where it is: no way on the layer,
     /// or the nets whose copper holds it.
-    fn near_fault(&self, net: u16, l: usize, found: &Option<(Vec<Node>, bool)>) -> Option<String> {
+    pub(crate) fn near_fault(&self, net: u16, l: usize, found: &Option<(Vec<Node>, bool)>) -> Option<String> {
         let on = &self.sc.layers[l];
         match found {
             None => Some(format!("no way on {} within what the search may try", on)),
@@ -310,9 +310,29 @@ impl Router {
         let mut links: Vec<(Link, Link, Vec<Node>)> = Vec::new();
         // (a pad, the capacitor it goes on to the rest of the net from: a bypass pair whose track is laid)
         let mut by: Vec<(usize, usize)> = Vec::new();
-        for (b, mates) in self.old.near.clone() {
+        for (k, (b, mates)) in self.old.near.clone().into_iter().enumerate() {
             let Some(ib) = pads.iter().position(|&p| p == b) else { continue };
             if self.sc.pads[b].net != net || self.old.tapped.contains(&b) {
+                continue;
+            }
+            // a stated bypass pair has a job of its own, routed before everything (`bypass`): its track
+            // is in the tree from the start, and the pin goes on from the capacitor; where it has none,
+            // there is no way on the layer to look for again
+            if let Some(pj) = self.bypass_job.get(&k).map(|x| x.0) {
+                // (lifted in a round, with this net: laid again first, and the net lifted with it next time)
+                if !self.jobs[pj].done {
+                    self.route_job(pj);
+                }
+                let Some((t, path)) = self.bypass_job[&k].1.clone() else { continue };
+                if !self.jobs[pj].locked && !self.deps[pj].contains(&j) {
+                    self.deps[pj].push(j);
+                }
+                let Some(it) = pads.iter().position(|&p| p == t) else { continue };
+                let (first, last) = (path[0], *path.last().unwrap());
+                stubbed.push((b, first.2, first.1));
+                stubbed.push((t, last.2, last.1));
+                links.push((Link::Pad(ib), Link::Pad(it), path));
+                by.extend(mates.iter().filter_map(|q| pads.iter().position(|p| p == q)).map(|i| (i, ib)));
                 continue;
             }
             let stated = self.cfg.bypass.iter().any(|x| x.0 == pname(&self.sc, b) && mates.iter().any(|&q| x.1 == pname(&self.sc, q)));

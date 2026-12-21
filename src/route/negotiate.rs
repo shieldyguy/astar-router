@@ -13,6 +13,7 @@ pub const PASS: Pass = Pass {
 };
 
 fn route(r: &mut Router) {
+    r.make_pair_jobs();
     r.make_net_jobs();
     r.make_relief_jobs();
     r.run();
@@ -72,7 +73,10 @@ impl Router {
     pub fn run(&mut self) {
         let t = Instant::now();
         let n = self.jobs.len();
-        for j in 0..n {
+        // (the stated bypass pairs before any other copper of any net: `bypass`)
+        let pair = |r: &Router, j: usize| r.jobs[j].kind.name == super::bypass::PAIR.name;
+        let order: Vec<usize> = (0..n).filter(|&j| pair(self, j)).chain((0..n).filter(|&j| !pair(self, j))).collect();
+        for j in order {
             if self.out_of_time() {
                 break;
             }

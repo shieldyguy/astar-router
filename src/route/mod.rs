@@ -1,6 +1,7 @@
 //! The router: builds the field from the scene, routes every net, lifts and re-routes what is in the way.
 
 pub(crate) mod access;
+mod bypass;
 mod cfg;
 mod copper;
 mod drive;
@@ -120,6 +121,9 @@ pub struct Router {
     pub bypass_ok: Vec<usize>,
     /// and of those that are not, why
     pub bypass_why: HashMap<usize, String>,
+    /// the stated pairs that have a job of their own (`bypass::PAIR`), by their place in `Old::near`: the
+    /// job, and once its track is laid the pad it came to and the path
+    pub(crate) bypass_job: std::collections::BTreeMap<usize, (usize, Option<(usize, Vec<Node>)>)>,
     /// how many of them take a pin into the pad it points at
     pub faced: usize,
     /// the guides: a net taken from one pad to another through checkpoints (`guide`)
@@ -769,6 +773,7 @@ impl Router {
             ties: Vec::new(),
             bypass_ok: Vec::new(),
             bypass_why: HashMap::new(),
+            bypass_job: std::collections::BTreeMap::new(),
             faced: 0,
             guided: Vec::new(),
             tie_pads: Vec::new(),
