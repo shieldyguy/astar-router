@@ -133,6 +133,10 @@ pub struct Query<'a> {
     /// and two vias of one path keep this many steps apart
     pub via_steps: u8,
     pub max_pops: u64,
+    /// Some((box, length)): the way may be no longer than `length` (in `Costs::h_orth` a node), so no
+    /// node is stood on that is further than that from the box and the target's box together: the
+    /// ellipse every such way lies in
+    pub reach: Option<((i32, i32, i32, i32), u64)>,
     /// a stub may stand in a pin's front (`cost::Front`) where it is no wider than the pin: asked only
     /// when the board leaves the net no way without it (`Router::solve`)
     pub front_neck: bool,
@@ -301,6 +305,14 @@ impl Search {
             } else {
                 hh
             }
+        };
+
+        // (how far a node is from a box, as the straightest way on the grid goes)
+        let away = |b: (i32, i32, i32, i32), x: i32, y: i32| -> u64 {
+            let dx = if x < b.0 { b.0 - x } else if x > b.2 { x - b.2 } else { 0 } as u64;
+            let dy = if y < b.1 { b.1 - y } else if y > b.3 { y - b.3 } else { 0 } as u64;
+            let (mn, mx) = if dx < dy { (dx, dy) } else { (dy, dx) };
+            mn * c.h_diag + (mx - mn) * c.h_orth
         };
 
         // (the search may stand only on nodes that have all eight neighbours: the grid's outermost nodes
@@ -490,6 +502,11 @@ impl Search {
                     // search stands on is always on the grid)
                     let nx = (x as i32 + DX[nd]) as usize;
                     let ny = (y as i32 + DY[nd]) as usize;
+                    if let Some((sb, lim)) = q.reach {
+                        if away(sb, nx as i32, ny as i32) + away(q.tbox, nx as i32, ny as i32) > lim {
+                            continue;
+                        }
+                    }
                     let ci = layer_base + ny * f.w + nx;
                     debug_assert!(ci < f.cells.len());
                     let cell = unsafe { f.cells.get_unchecked(ci) };

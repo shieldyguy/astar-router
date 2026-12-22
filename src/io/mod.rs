@@ -17,7 +17,7 @@ pub mod cli;
 mod copper;
 mod foot;
 pub mod free;
-mod num;
+pub(crate) mod num;
 mod project;
 mod scene;
 pub mod scoot;

@@ -89,6 +89,8 @@ impl Router {
         // (how many rounds have had each set of jobs to route again)
         let mut seen: HashMap<Vec<usize>, u32> = HashMap::new();
         loop {
+            // (a pair's track a net was laid through gives way: `bypass`)
+            self.yield_pairs();
             let mut bad: Vec<usize> = Vec::new();
             for j in 0..n {
                 let retry = !self.jobs[j].done || (self.for_room(j) && self.jobs[j].tries < 3);

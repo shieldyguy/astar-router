@@ -172,6 +172,10 @@ pub struct Router {
     pub(crate) no_way: bool,
     /// the search under way may lay a stub in a pin's front (`solve`)
     pub(crate) front_neck: bool,
+    /// while a bypass pair's track is looked for: how long it may be and from where (`search::Query::reach`)
+    pub(crate) reach: Option<((i32, i32, i32, i32), u64)>,
+    /// the pair jobs whose track a net was laid through: lifted, and not laid again (`bypass::yield_pairs`)
+    pub(crate) unpaired: Vec<usize>,
     /// while a found path is pulled tight (`finish::tight`): the fronts that path stands in. The redrawn
     /// path stands in no other
     pub(crate) front_path: std::cell::RefCell<Option<Vec<u32>>>,
@@ -855,6 +859,8 @@ impl Router {
             stack: est,
             no_way: false,
             front_neck: false,
+            reach: None,
+            unpaired: Vec::new(),
             front_path: std::cell::RefCell::new(None),
             stubs: Vec::new(),
             pinches: Vec::new(),

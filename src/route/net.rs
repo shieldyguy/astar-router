@@ -324,7 +324,8 @@ impl Router {
                     self.route_job(pj);
                 }
                 let Some((t, path)) = self.bypass_job[&k].1.clone() else { continue };
-                if !self.jobs[pj].locked && !self.deps[pj].contains(&j) {
+                // (should the track give way to another net, `bypass::yield_pairs`, this net is laid again)
+                if !self.deps[pj].contains(&j) {
                     self.deps[pj].push(j);
                 }
                 let Some(it) = pads.iter().position(|&p| p == t) else { continue };

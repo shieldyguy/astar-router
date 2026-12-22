@@ -335,6 +335,7 @@ mod tests {
             via_gap2: r.kinds[0].gap2,
             via_steps: r.via_steps,
             max_pops: u64::MAX,
+            reach: None,
             front_neck: false,
             front_bar: false,
         };

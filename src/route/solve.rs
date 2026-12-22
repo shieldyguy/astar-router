@@ -41,6 +41,21 @@ impl Router {
     pub(crate) fn solve(&mut self, ask: &Ask) -> Option<(Vec<(u8, u16, u16)>, bool)> {
         self.search.front_shut = false;
         let got = self.solve_once(ask);
+        // A way that runs through copper that stays (a bypass pair's track, `bypass`) is taken only
+        // where there is none that does not: it is looked for again with that copper's nets shut
+        if let Some((path, true)) = &got {
+            let kept = self.kept_in(ask.net, path);
+            if !kept.is_empty() {
+                let n = self.shun.len();
+                self.shun.extend(kept);
+                let round = self.solve_once(ask);
+                self.shun.truncate(n);
+                if round.is_some() {
+                    return round;
+                }
+                self.no_way = false;
+            }
+        }
         if got.is_some() || !self.no_way || !self.search.front_shut {
             return got;
         }
@@ -51,6 +66,23 @@ impl Router {
         let got = self.solve_once(ask);
         self.front_neck = false;
         got
+    }
+
+    /// The nets whose locked copper of this run a path of `net` runs through.
+    fn kept_in(&self, net: u16, path: &[(u8, u16, u16)]) -> Vec<u16> {
+        let reach = self.t_min(net) as f64 * crate::field::TICK + 1e-6;
+        let mut who: Vec<u16> = Vec::new();
+        let mut hit: Vec<(u32, u16)> = Vec::new();
+        for &(l, y, x) in path {
+            hit.clear();
+            self.f.foreign_near(l as usize, y as usize, x as usize, net, reach, &mut hit);
+            for &(job, n) in &hit {
+                if self.jobs.get(job as usize).map_or(false, |j| j.locked) && !who.contains(&n) && !self.shun.contains(&n) {
+                    who.push(n);
+                }
+            }
+        }
+        who
     }
 
     fn solve_once(&mut self, ask: &Ask) -> Option<(Vec<(u8, u16, u16)>, bool)> {
@@ -120,6 +152,7 @@ impl Router {
             via_gap2: self.kinds[kind].gap2,
             via_steps: self.via_steps,
             max_pops: ask.cap,
+            reach: self.reach,
             front_neck: self.front_neck,
             front_bar: self.sc.nets[net as usize].width > self.sc.rules.track + 1e-9,
         };
