@@ -960,3 +960,31 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::plane_drops;
+    use crate::scene::{Keepout, OldTrack, OldVia, PathPiece, Scene, FORBID_COPPER};
+
+    /// A pad of a poured net with a track to a through via beside it: its way down to the pour.
+    fn way_down() -> Scene {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/pour_bottom.json")).unwrap();
+        let mut sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+        let gnd = sc.nets.iter().position(|n| n.name == "GND").unwrap() as u16;
+        sc.copper.tracks.push(OldTrack { net: gnd, layer: 0, width: 0.2, path: vec![PathPiece::Line([2.0, 2.0, 3.0, 2.0])], locked: false, drawn: false });
+        sc.copper.vias.push(OldVia { net: gnd, x: 3.0, y: 2.0, size: 0.45, drill: 0.2, span: None, locked: false });
+        sc
+    }
+
+    #[test]
+    fn a_way_down_in_a_taps_keep_out_is_no_pads_own_job() {
+        let mut sc = way_down();
+        let drops = plane_drops(&sc, &[]);
+        assert_eq!(drops.len(), 1, "the pad's way down stands as its own job");
+        assert_eq!((sc.pads[drops[0].1].ref_.as_str(), sc.pads[drops[0].1].num.as_str()), ("G", "1"));
+        // the keep-out of a tap on another pin of the same net, over the via: a lift leaves what is in it
+        // on the board, so the route may not take it for copper it can lift
+        sc.keepouts.push(Keepout { layers: vec![0], poly: vec![(2.6, 1.6), (3.4, 1.6), (3.4, 2.4), (2.6, 2.4)], forbid: FORBID_COPPER, name: "tap G.2 run".into(), net: 0 });
+        assert!(plane_drops(&sc, &[]).is_empty(), "copper in a tap's keep-out stays fixed");
+    }
+}
