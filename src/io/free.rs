@@ -870,6 +870,8 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
     const TOUCH: f64 = 1e-6;
     let mut out = Vec::new();
     let nl = sc.layers.len();
+    // (copper in a tap's keep-out is never lifted off the board, so it is no pad's job)
+    let taps = super::scoot::tap_boxes(sc);
     for k in 1..sc.nets.len() {
         let pl = sc.nets[k].plane;
         if pl.is_none() && !sc.copper.zones.iter().any(|z| z.net as usize == k) {
@@ -948,8 +950,8 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
             let (mt, mv): (Vec<usize>, Vec<usize>) = (mine.iter().filter(|&&a| a < ts.len()).map(|&a| ts[a]).collect(), mine.iter().filter(|&&a| a >= ts.len()).map(|&a| vs[a - ts.len()]).collect());
             let fixed = mt.iter().any(|&i| sc.copper.tracks[i].locked) || mv.iter().any(|&i| {
                 let v = &sc.copper.vias[i];
-                v.locked || v.span.is_some() || pad.shape.dist(v.x, v.y) <= 0.0
-            });
+                v.locked || v.span.is_some() || pad.shape.dist(v.x, v.y) <= 0.0 || super::scoot::in_tap(&taps, (v.x, v.y), &sc.nets[k].name)
+            }) || mine.iter().filter(|&&a| a < ts.len()).any(|&a| pcs[a].1.iter().any(|s| super::scoot::in_tap(&taps, s.0, &sc.nets[k].name) || super::scoot::in_tap(&taps, s.1, &sc.nets[k].name)));
             if mt.is_empty() || mv.is_empty() || fixed {
                 continue;
             }

@@ -1216,6 +1216,18 @@ pub fn lift_window_sparing(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: 
 /// Named copper of a net: its pieces of track, each by its two ends, and its vias, each by its middle.
 pub type Named = (String, Vec<(Pt, Pt)>, Vec<Pt>);
 
+/// The taps' keep-outs ("tap REF.NUM ..."), each as its box and its pin's net: the run in one is that
+/// net's, and a lift leaves it on the board.
+pub fn tap_boxes(sc: &Scene) -> Vec<((f64, f64, f64, f64), Option<String>)> {
+    let tap_net = |name: &str| name.split(' ').nth(1).and_then(|pin| sc.pads.iter().find(|p| format!("{}.{}", p.ref_, p.num) == pin)).map(|p| sc.nets[p.net as usize].name.clone());
+    sc.keepouts.iter().filter(|k| k.name.starts_with("tap ")).filter_map(|k| super::shapes::bbox(&k.poly).map(|b| (b, tap_net(&k.name)))).collect()
+}
+
+/// Is this point of a net's copper in one of those boxes?
+pub fn in_tap(taps: &[((f64, f64, f64, f64), Option<String>)], p: Pt, net: &str) -> bool {
+    taps.iter().any(|(b, n)| n.as_deref().map_or(true, |n| n == net) && p.0 >= b.0 - 0.05 && p.0 <= b.2 + 0.05 && p.1 >= b.1 - 0.05 && p.1 <= b.3 + 0.05)
+}
+
 /// The named pieces of track and vias lifted whole, and nothing else (what `lift_window` never lifts
 /// stays here too).
 pub fn lift_named(rd: &Read, sc: &Scene, named: &[Named]) -> Result<Lifted, String> {
@@ -1228,10 +1240,8 @@ fn lift(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: &[String], only: Op
     let named_via = |net: &str, at: Pt| only.map_or(true, |o| o.iter().any(|(n, _, vias)| n == net && vias.iter().any(|&c| same(at, c))));
     let w = Work::new(rd, sc);
     let d = &rd.board.doc;
-    // (a tap's keep-out is named for its pin, "tap REF.NUM ...": the run in it is that pin's net's)
-    let tap_net = |name: &str| name.split(' ').nth(1).and_then(|pin| sc.pads.iter().find(|p| format!("{}.{}", p.ref_, p.num) == pin)).map(|p| sc.nets[p.net as usize].name.clone());
-    let taps: Vec<((f64, f64, f64, f64), Option<String>)> = sc.keepouts.iter().filter(|k| k.name.starts_with("tap ")).filter_map(|k| super::shapes::bbox(&k.poly).map(|b| (b, tap_net(&k.name)))).collect();
-    let in_tap = |p: Pt, net: &str| taps.iter().any(|(b, n)| n.as_deref().map_or(true, |n| n == net) && p.0 >= b.0 - 0.05 && p.0 <= b.2 + 0.05 && p.1 >= b.1 - 0.05 && p.1 <= b.3 + 0.05);
+    let taps = tap_boxes(sc);
+    let in_tap = |p: Pt, net: &str| in_tap(&taps, p, net);
     let mut out = Lifted { text: String::new(), nets: Vec::new(), tracks: 0, vias: 0, stumps: Vec::new() };
     let mut all: Vec<Bit> = Vec::new();
     for (pi, pc) in w.pcs.iter().enumerate() {
