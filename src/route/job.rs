@@ -125,14 +125,11 @@ pub struct Job {
     pub ends: (u32, u32),
     /// the net's half of its pair's run side by side, where it is in one (`duo`): the job's first track
     pub trunk: Option<super::duo::Trunk>,
-    /// the width its paths are drawn at where that is not the net's own: a stated bypass pair's track is as wide as it
-    /// was priced (`bypass::pair_reach`), the narrowest of its net and the pads it joins
-    pub width: Option<f64>,
 }
 
 impl Job {
     pub fn new(kind: JobKind, net: u16, pad: Option<usize>) -> Job {
-        Job { kind, net, pad, width: None, objs: vec![], tracks: vec![], vias: vec![], small: vec![], small_links: vec![], nodes: 0, clash_cells: vec![], done: false, open: vec![], tries: 0, walled: vec![], walled_loose: 0, blockers: vec![], locked: false, loose: vec![], pour_pads: vec![], pour_ends: vec![], refills: 0, moved: vec![], paths: vec![], rough: false, ends: (0, 0), trunk: None }
+        Job { kind, net, pad, objs: vec![], tracks: vec![], vias: vec![], small: vec![], small_links: vec![], nodes: 0, clash_cells: vec![], done: false, open: vec![], tries: 0, walled: vec![], walled_loose: 0, blockers: vec![], locked: false, loose: vec![], pour_pads: vec![], pour_ends: vec![], refills: 0, moved: vec![], paths: vec![], rough: false, ends: (0, 0), trunk: None }
     }
 }
 

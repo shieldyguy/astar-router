@@ -69,10 +69,13 @@ impl Router {
     /// track straight across the `d` mm between them. A board that
     /// gives no stackup is taken as the estimate's own four layers. A track's inductance is its loop
     /// over the nearest solid copper under both pads, of any net.
-    fn pair_reach(&self, net: u16, b: usize, mates: &[usize], l: usize, d: f64) -> (f64, String, f64) {
+    fn pair_reach(&self, net: u16, b: usize, mates: &[usize], l: usize, d: f64) -> (f64, String) {
         let n = &self.sc.nets[net as usize];
-        // (the track is as wide as the narrowest of the net and the pads it joins: it leaves the pin at the pin's width)
-        let w = mates.iter().filter(|&&q| self.pad_layers(q).contains(&l)).map(|&q| self.pad_width(q)).fold(self.pad_width(b).min(n.width), f64::min);
+        // (the track as `commit` lays it: at the net's width, and no wider than a pad narrower than that
+        // until its full width is clear of the pad, half that width past the pad's edge: the neck)
+        let w = n.width;
+        let neck = |p: usize| Some(self.pad_width(p)).filter(|&pw| !self.sc.pads[p].tht && pw < w - 1e-9);
+        let necks: Vec<f64> = neck(b).into_iter().chain(mates.iter().filter(|&&q| self.pad_layers(q).contains(&l)).filter_map(|&q| neck(q)).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.min(x))))).collect();
         let (pad, drill) = self.sc.via_of(net as usize);
         let own = Stackup::four_layer_1v6();
         let k = self.sc.layers.len();
@@ -86,7 +89,12 @@ impl Router {
         };
         // (the solid copper a track on `m` runs over: the nearest layer that has some under both pads)
         let h = |m: usize| (0..k).filter(|&p| p != m && both(p, None)).map(|p| st.span(at(m), at(p))).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.min(x))));
-        let track = |len: f64, m: usize| strip(len, w, st.copper[at(m)], h(m), st.temp, st.rise, st.inner(at(m))).l;
+        let wide = |len: f64, w: f64, m: usize| strip(len, w, st.copper[at(m)], h(m), st.temp, st.rise, st.inner(at(m))).l;
+        // (the whole length at the net's width, and what each neck's stretch has more at the pad's width)
+        let track = |len: f64, m: usize| {
+            let a = (w / 2.0).min(len / necks.len().max(1) as f64);
+            wide(len, w, m) + if m == l { necks.iter().map(|&pw| wide(a, pw, m) - wide(a, w, m)).sum::<f64>() } else { 0.0 }
+        };
         let poured = |m: usize| both(m, Some(net));
         // (a via stands off a pad too small to hold it by a stub one via across, as `route::ask` takes it)
         let stub = |p: usize| if self.holds_via(p) { 0.0 } else { track(pad, l) };
@@ -106,7 +114,7 @@ impl Router {
                 best = Some((nh, format!("{}, {:.2} nH", what, nh)));
             }
         }
-        let Some((nh, what)) = best else { return (f64::MAX, String::new(), w) };
+        let Some((nh, what)) = best else { return (f64::MAX, String::new()) };
         // (two different ways of joining a pair are told apart only to `TIE`: within it the track is kept)
         let nh = nh * TIE;
         // (the length whose inductance that is: the figure only rises with length)
@@ -122,7 +130,7 @@ impl Router {
                 hi = mid;
             }
         }
-        (lo, what, w)
+        (lo, what)
     }
 
     /// A pair's track: found touching nothing and no longer than the way through the board, laid, and
@@ -138,7 +146,7 @@ impl Router {
         let net = self.jobs[j].net;
         let l = self.pad_layers(b)[0];
         let d = mates.iter().filter(|&&q| self.pad_layers(q).contains(&l)).map(|&q| self.sc.pads[b].shape.gap(&self.sc.pads[q].shape)).fold(f64::MAX, f64::min);
-        let (reach, other, width) = self.pair_reach(net, b, &mates, l, d);
+        let (reach, other) = self.pair_reach(net, b, &mates, l, d);
         let found = if d > reach { None } else { self.pair_way(net, b, &mates, l, reach) };
         let why = match &found {
             None if d > reach => Some(format!("the pads are {:.1} mm apart on {}, and past {:.1} mm a track is the longer way: {}", d, self.sc.layers[l], reach, other)),
@@ -155,8 +163,6 @@ impl Router {
         let last = *path.last().unwrap();
         let Some(&t) = mates.iter().find(|&&q| self.pad_layers(q).contains(&l) && self.acc[q].iter().any(|a| (a.y, a.x) == (last.1, last.2))) else { return };
         let path = self.shape(net, path);
-        // (the track is as wide as it was priced)
-        self.jobs[j].width = Some(width);
         self.commit(j, &path, Some(b), Some(t));
         self.lock_job(j);
         self.bypass_job.insert(k, (j, Some((t, path))));
