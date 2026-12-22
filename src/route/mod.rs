@@ -63,6 +63,17 @@ pub(crate) struct ViaKind {
     pub small: bool,
 }
 
+/// A stated bypass pair as its track was measured (`bypass`): the gap between the two pads on their
+/// layer, how long a track may be before the other way is the shorter (`reach`, and `other` says that
+/// way), and the track as laid, its length in mm and its inductance in nH.
+pub struct PairFig {
+    pub gap: f64,
+    pub reach: f64,
+    pub other: String,
+    pub mm: Option<f64>,
+    pub nh: Option<f64>,
+}
+
 pub struct Router {
     pub sc: Scene,
     pub f: Field,
@@ -124,6 +135,8 @@ pub struct Router {
     pub bypass_ok: Vec<usize>,
     /// and of those that are not, why
     pub bypass_why: HashMap<usize, String>,
+    /// what each of those pairs' tracks was measured against, by the capacitor's pad (`PairFig`)
+    pub bypass_fig: HashMap<usize, PairFig>,
     /// the stated pairs that have a job of their own (`bypass::PAIR`), by their place in `Old::near`: the
     /// job, and once its track is laid the pad it came to and the path
     pub(crate) bypass_job: std::collections::BTreeMap<usize, (usize, Option<(usize, Vec<Node>)>)>,
@@ -832,6 +845,7 @@ impl Router {
             ties: Vec::new(),
             bypass_ok: Vec::new(),
             bypass_why: HashMap::new(),
+            bypass_fig: HashMap::new(),
             bypass_job: std::collections::BTreeMap::new(),
             faced: 0,
             guided: Vec::new(),
