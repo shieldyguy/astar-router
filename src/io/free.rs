@@ -181,6 +181,9 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
         Err(e) => return fail(&format!("move: the board as lifted: {}", e)),
     };
     tick("the patch routed");
+    // (the board as it came, read by the same route for the same nets: which stated pairs had their track)
+    let had = crate::route(sc_in.clone(), &patch).map(|r| pair_tracks(&r.plan())).unwrap_or_default();
+    tick("the pairs the board came with read");
     let open = open_pads(&routed);
     let plan = routed.plan();
     let (said, faults) = crate::check::of_run(&rd.scene, &sc, &plan);
@@ -206,6 +209,28 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
         eprintln!("astar: move: {}; {} pad(s) open{}: {} is not written; {:.2} s", what, open.len(), if near.is_empty() { "" } else { ", and what moved stands too near what stayed" }, run.out, t0.elapsed().as_secs_f64());
         return if faults > 0 { exit::FAULT } else { exit::OPEN };
     }
+    // each net laid again, as it was and as it is: the caller's evidence of what the move did
+    let has = pair_tracks(&plan);
+    let none: Vec<String> = Vec::new();
+    let (mut all0, mut all1) = ((0.0, 0), (0.0, 0));
+    for n in &nets {
+        let ((mm0, v0), (mm1, v1)) = (copper_of(&sc_in, n), copper_of(&sc3, n));
+        all0 = (all0.0 + mm0, all0.1 + v0);
+        all1 = (all1.0 + mm1, all1.1 + v1);
+        let (p0, p1) = (had.get(n).unwrap_or(&none), has.get(n).unwrap_or(&none));
+        let lost: Vec<&String> = p0.iter().filter(|x| !p1.contains(x)).collect();
+        let won: Vec<&String> = p1.iter().filter(|x| !p0.contains(x)).collect();
+        let pairs = if p0.is_empty() && p1.is_empty() {
+            String::new()
+        } else {
+            format!("; {} of its stated pairs with a track, {} before{}{}", p1.len(), p0.len(), if lost.is_empty() { String::new() } else { format!(", lost: {}", lost.iter().map(|x| x.as_str()).collect::<Vec<_>>().join(" ")) }, if won.is_empty() { String::new() } else { format!(", new: {}", won.iter().map(|x| x.as_str()).collect::<Vec<_>>().join(" ")) })
+        };
+        eprintln!("astar: move: {}: {:.1} mm and {} via(s) before, {:.1} mm and {} after{}", n, mm0, v0, mm1, v1, pairs);
+    }
+    eprintln!("astar: move: these {} nets together: {:.1} mm and {} via(s) before, {:.1} mm and {} after", nets.len(), all0.0, all0.1, all1.0, all1.1);
+    for l in routed.lines(true).iter().filter(|l| l.starts_with("astar: pair:")) {
+        eprintln!("{}", l);
+    }
     if let Some(p) = run.plan {
         if let Err(e) = std::fs::write(p, &plan) {
             return fail(&format!("cannot write {}: {}", p, e));
@@ -219,6 +244,40 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     }
     eprintln!("astar: move: {}; {:.2} s", what, t0.elapsed().as_secs_f64());
     exit::WHOLE
+}
+
+/// A net's copper on a board: mm of track and its vias.
+fn copper_of(sc: &Scene, name: &str) -> (f64, usize) {
+    let Some(k) = sc.nets.iter().position(|n| n.name == name) else { return (0.0, 0) };
+    let piece = |p: &crate::scene::PathPiece| match p {
+        crate::scene::PathPiece::Line(a) => (a[2] - a[0]).hypot(a[3] - a[1]),
+        // (start, middle, end: the arc as its two chords' arcs on the circle through the three)
+        crate::scene::PathPiece::Arc(a) => {
+            let d = 2.0 * (a[0] * (a[3] - a[5]) + a[2] * (a[5] - a[1]) + a[4] * (a[1] - a[3]));
+            if d.abs() < 1e-12 {
+                return (a[4] - a[0]).hypot(a[5] - a[1]);
+            }
+            let sq = |i: usize| a[i] * a[i] + a[i + 1] * a[i + 1];
+            let (ux, uy) = ((sq(0) * (a[3] - a[5]) + sq(2) * (a[5] - a[1]) + sq(4) * (a[1] - a[3])) / d, (sq(0) * (a[4] - a[2]) + sq(2) * (a[0] - a[4]) + sq(4) * (a[2] - a[0])) / d);
+            let r = (a[0] - ux).hypot(a[1] - uy);
+            let half = |c: f64| (c / 2.0 / r).min(1.0).asin();
+            2.0 * r * (half((a[2] - a[0]).hypot(a[3] - a[1])) + half((a[4] - a[2]).hypot(a[5] - a[3])))
+        }
+    };
+    (sc.copper.tracks.iter().filter(|t| t.net as usize == k && !t.drawn).map(|t| t.path.iter().map(piece).sum::<f64>()).sum(), sc.copper.vias.iter().filter(|v| v.net as usize == k).count())
+}
+
+/// The stated pairs of a plan that have their track, by net: "CAP=PIN".
+fn pair_tracks(plan: &str) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut out: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    if let Ok(j) = crate::json::parse(plan) {
+        for r in j.get("bypass").arr().iter().filter(|r| r.get("laid").b()) {
+            if let (Some(n), Some(c), Some(p)) = (r.get("net").s(), r.get("cap").s(), r.get("pin").s()) {
+                out.entry(n.to_string()).or_default().push(format!("{}={}", c, p));
+            }
+        }
+    }
+    out
 }
 
 /// `astar free`: see the module's words. Exit 0 every pad joined, 1 pads still open, 2 the input could

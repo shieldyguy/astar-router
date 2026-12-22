@@ -114,8 +114,9 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   the board changes. The route's flags are
   `astar route`'s, and `--plan` writes the patch's plan, its `bypass` rows for the pairs of the nets it
   laid. A pad left open, a part on another part's pads, or one too near what stays: the lines say
-  which, OUT is not written, exit 1. A locked part is refused. `astar: move: ...` says what was lifted
-  and the time; `-v` says where it went. 2.3 to 5.5 s on a 345-net board. Refill and judge as after a
+  which, OUT is not written, exit 1. A locked part is refused. `astar: move: NET: ...` says of each net laid again its track and vias before and
+  after and which of its stated pairs kept, lost or gained a track, then the sum; a last line says what
+  was lifted and the time; `-v` says where it went. 2.3 to 5.5 s on a 345-net board. Refill and judge as after a
   route.
 - Pads the route left shut in, freed (a prototype, on its branch):
 
