@@ -25,8 +25,8 @@ impl Router {
     /// copper would have been: it goes back into the scene at once.
     pub(crate) fn stand_warm(&mut self) {
         let warm = self.sc.warm.clone();
-        for (net, tracks, vias) in &warm {
-            let Some(j) = self.net_job(*net) else { continue };
+        for (net, pad, tracks, vias) in &warm {
+            let Some(j) = self.warm_job(*net, *pad) else { continue };
             let more = self.more_clr(*net);
             let drawn: Vec<Track> = tracks
                 .iter()
@@ -59,14 +59,14 @@ impl Router {
     /// the board's own, and the job holds no track or via of it (its objects stay in the field). The
     /// warm copper of a job that was lifted is gone: its job's copper is what the route laid.
     pub(crate) fn unstand(&mut self) {
-        for (net, tracks, vias) in std::mem::take(&mut self.sc.warm) {
-            match self.net_job(net) {
+        for (net, pad, tracks, vias) in std::mem::take(&mut self.sc.warm) {
+            match self.warm_job(net, pad) {
                 Some(j) if !self.jobs[j].stood => {}
                 j => {
                     // (a tie between two of its pins, laid before the route as on a bare board, is in
                     // the copper the board came with already)
-                    let ties: Vec<[f64; 4]> = self.ties.iter().filter(|t| t.0 == net).map(|t| [t.1.pts[0].0, t.1.pts[0].1, t.1.pts[1].0, t.1.pts[1].1]).collect();
-                    self.ties.retain(|t| t.0 != net);
+                    let ties: Vec<[f64; 4]> = self.ties.iter().filter(|t| t.0 == net && pad.is_none()).map(|t| [t.1.pts[0].0, t.1.pts[0].1, t.1.pts[1].0, t.1.pts[1].1]).collect();
+                    self.ties.retain(|t| t.0 != net || pad.is_some());
                     self.sc.copper.tracks.retain(|t| t.net != net || t.drawn || !matches!(t.path.as_slice(), [PathPiece::Line(l)] if ties.contains(l)));
                     // (and it is fixed copper from here on, for what measures against fixed copper: the
                     // arcs, which know the routed copper by the jobs' tracks)
@@ -99,7 +99,15 @@ impl Router {
     }
 
     /// The nets whose warm copper was lifted and laid again by the route (`unstand` has run).
-    pub fn relaid(&self, warm: &[u16]) -> Vec<u16> {
-        warm.iter().copied().filter(|&n| self.net_job(n).map_or(false, |j| !self.jobs[j].stood)).collect()
+    pub fn relaid(&self, warm: &[(u16, Option<usize>)]) -> Vec<(u16, Option<usize>)> {
+        warm.iter().copied().filter(|&(n, p)| self.warm_job(n, p).map_or(false, |j| !self.jobs[j].stood)).collect()
+    }
+
+    /// The job warm copper is stood for: a net's own, or a pad's drop to its net's plane.
+    fn warm_job(&self, net: u16, pad: Option<usize>) -> Option<usize> {
+        match pad {
+            Some(p) => self.drop_of.get(&p).copied(),
+            None => self.net_job(net),
+        }
     }
 }

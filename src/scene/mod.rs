@@ -329,7 +329,9 @@ pub struct Scene {
     pub near: Vec<(usize, usize)>,
     /// copper the board came with that is not fixed: (net, its tracks, its vias). It is its net's job's
     /// own from the start, laid, and gives way like any routed copper (`route::warm`). Not in `copper`.
-    pub warm: Vec<(u16, Vec<OldTrack>, Vec<OldVia>)>,
+    /// Each is a net's (its net job's), or with a pad a plane net's copper from that pad down to its
+    /// plane (the pad's drop's).
+    pub warm: Vec<(u16, Option<usize>, Vec<OldTrack>, Vec<OldVia>)>,
 }
 
 /// A pour drawn the house way (`Scene::draw_pour`): what it keeps from other nets, its least width,

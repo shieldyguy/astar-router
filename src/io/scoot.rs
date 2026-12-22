@@ -1210,6 +1210,22 @@ pub fn lift_window(rd: &Read, sc: &Scene, windows: &[(Pt, f64)]) -> Result<Lifte
 
 /// As `lift_window`, with the copper of the nets named in `spare` left where it lies.
 pub fn lift_window_sparing(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: &[String]) -> Result<Lifted, String> {
+    lift(rd, sc, windows, spare, None)
+}
+
+/// Named copper of a net: its pieces of track, each by its two ends, and its vias, each by its middle.
+pub type Named = (String, Vec<(Pt, Pt)>, Vec<Pt>);
+
+/// The named pieces of track and vias lifted whole, and nothing else (what `lift_window` never lifts
+/// stays here too).
+pub fn lift_named(rd: &Read, sc: &Scene, named: &[Named]) -> Result<Lifted, String> {
+    lift(rd, sc, &[((0.0, 0.0), 1e9)], &[], Some(named))
+}
+
+fn lift(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: &[String], only: Option<&[Named]>) -> Result<Lifted, String> {
+    let same = |p: Pt, q: Pt| near(p, q) < 1e-6;
+    let named_pc = |net: &str, a: Pt, b: Pt| only.map_or(true, |o| o.iter().any(|(n, segs, _)| n == net && segs.iter().any(|&(c, d)| (same(a, c) && same(b, d)) || (same(a, d) && same(b, c)))));
+    let named_via = |net: &str, at: Pt| only.map_or(true, |o| o.iter().any(|(n, _, vias)| n == net && vias.iter().any(|&c| same(at, c))));
     let w = Work::new(rd, sc);
     let d = &rd.board.doc;
     // (a tap's keep-out is named for its pin, "tap REF.NUM ...": the run in it is that pin's net's)
@@ -1219,7 +1235,7 @@ pub fn lift_window_sparing(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: 
     let mut out = Lifted { text: String::new(), nets: Vec::new(), tracks: 0, vias: 0, stumps: Vec::new() };
     let mut all: Vec<Bit> = Vec::new();
     for (pi, pc) in w.pcs.iter().enumerate() {
-        if (in_tap(pc.a, &pc.net) && in_tap(pc.b, &pc.net)) || spare.contains(&pc.net) {
+        if (in_tap(pc.a, &pc.net) && in_tap(pc.b, &pc.net)) || spare.contains(&pc.net) || !named_pc(&pc.net, pc.a, pc.b) {
             continue;
         }
         let layer = sc.layers[pc.layer].clone();
@@ -1293,7 +1309,7 @@ pub fn lift_window_sparing(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: 
         }
     }
     let mut edits = Edits::new();
-    for v in w.vias.iter().filter(|v| !in_tap(v.at, &v.net) && !w.in_own_pad(v) && !spare.contains(&v.net) && windows.iter().any(|(c, r)| near(v.at, *c) < r + v.size / 2.0)) {
+    for v in w.vias.iter().filter(|v| !in_tap(v.at, &v.net) && !w.in_own_pad(v) && !spare.contains(&v.net) && named_via(&v.net, v.at) && windows.iter().any(|(c, r)| near(v.at, *c) < r + v.size / 2.0)) {
         edits.remove(d, v.id);
         out.vias += 1;
         if !out.nets.contains(&v.net) {
