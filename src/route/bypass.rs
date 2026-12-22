@@ -132,6 +132,29 @@ impl Router {
         (lo, what, track(at, l))
     }
 
+    /// What pair `k`'s capacitor is joined to: its pin, or, where another stated capacitor of the same
+    /// pin stands nearer the pin on that side and has its track, that capacitor's pad. Two capacitors
+    /// on one pin are a chain, the farther going on from the nearer, not two tracks to the pin.
+    pub(crate) fn chain(&self, k: usize) -> Vec<usize> {
+        let (b, mates) = &self.old.near[k];
+        let l = self.pad_layers(*b)[0];
+        let gap = |c: usize, ms: &[usize]| ms.iter().filter(|&&q| self.pad_layers(q).contains(&l)).map(|&q| self.sc.pads[c].shape.gap(&self.sc.pads[q].shape)).fold(f64::MAX, f64::min);
+        let mine = gap(*b, mates);
+        let mut best: Option<(f64, usize)> = None;
+        for (&k2, (_, laid)) in &self.bypass_job {
+            let (c, ms) = &self.old.near[k2];
+            if k2 == k || laid.is_none() || !self.pad_layers(*c).contains(&l) || !ms.iter().any(|q| mates.contains(q)) {
+                continue;
+            }
+            // (it was joined to the pin itself, and is the nearer of the two)
+            let g = gap(*c, ms);
+            if self.bypass_to.get(&k2).map_or(false, |t| t == ms) && g < mine && best.map_or(true, |x| g < x.0) {
+                best = Some((g, *c));
+            }
+        }
+        best.map_or(mates.clone(), |x| vec![x.1])
+    }
+
     /// A pair's track: found touching nothing and no longer than the way through the board, laid, and
     /// locked.
     pub(crate) fn route_pair(&mut self, j: usize) {
@@ -141,12 +164,14 @@ impl Router {
         }
         let Some(k) = self.bypass_job.iter().find(|x| x.1 .0 == j).map(|x| *x.0) else { return };
         self.bypass_job.insert(k, (j, None));
-        let (b, mates) = self.old.near[k].clone();
+        let b = self.old.near[k].0;
+        let mates = self.chain(k);
+        self.bypass_to.insert(k, mates.clone());
         let net = self.jobs[j].net;
         let l = self.pad_layers(b)[0];
         let d = mates.iter().filter(|&&q| self.pad_layers(q).contains(&l)).map(|&q| self.sc.pads[b].shape.gap(&self.sc.pads[q].shape)).fold(f64::MAX, f64::min);
         let (reach, other, _) = self.pair_reach(net, b, &mates, l, d, d);
-        self.bypass_fig.insert(b, super::PairFig { gap: d, reach, other: other.clone(), mm: None, nh: None });
+        self.bypass_fig.insert(b, super::PairFig { gap: d, reach, other: other.clone(), mm: None, nh: None, to: Some(mates[0]).filter(|_| mates != self.old.near[k].1) });
         let found = if d > reach { None } else { self.pair_way(net, b, &mates, l, reach) };
         let why = match &found {
             None if d > reach => Some(format!("the pads are {:.1} mm apart on {}, and past {:.1} mm a track is the longer way: {}", d, self.sc.layers[l], reach, other)),

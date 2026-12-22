@@ -128,9 +128,9 @@ pub fn plan_json(r: &Router, note: &str, read_s: f64, total_s: f64) -> String {
         .iter()
         .map(|x| {
             format!(
-                "\n  {{\"cap\": {}, \"pin\": {}, \"net\": {}, \"pin_at\": [{}, {}], \"pin_layer\": {}, \"cap_at\": [{}, {}], \"cap_layer\": {}, \"laid\": {}, \"mm\": {}, \"nh\": {}, \"gap\": {}, \"reach\": {}, \"other\": {}, \"why\": {}}}",
+                "\n  {{\"cap\": {}, \"pin\": {}, \"net\": {}, \"pin_at\": [{}, {}], \"pin_layer\": {}, \"cap_at\": [{}, {}], \"cap_layer\": {}, \"laid\": {}, \"mm\": {}, \"nh\": {}, \"gap\": {}, \"reach\": {}, \"other\": {}, \"by\": {}, \"why\": {}}}",
                 quote(&x.cap), quote(&x.pin), quote(&x.net), num(x.pin_at.0), num(x.pin_at.1), quote(&x.pin_layer), num(x.cap_at.0), num(x.cap_at.1), quote(&x.cap_layer),
-                x.why.is_none(), opt(x.mm), opt(x.nh), opt(x.gap), opt(x.reach), quote(&x.other), x.why.as_ref().map_or("null".to_string(), |w| quote(w))
+                x.why.is_none(), opt(x.mm), opt(x.nh), opt(x.gap), opt(x.reach), quote(&x.other), x.via.as_ref().map_or("null".to_string(), |w| quote(w)), x.why.as_ref().map_or("null".to_string(), |w| quote(w))
             )
         })
         .collect();
@@ -180,6 +180,8 @@ pub struct Pair {
     pub gap: Option<f64>,
     pub reach: Option<f64>,
     pub other: String,
+    /// the nearer capacitor of the same pin its track goes to, where it does not go to the pin
+    pub via: Option<String>,
     /// why it has no track of its own, where it has none
     pub why: Option<String>,
 }
@@ -223,6 +225,7 @@ pub fn pairs(r: &Router) -> Vec<Pair> {
             gap: f.map(|f| f.gap),
             reach: f.map(|f| f.reach).filter(|x| *x < f64::MAX),
             other: f.map_or(String::new(), |f| f.other.clone()),
+            via: f.and_then(|f| f.to).filter(|_| why.is_none()).map(|q| format!("{}.{}", r.sc.pads[q].ref_, r.sc.pads[q].num)),
             why,
         });
     }

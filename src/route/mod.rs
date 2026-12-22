@@ -72,6 +72,8 @@ pub struct PairFig {
     pub other: String,
     pub mm: Option<f64>,
     pub nh: Option<f64>,
+    /// the nearer capacitor's pad it is joined to, where it is not joined to the pin itself (`bypass::chain`)
+    pub to: Option<usize>,
 }
 
 pub struct Router {
@@ -135,6 +137,9 @@ pub struct Router {
     pub bypass_ok: Vec<usize>,
     /// and of those that are not, why
     pub bypass_why: HashMap<usize, String>,
+    /// what each of those pairs' capacitors was last joined to: its pin, or the nearer capacitor of the
+    /// same pin (`bypass::chain`)
+    pub(crate) bypass_to: HashMap<usize, Vec<usize>>,
     /// what each of those pairs' tracks was measured against, by the capacitor's pad (`PairFig`)
     pub bypass_fig: HashMap<usize, PairFig>,
     /// the stated pairs that have a job of their own (`bypass::PAIR`), by their place in `Old::near`: the
@@ -844,6 +849,7 @@ impl Router {
             bypass_ok: Vec::new(),
             bypass_why: HashMap::new(),
             bypass_fig: HashMap::new(),
+            bypass_to: HashMap::new(),
             bypass_job: std::collections::BTreeMap::new(),
             faced: 0,
             guided: Vec::new(),

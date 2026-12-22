@@ -336,6 +336,8 @@ impl Router {
                     self.route_job(pj);
                 }
                 let Some((t, path)) = self.bypass_job[&k].1.clone() else { continue };
+                // (what it was joined to: the pin, or the nearer capacitor of the same pin)
+                let mates = self.bypass_to.get(&k).cloned().unwrap_or(mates);
                 // (should the track give way to another net, `bypass::yield_pairs`, this net is laid again)
                 if !self.deps[pj].contains(&j) {
                     self.deps[pj].push(j);

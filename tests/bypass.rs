@@ -113,3 +113,18 @@ fn a_net_with_another_way_leaves_the_pairs_track() {
     assert!(said(&r, "astar: bypass: 1 of 1 stated pairs").is_some(), "{:?}", r.lines(false));
     assert!(!crosses_between(&r, "SIG"));
 }
+
+#[test]
+fn two_capacitors_of_one_pin_are_a_chain() {
+    // C1 stands between the pin and C2: C1 has the pin's track, and C2's goes to C1's pad, not to the pin
+    let sc = scene(&[pad("U1", "VCC", 6.0, 5.0), pad("C1", "VCC", 4.5, 5.0), pad("C2", "VCC", 3.0, 5.0)], false, true);
+    let p = vec![("C1.1".to_string(), "U1.1".to_string()), ("C2.1".to_string(), "U1.1".to_string())];
+    let r = route(sc, &Cfg { near: p.clone(), bypass: p, ..Cfg::default() }).unwrap();
+    assert!(r.open_nets().is_empty());
+    assert!(said(&r, "astar: bypass: 2 of 2 stated pairs").is_some(), "{:?}", r.lines(false));
+    let plan = astar::json::parse(&r.plan()).unwrap();
+    let rows = plan.get("bypass").arr();
+    let row = |c: &str| rows.iter().find(|x| x.get("cap").s() == Some(c)).unwrap();
+    assert_eq!(row("C2.1").get("by").s(), Some("C1.1"));
+    assert_eq!(row("C1.1").get("by").s(), None);
+}
