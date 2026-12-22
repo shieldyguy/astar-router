@@ -270,7 +270,7 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
         {
             let rest = total_s - read_s - r.stats.build_s.max(0.0) - r.stats.route_s;
             if rest > 0.2 && rest > total_s * 0.1 {
-                format!(", {:.3} on boards not kept", rest)
+                format!(", {:.3} {}", rest, if r.cfg.once { "in the other passes" } else { "on boards not kept" })
             } else {
                 String::new()
             }
