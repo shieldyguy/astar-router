@@ -17,9 +17,10 @@
 //!
 //! A track that stays is not gone through while there is another way: a net whose search comes out
 //! through one looks again with that copper shut (`Router::solve`). Where that finds nothing the net
-//! is laid through it, and the track gives way for good (`Router::yield_pairs`): it is not laid again.
-//! The net's own job (`net::NET`) starts with the track in its tree and takes the pin on from the
-//! capacitor.
+//! is laid through it, and the track gives way (`Router::yield_pairs`): it is lifted and looks again,
+//! touching nothing, for another way inside its reach, then and each time its net is laid again; the
+//! net that went through stands. The net's own job (`net::NET`) starts with the track in its tree
+//! and takes the pin on from the capacitor.
 
 use super::{Ask, Job, JobKind, Node, Router};
 use crate::estimate::{strip, via, Stackup};
@@ -135,7 +136,7 @@ impl Router {
     /// locked.
     pub(crate) fn route_pair(&mut self, j: usize) {
         self.jobs[j].done = true;
-        if self.jobs[j].locked || self.unpaired.contains(&j) {
+        if self.jobs[j].locked {
             return;
         }
         let Some(k) = self.bypass_job.iter().find(|x| x.1 .0 == j).map(|x| *x.0) else { return };
@@ -176,10 +177,11 @@ impl Router {
         }
     }
 
-    /// A pair's track that a net has been laid through gives way, once and for good: it is lifted, with
-    /// what was built on it, and the pair is two pads of its net like any. A net goes through copper
-    /// only where its way round is much the longer or there is none (`Cfg::rip_mm`, as for any copper),
-    /// and a track that stays cannot settle that by moving, so the net would stand in it every round.
+    /// A pair's track that a net has been laid through gives way: it is lifted, with what was built on
+    /// it, and laid again where there is another way inside its reach that touches nothing; where
+    /// there is none the pair is two pads of its net like any. A net goes through copper only where
+    /// its way round is much the longer or there is none (`Cfg::rip_mm`, as for any copper), so it is
+    /// the track that moves.
     pub(crate) fn yield_pairs(&mut self) {
         for j in 0..self.jobs.len() {
             if self.jobs[j].kind.name != PAIR.name || !self.jobs[j].locked || !self.clashing(j) {
@@ -205,8 +207,9 @@ impl Router {
                     self.jobs[v].done = false;
                 }
             }
-            self.jobs[j].done = true;
-            self.unpaired.push(j);
+            // (it looks again, touching nothing, for another way inside its reach: the net that went
+            // through stands where it was)
+            self.jobs[j].done = false;
             self.bypass_job.insert(k, (j, None));
             self.bypass_ok.retain(|&c| c != b);
             self.bypass_why.insert(b, format!("its track on {} was in the way of {}, whose way round it was much the longer or none", self.sc.layers[self.pad_layers(b)[0]], who.join(", ")));

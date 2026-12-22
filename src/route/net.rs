@@ -332,7 +332,7 @@ impl Router {
             // there is no way on the layer to look for again
             if let Some(pj) = self.bypass_job.get(&k).map(|x| x.0) {
                 // (lifted in a round, with this net: laid again first, and the net lifted with it next time)
-                if !self.jobs[pj].done {
+                if !self.jobs[pj].done || self.bypass_job[&k].1.is_none() {
                     self.route_job(pj);
                 }
                 let Some((t, path)) = self.bypass_job[&k].1.clone() else { continue };

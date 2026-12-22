@@ -1,5 +1,6 @@
 //! A stated bypass pair's track (`route::bypass`): priced against the way through the board, laid and
-//! locked, lifted for good when a net has no way but through it, and kept when the net has another way.
+//! locked, lifted and laid again another way when a net has no way but through it, and kept when the net has
+//! another way.
 
 use astar::{route, Cfg, Routed, Scene};
 
@@ -91,15 +92,13 @@ fn a_pair_is_laid_and_locked_and_a_pair_past_its_reach_is_refused_and_said() {
 }
 
 #[test]
-fn a_pair_a_net_has_no_way_but_through_gives_way_and_says_so() {
+fn a_pair_a_net_has_no_way_but_through_gives_way_and_is_laid_again_round_it() {
     // SIG's only way across the wall is between the pair's pads, where the pair's track lies: the
-    // track is lifted for good, VCC is joined round SIG's pad, and the run names SIG
+    // track is lifted, SIG stands there, and the pair looks again and is laid round SIG's pad
     let r = route(board(&[], false), &pair()).unwrap();
     assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
     assert!(crosses_between(&r, "SIG"));
-    assert!(said(&r, "astar: bypass: 0 of 1 stated pairs").is_some(), "{:?}", r.lines(false));
-    let why = said(&r, "astar: bypass: C1.1=U1.1 (VCC) has no track of its own").unwrap();
-    assert!(why.contains("was in the way of SIG"), "{why}");
+    assert!(said(&r, "astar: bypass: 1 of 1 stated pairs").is_some(), "{:?}", r.lines(false));
 }
 
 #[test]
