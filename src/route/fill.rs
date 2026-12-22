@@ -520,10 +520,25 @@ impl Router {
         }
         // (an end leans on the piece it is in being one with what the piece was one with: the pads of its
         // group then, and the other ends in it, which is all there is where the pour touches no pad)
-        job.pour_ends.iter().any(|&(cell, old)| {
+        if job.pour_ends.iter().any(|&(cell, old)| {
             let c = pm.comp[cell as usize];
             c == 0 || *now.entry(old).or_insert(pm.comp_group[c as usize]) != pm.comp_group[c as usize]
-        })
+        }) {
+            return true;
+        }
+        // (the net's own job has its pads' own jobs to answer for: each stands in a piece of fill the
+        // net's job has, or the net is in two; and each way down it took as joining a pad stands yet)
+        if job.pad.is_some() {
+            return false;
+        }
+        let drops: Vec<&super::job::Job> = self.jobs.iter().filter(|d| d.net == job.net && d.pad.is_some() && d.done && d.kind.name == super::net::POUR_DROP.name).collect();
+        job.pour_leans.iter().any(|cell| !drops.iter().any(|d| d.pour_ends.iter().any(|e| e.0 == *cell)))
+            || drops.iter().any(|d| {
+                d.pour_ends.iter().any(|&(cell, _)| {
+                    let c = pm.comp[cell as usize];
+                    c != 0 && !now.values().any(|&g| g == pm.comp_group[c as usize])
+                })
+            })
     }
 
     /// Is the straight piece a-b of this net, `half` wide each side, clear of everything of another net

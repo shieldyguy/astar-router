@@ -276,9 +276,36 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     patch.except = Vec::new();
     // (routed the once: a board that does not close is said, and no other style is tried)
     patch.once = true;
+    // The nets the move is for, the moved pads' own and those that went the long way round them, are
+    // seeds: each is laid in the first round as on a board with nothing of the other nets routed, and
+    // what stands where it runs is lifted and routed again round it. That board is kept where it closes
+    // with no stated pair lost and no more track on it than before the move; else the move is routed
+    // again without seeds, and the one with less track is kept.
+    let was_for = |n: &String| own.contains(n) || went_round.contains(n);
+    let seeds: Vec<u16> = first.iter().filter(|n| was_for(n)).filter_map(|n| sc.nets.iter().position(|m| m.name == *n)).map(|k| k as u16).collect();
+    let whole = |b: &Scene| -> f64 { all_names.iter().map(|n| copper_of(b, n).0).sum() };
+    let before_mm = whole(&sc_in);
+    let (rd_cut, sc_cut) = (rd, sc);
+    // one routing of the move: Err is a failure of the tool; a Try not `ok` did not close
+    struct Try {
+        ok: bool,
+        code: i32,
+        lines: Vec<String>,
+        text: String,
+        plan: String,
+        mm: f64,
+        lost: usize,
+        refill: bool,
+        what: String,
+    }
+    let attempt = |seeded: &[u16]| -> Result<Try, i32> {
+    let (rd, sc) = (&rd_cut, &sc_cut);
+    let mut lines: Vec<String> = Vec::new();
+    let mut warm_sc = warm_sc.clone();
+    warm_sc.seeded = seeded.to_vec();
     let routed = match crate::route(warm_sc, &patch) {
         Ok(r) => r,
-        Err(e) => return fail(&format!("move: the board as lifted: {}", e)),
+        Err(e) => return Err(fail(&format!("move: the board as lifted: {}", e))),
     };
     tick("routed");
     // the free nets the rounds lifted: pressed by a net laid again
@@ -303,7 +330,7 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     let open = open_pads(&routed);
     let plan = routed.plan();
     // the board the new copper is written on: the copper of the nets laid again taken off it
-    let base = super::scoot::lift_window_sparing(&rd, &sc, &[((0.0, 0.0), 1e9)], &keep).and_then(|l| reread(l.text, run.board).map(|x| (l.tracks, l.vias, x))).and_then(|(t, v, (rd, sc))| {
+    let base = super::scoot::lift_window_sparing(rd, sc, &[((0.0, 0.0), 1e9)], &keep).and_then(|l| reread(l.text, run.board).map(|x| (l.tracks, l.vias, x))).and_then(|(t, v, (rd, sc))| {
         if named.is_empty() {
             return Ok((t, v, (rd, sc)));
         }
@@ -312,18 +339,16 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     });
     let (off_tracks, off_vias, (rd, sc)) = match base {
         Ok(x) => x,
-        Err(e) => return fail(&format!("move: {}", e)),
+        Err(e) => return Err(fail(&format!("move: {}", e))),
     };
     let (said, faults) = crate::check::of_run(&rd.scene, &sc, &plan);
     let done = laid(&rd, &routed, run.seed).and_then(|t| reread(t, run.board)).and_then(|(rd2, sc2)| super::scoot::trim_tails(&rd2, &sc2, &nets, &spare)).and_then(|t| reread(t.text.clone(), run.board).map(|(_, sc3)| (t.text, sc3)));
     let (text, sc3) = match done {
         Ok(x) => x,
-        Err(e) => return fail(&format!("move: {}", e)),
+        Err(e) => return Err(fail(&format!("move: {}", e))),
     };
     tick("checked, laid, trimmed");
-    for l in routed.lines(cfg.verbose).iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:") || l.starts_with("astar: bypass:")).chain(said.iter()) {
-        eprintln!("{}", l);
-    }
+    lines.extend(routed.lines(cfg.verbose).iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:") || l.starts_with("astar: bypass:")).chain(said.iter()).cloned());
     let near: Vec<String> = parts.iter().flat_map(|n| super::scoot::pads_stand(&sc3, n)).collect();
     let (tracks, vias) = (cut_old.tracks + cut_new.tracks + off_tracks, cut_old.vias + cut_new.vias + off_vias);
     let st = &routed.router.stats;
@@ -332,14 +357,12 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
         names, tracks, vias, nets.len(), st.rounds, st.routings, own.join(" "), stood_on.join(" "), went_round.join(" "), pressed.join(" "), drops_said.join(", "), fixed_cut.join(" ")
     );
     if !open.is_empty() || !near.is_empty() || faults > 0 {
-        for l in &near {
-            eprintln!("{}", l);
-        }
+        lines.extend(near.iter().cloned());
         for &p in &open {
-            eprintln!("astar: move: {} at {:.2},{:.2} is left open", pad_name(&sc, p), sc.pads[p].x, sc.pads[p].y);
+            lines.push(format!("astar: move: {} at {:.2},{:.2} is left open", pad_name(&sc, p), sc.pads[p].x, sc.pads[p].y));
         }
-        eprintln!("astar: move: {}; {} pad(s) open{}: {} is not written; {:.2} s", what, open.len(), if near.is_empty() { "" } else { ", and what moved stands too near what stayed" }, run.out, t0.elapsed().as_secs_f64());
-        return if faults > 0 { exit::FAULT } else { exit::OPEN };
+        let what = format!("{}; {} pad(s) open{}: {} is not written", what, open.len(), if near.is_empty() { "" } else { ", and what moved stands too near what stayed" }, run.out);
+        return Ok(Try { ok: false, code: if faults > 0 { exit::FAULT } else { exit::OPEN }, lines, text: String::new(), plan, mm: 0.0, lost: 0, refill: false, what });
     }
     // each net laid again, as it was and as it is: the caller's evidence of what the move did
     let has = pair_tracks(&plan);
@@ -347,7 +370,7 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     let (mut all0, mut all1) = ((0.0, 0), (0.0, 0));
     // (the nets the move was for first: the moved pads' own and those that went the long way round them,
     // each against the straight way between its pads as they stood and as they stand)
-    let was_for = |n: &String| own.contains(n) || went_round.contains(n);
+    let mut lost_pairs = 0;
     let after = crate::report::inway::rows(&routed.router);
     let straight = |rows: &[crate::report::inway::Row], n: &str| rows.iter().find(|r| r.net == n).map(|r| r.straight);
     let mut nets = nets;
@@ -358,6 +381,7 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
         all1 = (all1.0 + mm1, all1.1 + v1);
         let (p0, p1) = (had.get(n).unwrap_or(&none), has.get(n).unwrap_or(&none));
         let lost: Vec<&String> = p0.iter().filter(|x| !p1.contains(x)).collect();
+        lost_pairs += lost.len();
         let won: Vec<&String> = p1.iter().filter(|x| !p0.contains(x)).collect();
         let pairs = if p0.is_empty() && p1.is_empty() {
             String::new()
@@ -365,14 +389,50 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
             format!("; {} of its stated pairs with a track, {} before{}{}", p1.len(), p0.len(), if lost.is_empty() { String::new() } else { format!(", lost: {}", lost.iter().map(|x| x.as_str()).collect::<Vec<_>>().join(" ")) }, if won.is_empty() { String::new() } else { format!(", new: {}", won.iter().map(|x| x.as_str()).collect::<Vec<_>>().join(" ")) })
         };
         match (was_for(n), straight(&detours, n), straight(&after, n)) {
-            (true, Some(s0), Some(s1)) => eprintln!("astar: move: for {}: {:.1} mm and {} via(s) for {:.1} mm straight before, {:.1} mm and {} for {:.1} mm straight after{}", n, mm0, v0, s0, mm1, v1, s1, pairs),
-            _ => eprintln!("astar: move: {}: {:.1} mm and {} via(s) before, {:.1} mm and {} after{}", n, mm0, v0, mm1, v1, pairs),
+            (true, Some(s0), Some(s1)) => lines.push(format!("astar: move: for {}: {:.1} mm and {} via(s) for {:.1} mm straight before, {:.1} mm and {} for {:.1} mm straight after{}", n, mm0, v0, s0, mm1, v1, s1, pairs)),
+            _ => lines.push(format!("astar: move: {}: {:.1} mm and {} via(s) before, {:.1} mm and {} after{}", n, mm0, v0, mm1, v1, pairs)),
         }
     }
-    eprintln!("astar: move: these {} nets together: {:.1} mm and {} via(s) before, {:.1} mm and {} after", nets.len(), all0.0, all0.1, all1.0, all1.1);
-    for l in routed.lines(true).iter().filter(|l| l.starts_with("astar: pair:")) {
+    lines.push(format!("astar: move: these {} nets together: {:.1} mm and {} via(s) before, {:.1} mm and {} after", nets.len(), all0.0, all0.1, all1.0, all1.1));
+    lines.extend(routed.lines(true).iter().filter(|l| l.starts_with("astar: pair:")).cloned());
+    let refill = sc.copper.zones.iter().any(|z| z.net != 0 && z.outline.len() >= 3);
+    Ok(Try { ok: true, code: exit::WHOLE, lines, text, plan, mm: whole(&sc3), lost: lost_pairs, refill, what })
+    };
+    let good = |t: &Try| t.ok && t.lost == 0;
+    let mut kept = match attempt(&seeds) {
+        Ok(t) => t,
+        Err(c) => return c,
+    };
+    if !seeds.is_empty() {
+        let names_of = seeds.iter().map(|&k| sc_cut.nets[k as usize].name.clone()).collect::<Vec<_>>().join(" ");
+        if good(&kept) && kept.mm <= before_mm + 1e-6 {
+            eprintln!("astar: move: laid first, through what stood in their way: {}. Kept: the board closes with {:.1} mm of track, {:.1} before the move", names_of, kept.mm, before_mm);
+        } else {
+            let plain = match attempt(&[]) {
+                Ok(t) => t,
+                Err(c) => return c,
+            };
+            let said = |t: &Try| if !t.ok { "does not close".to_string() } else if t.lost > 0 { format!("loses {} stated pair(s)", t.lost) } else { format!("closes with {:.1} mm of track", t.mm) };
+            if cfg.verbose {
+                for l in &kept.lines {
+                    eprintln!("astar: move: laid first: {}", l.trim_start_matches("astar: "));
+                }
+            }
+            let seeded_wins = good(&kept) && !(good(&plain) && plain.mm < kept.mm);
+            eprintln!("astar: move: laid first, through what stood in their way ({}), the board {}; routed as it stood it {}; {:.1} mm before the move. Kept: {}", names_of, said(&kept), said(&plain), before_mm, if seeded_wins { "laid first" } else { "as it stood" });
+            if !seeded_wins {
+                kept = plain;
+            }
+        }
+    }
+    for l in &kept.lines {
         eprintln!("{}", l);
     }
+    if !kept.ok {
+        eprintln!("astar: move: {}; {:.2} s", kept.what, t0.elapsed().as_secs_f64());
+        return kept.code;
+    }
+    let (plan, text, what) = (kept.plan, kept.text, kept.what);
     if let Some(p) = run.plan {
         if let Err(e) = std::fs::write(p, &plan) {
             return fail(&format!("cannot write {}: {}", p, e));
@@ -381,7 +441,7 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     if let Err(e) = std::fs::write(run.out, text).map_err(|e| format!("cannot write {}: {}", run.out, e)).and_then(|_| copy_siblings(run.board, run.out).map(|_| ())) {
         return fail(&e);
     }
-    if sc.copper.zones.iter().any(|z| z.net != 0 && z.outline.len() >= 3) {
+    if kept.refill {
         eprintln!("astar: REFILL: {} has pours, and astar fills none: their fill is as the board came. Refill before the board is judged or made", run.out);
     }
     eprintln!("astar: move: {}; {:.2} s", what, t0.elapsed().as_secs_f64());

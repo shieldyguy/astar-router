@@ -578,8 +578,36 @@ impl Router {
             _ => take(Come::Pad(seed), self, &mut g),
         }
         // (the pads that are not this job's are joined as far as it goes: each with its fill and its copper)
-        for &i in &others {
+        // (in the net's job a pad whose own job stands in the pour is joined by the piece of fill that job
+        // ends in: with the tree once the tree has that piece, which is linked like any piece it lacks)
+        // (a way down that stands in fill on two layers makes the two pieces one)
+        let mut leans: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n];
+        if let (None, Some(pm)) = (only, &pour) {
+            for &i in &others {
+                let q = self.drop_of[&pads[i]];
+                if self.jobs[q].done {
+                    leans[i] = self.jobs[q].pour_ends.iter().filter_map(|e| {
+                        let c = pm.comp[e.0 as usize] as usize;
+                        (c != 0).then(|| (e.0, pm.comp_group[c]))
+                    }).collect();
+                }
+            }
+        }
+        for &i in others.iter().filter(|&&i| leans[i].is_empty()) {
             take(Come::Pad(i), self, &mut g);
+        }
+        let mut leant: Vec<u32> = Vec::new();
+        let lean_in = |i: usize, r: &Router, g: &mut Grown, leant: &mut Vec<u32>| {
+            take(Come::Pad(i), r, g);
+            for &(cell, grp) in &leans[i] {
+                leant.push(cell);
+                g.ends.push((cell, grp));
+                take(Come::Fill(grp), r, g);
+            }
+        };
+        loop {
+            let Some(i) = others.iter().copied().find(|&i| !g.joined[i] && leans[i].iter().any(|x| g.taken.contains(&x.1))) else { break };
+            lean_in(i, self, &mut g, &mut leant);
         }
         let ends_before = g.ends.len();
         // the pads the board itself leaves no way to (`Job::walled`): one with no node to stand on, and
@@ -608,6 +636,10 @@ impl Router {
             if next.is_none() && isle.is_none() {
                 break;
             }
+            if let Some(u) = next.filter(|&u| leans[u].iter().any(|x| g.taken.contains(&x.1))) {
+                lean_in(u, self, &mut g, &mut leant);
+                continue;
+            }
             // The pieces of the net's fill that the tree does not have. A rail poured as regions has a
             // piece under each part, and the pads over a piece go down into that piece. So when the pad
             // that is next stands over a piece the tree lacks, that piece is joined to the tree first, as
@@ -618,7 +650,7 @@ impl Router {
             let lacks = match (priced, next, &pour) {
                 (true, Some(u), Some(pm)) => {
                     let (x, y) = self.f.node_near(self.sc.pads[pads[u]].x, self.sc.pads[pads[u]].y);
-                    (0..self.f.nl).map(|l| pm.comp[self.f.idx(l, y, x)] as usize).find(|&c| c != 0).map(|c| pm.comp_group[c]).filter(|grp| !g.taken.contains(grp) && !no_link.contains(grp)).map(|grp| (u, grp))
+                    leans[u].first().map(|x| x.1).or_else(|| (0..self.f.nl).map(|l| pm.comp[self.f.idx(l, y, x)] as usize).find(|&c| c != 0).map(|c| pm.comp_group[c])).filter(|grp| !g.taken.contains(grp) && !no_link.contains(grp)).map(|grp| (u, grp))
                 }
                 _ => None,
             };
@@ -667,10 +699,10 @@ impl Router {
                     own_vias: self.net_vias[net as usize].clone(),
                     own_pads: Vec::new(),
                     via_mm: self.cfg.via_mm,
-                    rip_mm: self.cfg.rip_mm,
+                    rip_mm: if self.laid_first(net) { 0.0 } else { self.cfg.rip_mm },
                     hard: 30_000 + (self.f.w * self.f.h) as u64 / 40,
                     cap: 400_000 + (self.f.w * self.f.h) as u64 / 4,
-                    shut: false,
+                    shut: self.laid_first(net),
                     down: true,
                     full: true,
                     what: if self.cfg.verbose { format!("net {} fill under {}.{}", self.sc.nets[net as usize].name, self.sc.pads[pads[u]].ref_, self.sc.pads[pads[u]].num) } else { String::new() },
@@ -691,11 +723,13 @@ impl Router {
                     no_link.push(grp);
                     continue;
                 };
-                let before = self.jobs[j].clash_cells.len();
+                let (before, pairs_before) = (self.jobs[j].clash_cells.len(), self.pairs.len());
                 if may_clash {
                     self.note_clashes(j, &path);
                 }
-                let clashed = self.jobs[j].clash_cells.len() > before;
+                // (a net laid first, `Router::laid_first`: what stands where it runs is lifted, and routed again
+                // round it in the rounds)
+                let clashed = self.jobs[j].clash_cells.len() > before && !self.press(j, net, None, pairs_before, before);
                 let path = if clashed { path } else { self.shape(net, path) };
                 let (first, last) = (path[0], *path.last().unwrap());
                 let mut to = at.get(&last).and_then(|v| v.iter().copied().find(|&i| g.joined[i])).map(|i| pads[i]);
@@ -822,10 +856,10 @@ impl Router {
                 own_vias: self.net_vias[net as usize].clone(),
                 own_pads: Vec::new(),
                 via_mm: self.cfg.via_mm,
-                rip_mm: self.cfg.rip_mm,
+                rip_mm: if self.laid_first(net) { 0.0 } else { self.cfg.rip_mm },
                 hard: 30_000 + (self.f.w * self.f.h) as u64 / 40,
                 cap: 400_000 + (self.f.w * self.f.h) as u64 / 4,
-                shut: false,
+                shut: self.laid_first(net),
                 down: priced,
                 full: false,
                 what: match next {
@@ -852,11 +886,13 @@ impl Router {
                 }
                 continue;
             };
-            let before = self.jobs[j].clash_cells.len();
+            let (before, pairs_before) = (self.jobs[j].clash_cells.len(), self.pairs.len());
             if may_clash {
                 self.note_clashes(j, &path);
             }
-            let clashed = self.jobs[j].clash_cells.len() > before;
+            // (a net laid first, `Router::laid_first`: what stands where it runs is lifted, and routed again
+            // round it in the rounds)
+            let clashed = self.jobs[j].clash_cells.len() > before && !self.press(j, net, None, pairs_before, before);
             let path = if clashed { path } else { self.shape(net, path) };
             // the far end: on a joined pad's access node the track runs on to that pad's centre (once)
             let last = *path.last().unwrap();
@@ -916,6 +952,7 @@ impl Router {
             if only.is_none() {
                 self.jobs[j].pour_pads = pm.pad_group.clone();
                 self.jobs[j].pour_ends = g.ends;
+                self.jobs[j].pour_leans = leant;
             } else {
                 self.jobs[j].pour_ends = g.ends.split_off(ends_before);
             }

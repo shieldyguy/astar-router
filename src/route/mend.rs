@@ -22,6 +22,7 @@ struct Kept {
     loose: Vec<(f64, f64)>,
     pour_pads: Vec<u32>,
     pour_ends: Vec<(u32, u32)>,
+    pour_leans: Vec<u32>,
     walled: Vec<usize>,
     walled_loose: usize,
     trunk: Option<super::duo::Trunk>,
@@ -55,6 +56,7 @@ impl Router {
                 loose: j.loose.clone(),
                 pour_pads: j.pour_pads.clone(),
                 pour_ends: j.pour_ends.clone(),
+                pour_leans: j.pour_leans.clone(),
                 walled: j.walled.clone(),
                 walled_loose: j.walled_loose,
                 trunk: j.trunk.clone(),
@@ -88,6 +90,7 @@ impl Router {
             job.loose = s.loose.clone();
             job.pour_pads = s.pour_pads.clone();
             job.pour_ends = s.pour_ends.clone();
+            job.pour_leans = s.pour_leans.clone();
             job.walled = s.walled.clone();
             job.walled_loose = s.walled_loose;
             job.trunk = s.trunk.clone();

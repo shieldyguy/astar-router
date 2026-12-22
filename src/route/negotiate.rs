@@ -264,6 +264,7 @@ impl Router {
             self.jobs[j].loose.clear();
             self.jobs[j].pour_pads.clear();
             self.jobs[j].pour_ends.clear();
+            self.jobs[j].pour_leans.clear();
             self.jobs[j].done = false;
             self.jobs[j].stood = false;
             for v in std::mem::take(&mut self.deps[j]) {
@@ -352,8 +353,12 @@ impl Router {
                 merge(&mut hit, &mut here);
             }
         }
+        self.hit_jobs.clear();
         for (job, _) in hit {
             let v = job as usize;
+            if v != j && !self.hit_jobs.contains(&v) {
+                self.hit_jobs.push(v);
+            }
             if v != j && !self.pairs.contains(&(j, v)) {
                 self.pairs.push((j, v));
             }

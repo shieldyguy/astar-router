@@ -114,6 +114,9 @@ pub struct Job {
     pub pour_pads: Vec<u32>,
     /// and the fill its copper leans on: (the node, the group the fill there was in)
     pub pour_ends: Vec<(u32, u32)>,
+    /// In a poured net's own job: the fill cells where its pads' own jobs stood when it was routed, each
+    /// joining its pad to the net (`Router::pour_stale`).
+    pub pour_leans: Vec<u32>,
     /// times it was routed again in the rounds because its pour's fill had been cut
     pub refills: u32,
     /// the nodes of its paths whose copper is drawn off the node (`ends`): the node, where the copper is
@@ -132,7 +135,7 @@ pub struct Job {
 
 impl Job {
     pub fn new(kind: JobKind, net: u16, pad: Option<usize>) -> Job {
-        Job { kind, net, pad, objs: vec![], tracks: vec![], vias: vec![], small: vec![], small_links: vec![], nodes: 0, clash_cells: vec![], done: false, open: vec![], tries: 0, walled: vec![], walled_loose: 0, blockers: vec![], locked: false, stood: false, loose: vec![], pour_pads: vec![], pour_ends: vec![], refills: 0, moved: vec![], paths: vec![], rough: false, ends: (0, 0), trunk: None }
+        Job { kind, net, pad, pour_leans: vec![], objs: vec![], tracks: vec![], vias: vec![], small: vec![], small_links: vec![], nodes: 0, clash_cells: vec![], done: false, open: vec![], tries: 0, walled: vec![], walled_loose: 0, blockers: vec![], locked: false, stood: false, loose: vec![], pour_pads: vec![], pour_ends: vec![], refills: 0, moved: vec![], paths: vec![], rough: false, ends: (0, 0), trunk: None }
     }
 }
 

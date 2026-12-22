@@ -93,6 +93,8 @@ pub struct Router {
     /// the first round of a route begun from standing copper (`warm`): a pair laid now takes its line
     /// as the first thing on the board, as it is in a route from nothing, and what stands in it gives way
     pub(crate) pair_first: bool,
+    /// The jobs whose copper the path last noted ran through (`note_clashes_as`).
+    pub(crate) hit_jobs: Vec<usize>,
     /// the last pass: no clash may be made
     pub(crate) strict: bool,
     /// per net: every via it has, as nodes (x, y)
@@ -829,6 +831,7 @@ impl Router {
             wear: Vec::new(),
             pressure: 1.0,
             pair_first: false,
+            hit_jobs: Vec::new(),
             strict: false,
             net_vias: vec![Vec::new(); nn],
             net_tht: vec![Vec::new(); nn],

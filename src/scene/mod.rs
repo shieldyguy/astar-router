@@ -332,6 +332,9 @@ pub struct Scene {
     /// Each is a net's (its net job's), or with a pad a plane net's copper from that pad down to its
     /// plane (the pad's drop's).
     pub warm: Vec<(u16, Option<usize>, Vec<OldTrack>, Vec<OldVia>)>,
+    /// The nets a warm start is for: each is laid first, as on a board with nothing of the other nets
+    /// routed, and what stands where it runs is lifted and routed again round it (`route::warm`).
+    pub seeded: Vec<u16>,
 }
 
 /// A pour drawn the house way (`Scene::draw_pour`): what it keeps from other nets, its least width,

@@ -506,7 +506,7 @@ impl Router {
                 tbox = (tbox.0.min(x as i32), tbox.1.min(y as i32), tbox.2.max(x as i32), tbox.3.max(y as i32));
             }
             let what = if self.cfg.verbose { format!("pair {}", self.duos[di].name) } else { String::new() };
-            let ask = Ask { net, sources, tbox, tlayers: 1 << layer, plane_goal: None, own_vias: Vec::new(), own_pads: Vec::new(), via_mm: 1.0e4, rip_mm: if self.pair_first { 0.0 } else { self.cfg.rip_mm }, hard: 30_000 + cells / 40, cap: 400_000 + cells / 4, shut: self.pair_first, down: false, full: false, what };
+            let ask = Ask { net, sources, tbox, tlayers: 1 << layer, plane_goal: None, own_vias: Vec::new(), own_pads: Vec::new(), via_mm: 1.0e4, rip_mm: if self.laid_first(net) { 0.0 } else { self.cfg.rip_mm }, hard: 30_000 + cells / 40, cap: 400_000 + cells / 4, shut: self.laid_first(net), down: false, full: false, what };
             // where the board itself leaves the two tracks no way there is nothing to search for
             let way = if self.walled_in(&ask) { None } else { self.solve(&ask) };
             self.search.clear_targets();
@@ -532,22 +532,9 @@ impl Router {
             self.note_clashes_as(pj, net, &path);
         }
         let clashed = self.jobs[pj].clash_cells.len() > cells_before;
-        // (laid first, `Router::pair_first`: what stands in the line is lifted now and routed again in
+        // (laid first, `Router::laid_first`: what stands in the line is lifted now and routed again in
         // the rounds, round the pair, as it would have been had the pair been there before it)
-        let clashed = if clashed && self.pair_first {
-            let under: Vec<usize> = self.pairs[pairs_before..].iter().map(|p| p.1).filter(|&v| v != pj && v != nj && !self.jobs[v].locked).collect();
-            let all = under.len() == self.pairs.len() - pairs_before;
-            if all {
-                for v in under {
-                    self.lift(v);
-                }
-                self.jobs[pj].clash_cells.truncate(cells_before);
-                self.pairs.truncate(pairs_before);
-            }
-            !all
-        } else {
-            clashed
-        };
+        let clashed = clashed && !self.press(pj, net, Some(nj), pairs_before, cells_before);
         let path = if clashed { path } else { self.shape(net, path) };
         let mut centre: Vec<Pt> = Vec::new();
         for q in &path {

@@ -127,6 +127,32 @@ impl Router {
         warm.iter().copied().filter(|&(n, p)| self.warm_job(n, p).map_or(false, |j| !self.jobs[j].stood)).collect()
     }
 
+    /// Is this net laid first, in the first round of a route begun from standing copper: a pair's centre
+    /// line (a pair is laid before everything in a route from nothing too), or a net the start is for
+    /// (`Scene::seeded`)? Its searches go through standing copper at no price.
+    pub(crate) fn laid_first(&self, net: u16) -> bool {
+        self.pair_first && (self.sc.seeded.contains(&net) || self.duos.iter().any(|d| d.centre == net))
+    }
+
+    /// What job j was just laid through, when it is laid first: every job the path was noted to run
+    /// through is lifted, to be routed again in the rounds round what j lays, and j has no clash of it. False,
+    /// and nothing lifted, where one of them is locked or j is not laid first.
+    pub(crate) fn press(&mut self, j: usize, net: u16, mate: Option<usize>, pairs_before: usize, cells_before: usize) -> bool {
+        if !self.laid_first(net) {
+            return false;
+        }
+        let under: Vec<usize> = self.hit_jobs.iter().copied().filter(|&v| v != j && Some(v) != mate).collect();
+        if under.iter().any(|&v| self.jobs[v].locked) {
+            return false;
+        }
+        for v in under {
+            self.lift(v);
+        }
+        self.jobs[j].clash_cells.truncate(cells_before);
+        self.pairs.truncate(pairs_before);
+        true
+    }
+
     /// The job warm copper is stood for: a net's own, or a pad's drop to its net's plane.
     fn warm_job(&self, net: u16, pad: Option<usize>) -> Option<usize> {
         match pad {
