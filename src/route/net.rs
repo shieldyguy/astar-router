@@ -85,6 +85,11 @@ impl Router {
             nets.push((ni, n.width, (x1 - x0) + (y1 - y0)));
         }
         nets.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap().then(a.2.partial_cmp(&b.2).unwrap()));
+        // a pair with no room for its two tracks out of its pads is no pair, whatever is routed: said
+        // here, so that its two nets stand in the order as the nets they are
+        for di in 0..self.duos.len() {
+            self.no_ports(di);
+        }
         // (the pairs before everything else: side by side they need the most room, and the straight way)
         let (first, rest): (Vec<_>, Vec<_>) = nets.into_iter().partition(|&(ni, _, _)| self.duo_of(ni as u16).is_some());
         for (ni, _, _) in first.into_iter().chain(rest) {

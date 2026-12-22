@@ -390,6 +390,18 @@ impl Router {
         out
     }
 
+    /// A pair one of whose ends has no port (`ports`) is routed as two nets, and the plan says so. The
+    /// ports are a matter of the pads and the fixed copper alone: true before anything is routed.
+    pub(crate) fn no_ports(&mut self, di: usize) -> bool {
+        let e = self.duos[di].ends;
+        if self.duos[di].off || e.iter().all(|&e| !self.ports(di, e, true).is_empty()) {
+            return false;
+        }
+        self.duos[di].said = "routed as two nets, not as a pair: there is no room for the two tracks side by side out of its pads".into();
+        self.duos[di].off = true;
+        true
+    }
+
     /// Both nets of a pair, routed together: the two tracks from pad to pad (`lay_duo`), then each net's
     /// other pads. `pj`, `nj`: the jobs of the pair's two nets, the lead's first. A pair that finds no
     /// way side by side three times running is routed as two nets, and the plan says why.
