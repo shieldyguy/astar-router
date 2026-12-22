@@ -725,11 +725,11 @@ pub fn check(sc: &Scene, plan: &Plan, planes: &[(u16, usize)]) -> Report {
                         Piece::Arc(v) => arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), CHORD),
                     };
                     for p in pts {
-                        // (the neck: where the track at its full width would lie on a pad of its net
-                        // narrower than it, it is no wider than that pad: half the net's width round
-                        // such a pad is narrow by the pad's geometry, however far the stub reach goes; the
-                        // neck ends on the first node past that, a diagonal step of the grid at most)
-                        let d = own.iter().map(|q| q.shape.dist(p.0, p.1) - if pad_width(&q.shape) < asks - EPS { (asks / 2.0 + slack * (std::f64::consts::SQRT_2 - 1.0) - stub).max(0.0) } else { 0.0 }).fold(f64::MAX, f64::min);
+                        // (the neck at a pad narrower than the net's track is narrow by the pad's
+                        // geometry, as far as `route::neck_end` says, the formula `Router::commit` draws
+                        // by, however far the stub reach goes: what it has past the stub's reach and step
+                        // is taken off the distance)
+                        let d = own.iter().map(|q| q.shape.dist(p.0, p.1) - if pad_width(&q.shape) < asks - EPS { (crate::route::neck_end(asks, slack) - (stub + slack)).max(0.0) } else { 0.0 }).fold(f64::MAX, f64::min);
                         if d > worst.0 {
                             worst = (d, p);
                         }

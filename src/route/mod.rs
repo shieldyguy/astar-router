@@ -293,6 +293,20 @@ pub fn like(pattern: &str, name: &str) -> bool {
     p[i..].iter().all(|&c| c == '*')
 }
 
+/// The neck: where a track at its net's width `width` would lie on a pad of its net narrower than it,
+/// it is no wider than that pad. A point nearer such a pad's copper than this is in the neck: half the
+/// width, where the full-width track's copper is clear of the pad. What `Router::commit` draws by and
+/// `check` holds a narrow track to.
+pub fn neck(width: f64) -> f64 {
+    width / 2.0
+}
+
+/// How far from such a pad's copper the narrow track may reach: it ends on the first node of the grid
+/// past the neck, a diagonal step further at most.
+pub fn neck_end(width: f64, pitch: f64) -> f64 {
+    neck(width) + pitch * std::f64::consts::SQRT_2
+}
+
 /// The scene's stackup as the estimate reads it (`estimate`): each copper layer's thickness and what
 /// lies between each two. A scene that carries no stackup of its own layers is taken as the plain
 /// board of that many layers (`Stackup::plain`).

@@ -89,7 +89,7 @@ impl Router {
         let wide = |len: f64, w: f64, m: usize| strip(len, w, st.copper[m], h(m), st.temp, st.rise, st.inner(m)).l;
         // (the whole length at the net's width, and what each neck's stretch has more at the pad's width)
         let track = |len: f64, m: usize| {
-            let a = (w / 2.0).min(len / necks.len().max(1) as f64);
+            let a = super::neck(w).min(len / necks.len().max(1) as f64);
             wide(len, w, m) + if m == l { necks.iter().map(|&pw| wide(a, pw, m) - wide(a, w, m)).sum::<f64>() } else { 0.0 }
         };
         let poured = |m: usize| both(m, Some(net));

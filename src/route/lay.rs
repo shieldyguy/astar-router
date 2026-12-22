@@ -111,7 +111,7 @@ impl Router {
         let mut most = w_nom;
         for &p in &self.sc.nets[net as usize].pads {
             let pad = &self.sc.pads[p];
-            if !pad.tht && self.pad_width(p) < most && self.pad_layers(p).contains(&(t.layer as usize)) && t.pts.iter().any(|q| pad.shape.dist(q.0, q.1) < w_nom / 2.0 - 1e-6) {
+            if !pad.tht && self.pad_width(p) < most && self.pad_layers(p).contains(&(t.layer as usize)) && t.pts.iter().any(|q| pad.shape.dist(q.0, q.1) < super::neck(w_nom) - 1e-6) {
                 most = self.pad_width(p);
             }
         }
@@ -172,7 +172,7 @@ impl Router {
                 b.2 >= x0 - reach && b.0 <= x1 + reach && b.3 >= y0 - reach && b.1 <= y1 + reach && thin(p)
             }).collect()
         };
-        let thin_shapes: Vec<(Vec<usize>, crate::geom::Shape, f64)> = thin_pads.iter().map(|&p| (self.pad_layers(p), self.sc.pads[p].shape.clone(), w_nom / 2.0 - 1e-6)).collect();
+        let thin_shapes: Vec<(Vec<usize>, crate::geom::Shape, f64)> = thin_pads.iter().map(|&p| (self.pad_layers(p), self.sc.pads[p].shape.clone(), super::neck(w_nom) - 1e-6)).collect();
         let necked = move |l: usize, at: (f64, f64)| thin_shapes.iter().any(|(ls, s, by)| ls.contains(&l) && s.dist(at.0, at.1) < *by);
         if let Some(p) = thin_from {
             for k in (0..m).take_while(|&k| on(p, path[k])) {

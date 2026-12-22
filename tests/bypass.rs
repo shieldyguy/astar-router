@@ -1,0 +1,116 @@
+//! A stated bypass pair's track (`route::bypass`): priced against the way through the board, laid and
+//! locked, lifted for good when a net has no way but through it, and kept when the net has another way.
+
+use astar::{route, Cfg, Routed, Scene};
+
+fn pad(r: &str, net: &str, x: f64, y: f64) -> String {
+    let h = 0.3;
+    format!(
+        r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+        x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h
+    )
+}
+
+fn wall(x0: f64, x1: f64) -> String {
+    format!(r#"{{"poly": [[{x0}, 2.6], [{x1}, 2.6], [{x1}, 3.4], [{x0}, 3.4]], "forbid": ["tracks", "vias"]}}"#)
+}
+
+/// One layer to route on (the bottom is kept out), 12 x 8 mm. A wall along y = 3 with one gap, x 3.4 to
+/// 6.6, that holds the capacitor C1 (4, 3) and the pin U1 (6, 3) of VCC: between their pads is room
+/// for tracks across the wall, and the pair's own track lies there. SIG has a pad each side of the
+/// wall, at x = 5. `more`: further pads; `open`: a second gap in the wall, x 8.1 to 8.9, one track wide.
+fn board(more: &[String], open: bool) -> Scene {
+    let mut pads = vec![pad("C1", "VCC", 4.0, 3.0), pad("U1", "VCC", 6.0, 3.0), pad("J1", "SIG", 5.0, 1.5), pad("J2", "SIG", 5.0, 7.0)];
+    pads.extend_from_slice(more);
+    scene(&pads, open, true)
+}
+
+/// `one_layer`: the bottom is kept out.
+fn scene(pads: &[String], open: bool, one_layer: bool) -> Scene {
+    let mut keep = vec![wall(0.0, 3.4)];
+    if one_layer {
+        keep.push(r#"{"layers": ["B.Cu"], "poly": [[0, 0], [12, 0], [12, 8], [0, 8]], "forbid": ["tracks", "vias"]}"#.to_string());
+    }
+    if open {
+        keep.push(wall(6.6, 8.1));
+        keep.push(wall(8.9, 12.0));
+    } else {
+        keep.push(wall(6.6, 12.0));
+    }
+    let text = format!(
+        r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 12, 0]}}, {{"line": [12, 0, 12, 8]}}, {{"line": [12, 8, 0, 8]}}, {{"line": [0, 8, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "VCC"}}, {{"name": "SIG"}}],
+ "pads": [{}],
+ "keepouts": [{}],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+        pads.join(", "),
+        keep.join(", ")
+    );
+    Scene::from_json(&astar::json::parse(&text).unwrap()).unwrap()
+}
+
+fn pair() -> Cfg {
+    let p = vec![("C1.1".to_string(), "U1.1".to_string())];
+    Cfg { near: p.clone(), bypass: p, ..Cfg::default() }
+}
+
+fn said(r: &Routed, starts: &str) -> Option<String> {
+    r.lines(false).into_iter().find(|l| l.starts_with(starts))
+}
+
+/// Does a track of the net cross the wall's line between the two pads of the pair?
+fn crosses_between(r: &Routed, net: &str) -> bool {
+    let p = astar::json::parse(&r.plan()).unwrap();
+    let n = p.get("nets").arr().iter().find(|n| n.get("name").s() == Some(net)).unwrap();
+    n.get("tracks").arr().iter().flat_map(|t| t.get("path").arr()).any(|s| {
+        let v = if s.get("line").arr().is_empty() { s.get("arc").nums() } else { s.get("line").nums() };
+        let (a, b) = ((v[0], v[1]), (v[v.len() - 2], v[v.len() - 1]));
+        (a.1 - 3.0) * (b.1 - 3.0) <= 0.0 && a.0 > 4.3 && a.0 < 5.7 && b.0 > 4.3 && b.0 < 5.7
+    })
+}
+
+#[test]
+fn a_pair_is_laid_and_locked_and_a_pair_past_its_reach_is_refused_and_said() {
+    // nothing has to cross: the pin is joined to the capacitor by a track of the pair's own
+    let r = route(scene(&[pad("C1", "VCC", 4.0, 3.0), pad("U1", "VCC", 6.0, 3.0)], false, true), &pair()).unwrap();
+    assert!(r.open_nets().is_empty());
+    assert!(said(&r, "astar: bypass: 1 of 1 stated pairs").is_some(), "{:?}", r.lines(false));
+    // a capacitor far from its pin, and VCC poured on the bottom under both: the track is the longer
+    // way, the pair is refused with the length and the other way, and the net is joined all the same
+    let mut sc = scene(&[pad("C1", "VCC", 4.0, 3.0), pad("C9", "VCC", 11.0, 6.0)], false, false);
+    let vcc = sc.nets.iter().position(|n| n.name == "VCC").unwrap();
+    sc.draw_pour(vcc, 1);
+    let p = vec![("C9.1".to_string(), "C1.1".to_string())];
+    let r = route(sc, &Cfg { near: p.clone(), bypass: p, ..Cfg::default() }).unwrap();
+    assert!(r.open_nets().is_empty());
+    assert!(said(&r, "astar: bypass: 0 of 1 stated pairs").is_some(), "{:?}", r.lines(false));
+    let why = said(&r, "astar: bypass: C9.1=C1.1 (VCC) has no track of its own").unwrap();
+    assert!(why.contains("a track is the longer way: two 0.60 mm vias into its pour on B.Cu"), "{why}");
+}
+
+#[test]
+fn a_pair_a_net_has_no_way_but_through_gives_way_and_says_so() {
+    // SIG's only way across the wall is between the pair's pads, where the pair's track lies: the
+    // track is lifted for good, VCC is joined round SIG's pad, and the run names SIG
+    let r = route(board(&[], false), &pair()).unwrap();
+    assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
+    assert!(crosses_between(&r, "SIG"));
+    assert!(said(&r, "astar: bypass: 0 of 1 stated pairs").is_some(), "{:?}", r.lines(false));
+    let why = said(&r, "astar: bypass: C1.1=U1.1 (VCC) has no track of its own").unwrap();
+    assert!(why.contains("was in the way of SIG"), "{why}");
+}
+
+#[test]
+fn a_net_with_another_way_leaves_the_pairs_track() {
+    // a second gap in the wall, one track wide, and VCC has a pad each side of it. SIG has a way
+    // across the wall that is not through the pair's track: the pair keeps its track and SIG goes
+    // round. (This passes with the retry shutting the pair's whole net too: on this board nothing of
+    // VCC is in SIG's way when SIG is laid.)
+    let more = [pad("V1", "VCC", 8.5, 1.0), pad("V2", "VCC", 8.5, 5.0)];
+    let r = route(board(&more, true), &pair()).unwrap();
+    assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
+    assert!(said(&r, "astar: bypass: 1 of 1 stated pairs").is_some(), "{:?}", r.lines(false));
+    assert!(!crosses_between(&r, "SIG"));
+}

@@ -471,6 +471,22 @@ mod tests {
     }
 
     #[test]
+    fn one_objects_distances_are_given_at_the_cells_it_reaches_and_no_others() {
+        // two tracks of one net 2 mm apart: the cells one of them is told of are its own, at the
+        // distance the field holds there, and none of them lies on the other
+        let mut f = Field::new(0.0, 0.0, 5.0, 5.0, 0.1, 2, 0.5, (0.0, 0.0));
+        let a = f.add_obj(track(1, 0, 1.0, false));
+        f.add_obj(track(1, 1, 3.0, true));
+        let mut got: Vec<(usize, Dist)> = Vec::new();
+        f.obj_cells(a, |ci, d| got.push((ci, d)));
+        let at = |x: f64, y: f64| f.idx(0, f.node_near(x, y).1, f.node_near(x, y).0);
+        assert!(got.contains(&(at(2.0, 1.0), 0)), "on the track");
+        assert!(got.iter().any(|&(ci, d)| ci == at(2.0, 1.3) && d == f.cells[ci].dd1 && d > 0), "beside it, as the field has it");
+        assert!(!got.iter().any(|&(ci, _)| ci == at(2.0, 3.0)), "the other track's cells are not its own");
+        assert!(got.iter().all(|&(ci, _)| ci < f.w * f.h), "a track is on its own layer");
+    }
+
+    #[test]
     fn lifting_takes_copper_out_of_the_field_and_refuses_locked_copper() {
         let mut f = Field::new(0.0, 0.0, 5.0, 5.0, 0.1, 2, 0.5, (0.0, 0.0));
         let free = f.add_obj(track(1, 0, 1.0, false));
