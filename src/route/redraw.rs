@@ -23,9 +23,41 @@ impl Router {
     /// Draw again every job that has a stub or an end laid as found, and the `last` time
     /// every job. Its vias stay where they are; its tracks are lifted and laid from its paths, in the
     /// order they were found.
+    ///
+    /// The last time, every job is first drawn in its final shape with its stubs at their narrowest,
+    /// and then each stub is made as wide as there is room for where it lies (`Router::widen`). A stub
+    /// widened while its neighbours still stood as they were found takes room a neighbour's final shape
+    /// needs, and that neighbour is then put back as it was, narrowest stubs and all.
     pub(crate) fn redraw(&mut self, last: bool) {
-        // (from the last time on a stub is drawn as wide as there is room for: `commit`)
-        self.settled |= last;
+        self.redraw_jobs(last);
+        if !last || self.settled {
+            return;
+        }
+        // (from here on a stub is drawn as wide as there is room for: `commit`)
+        self.settled = true;
+        for j in 0..self.jobs.len() {
+            let net = self.jobs[j].net;
+            if !self.wide(net) || !self.jobs[j].tracks.iter().any(|t| t.width < self.sc.nets[net as usize].width - 1e-9) {
+                continue;
+            }
+            let mut tracks = std::mem::take(&mut self.jobs[j].tracks);
+            let (objs, vias): (Vec<u32>, Vec<u32>) = std::mem::take(&mut self.jobs[j].objs).into_iter().partition(|&id| self.f.objs[id as usize].kind == Kind::Track);
+            self.f.set_locked(&objs, false);
+            self.f.remove_objs(&objs);
+            self.jobs[j].objs = vias;
+            for t in tracks.iter_mut() {
+                self.widen(net, t);
+            }
+            self.stand(j, &tracks);
+            self.jobs[j].tracks = tracks;
+            if self.jobs[j].locked {
+                let objs = self.jobs[j].objs.clone();
+                self.f.set_locked(&objs, true);
+            }
+        }
+    }
+
+    fn redraw_jobs(&mut self, last: bool) {
         for j in 0..self.jobs.len() {
             if !(self.jobs[j].rough || last) || self.jobs[j].paths.is_empty() {
                 continue;

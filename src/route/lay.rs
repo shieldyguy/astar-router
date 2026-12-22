@@ -101,6 +101,25 @@ impl Router {
         ((lo * 100.0 + 1e-9).floor() / 100.0).max(t.width)
     }
 
+    /// A stub's narrow track as wide as there is room for, up to the net's own width, and no wider than
+    /// a pad of the net narrower than that which it stands on or within half that width of (the neck).
+    pub(crate) fn widen(&self, net: u16, t: &mut Track) {
+        let w_nom = self.sc.nets[net as usize].width;
+        if t.width >= w_nom - 1e-9 {
+            return;
+        }
+        let mut most = w_nom;
+        for &p in &self.sc.nets[net as usize].pads {
+            let pad = &self.sc.pads[p];
+            if !pad.tht && self.pad_width(p) < most && self.pad_layers(p).contains(&(t.layer as usize)) && t.pts.iter().any(|q| pad.shape.dist(q.0, q.1) < w_nom / 2.0 - 1e-6) {
+                most = self.pad_width(p);
+            }
+        }
+        if most > t.width {
+            t.width = self.widest(net, t, most);
+        }
+    }
+
     /// Lay a found path as copper for job j. `from_pad` / `to_pad`: the pads its ends stand on.
     pub(crate) fn commit(&mut self, j: usize, path: &[(u8, u16, u16)], from_pad: Option<usize>, to_pad: Option<usize>) {
         // a net that asks more clearance than the board keeps others that much further from its copper
@@ -365,17 +384,8 @@ impl Router {
         // exactly, up to the net's own width. (While they are finding them a stub is drawn at its
         // narrowest: what it does not take, another net may need.)
         if wide && self.settled {
-            for t in tracks.iter_mut().filter(|t| t.width < w_nom - 1e-9) {
-                // (a piece that stands on a pad narrower than the net's track: no wider than that pad)
-                let mut most = w_nom;
-                for &p in &thin_pads {
-                    if self.pad_layers(p).contains(&(t.layer as usize)) && t.pts.iter().any(|q| self.sc.pads[p].shape.dist(q.0, q.1) < w_nom / 2.0 - 1e-6) {
-                        most = most.min(self.pad_width(p));
-                    }
-                }
-                if most > t.width {
-                    t.width = self.widest(net, t, most);
-                }
+            for t in tracks.iter_mut() {
+                self.widen(net, t);
             }
         }
         // nothing is drawn inside a pad's own copper past the track's entry
