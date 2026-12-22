@@ -14,6 +14,8 @@
 //! whose way round what stands between them is, has no job's track: its net joins the two like any
 //! other pads, and the report says which way was the shorter. The search stands on no node a track of
 //! that length could not pass (`search::Query::reach`), so it needs no count of nodes to stop it.
+//! A pair whose two pads copper that stands joins already (`Router::joined`) is laid no track: it
+//! would be a second way between them, and a net's copper is a tree.
 //!
 //! A track that stays is not gone through while there is another way: a net whose search comes out
 //! through one looks again with that copper shut (`Router::solve`). Where that finds nothing the net
@@ -32,6 +34,9 @@ pub const PAIR: JobKind = JobKind { name: "bypass", pass: "route", route: Router
 /// 0.75 for 1.00 nH, a quarter either way. Inside that the two are the same to the chip, and the track
 /// is kept: its figure does not depend on the pour staying whole under the chip.
 const TIE: f64 = 1.25;
+
+/// Why a pair whose pads stand joined (`Router::joined`) has no track of its own.
+pub(crate) const JOINED: &str = "its two pads are joined already by copper that stands, and no second way is laid between them";
 
 impl Router {
     /// One job a stated pair that the board's copper does not join yet (`Old::near`), in the order
@@ -197,8 +202,26 @@ impl Router {
         !at.iter().any(|r| bx.2 >= r.0 && bx.0 <= r.2 && bx.3 >= r.1 && bx.1 <= r.3)
     }
 
+    /// Does copper that stands join pad `b` to one of these pads already? The board's own copper, one
+    /// island of it holding both; or each by a way of its own to the rest of the net: a pad's own job
+    /// that stands (`warm`), or old copper on the pad that reaches a layer the net is poured on. A
+    /// pair's track would be a second way between the two. None is laid: a net's copper is a tree.
+    pub(crate) fn joined(&self, b: usize, mates: &[usize]) -> bool {
+        let isle = |p: usize| self.old.of_pad.get(&p).copied();
+        if isle(b).map_or(false, |k| mates.iter().any(|&m| isle(m) == Some(k))) {
+            return true;
+        }
+        let poured: u32 = self.pours.get(&self.sc.pads[b].net).map_or(0, |base| base.layers.iter().fold(0, |m, &l| m | 1 << l));
+        let stands = |p: usize| {
+            self.drop_of.get(&p).map_or(false, |&q| self.jobs[q].done && !self.jobs[q].objs.is_empty()) || isle(p).map_or(false, |k| self.old.isles[k].copper && self.old.isles[k].layers & poured != 0)
+        };
+        stands(b) && mates.iter().any(|&m| stands(m))
+    }
+
     /// A pair's track: found touching nothing and no longer than the way through the board, laid, and
-    /// locked.
+    /// locked. A pair whose pads copper that stands joins already (`joined`) is laid none; where the
+    /// caller says where copper changed (`Cfg::pairs_at`) it is looked at there all the same, and
+    /// one with a way now is noted (`Router::room`).
     pub(crate) fn route_pair(&mut self, j: usize) {
         self.jobs[j].done = true;
         if self.jobs[j].locked {
@@ -215,10 +238,15 @@ impl Router {
         let (reach, other, _) = self.pair_reach(net, b, &mates, l, d, d);
         self.bypass_fig.insert(b, super::PairFig { gap: d, reach, other: other.clone(), mm: None, nh: None, to: Some(mates[0]).filter(|_| mates != self.old.near[k].1), pour: other.contains("into its pour") });
         let unread = self.pair_skips(b, &mates);
-        let found = if d > reach || unread { None } else { self.pair_way(net, b, &mates, l, reach) };
+        let stands = self.joined(b, &mates) || self.joined(b, &self.old.near[k].1);
+        let found = if d > reach || unread || (stands && self.cfg.pairs_at.is_none()) { None } else { self.pair_way(net, b, &mates, l, reach) };
+        if stands && found.is_some() && self.near_fault(net, l, &found).is_none() {
+            self.room.push(b);
+        }
         let why = match &found {
-            None if unread && d <= reach => Some("the board came without it, and no way is looked for for it where no copper changed".to_string()),
-            None if d > reach => Some(format!("the pads are {:.1} mm apart on {}, and past {:.1} mm a track is the longer way: {}", d, self.sc.layers[l], reach, other)),
+            _ if d > reach => Some(format!("the pads are {:.1} mm apart on {}, and past {:.1} mm a track is the longer way: {}", d, self.sc.layers[l], reach, other)),
+            _ if stands => Some(JOINED.to_string()),
+            None if unread => Some("the board came without it, and no way is looked for for it where no copper changed".to_string()),
             None => Some(format!("no way on {} of {:.1} mm or less, past which a track is the longer way: {}", self.sc.layers[l], reach, other)),
             Some(_) => self.near_fault(net, l, &found),
         };

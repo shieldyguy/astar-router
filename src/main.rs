@@ -90,8 +90,11 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       PIN gets no via of its own and nothing else of its net starts or ends on PIN or the run
          --near PAD=TO: PAD is joined to the copper TO stands in (TO, and the pads a track or a tie joins to
                       it on that layer) by a track on their own layer with no via: a bypass capacitor at
-                      its pin. It goes to the pad of that copper whose edge is nearest its own. Where the
-                      board joins the two so already, nothing is laid
+                      its pin. It goes to the pad of that copper whose edge is nearest its own. Where copper
+                      that stands joins the two already (the board's own, each pad's own way down to the
+                      net's pour, the tracks of the net's pairs laid before it), no track is laid: a net's
+                      copper is a tree. astar move looks at such a pair where copper changed and names
+                      one that has room now (a gain to be had)
          --bypass CAP=PIN: a near pair, CAP to PIN, that is the pin's way to the rest of its net: the track
                       from the pin to its capacitor is laid as --near lays it, and the net goes on from the
                       capacitor's pad, so the via to the net's pour stands at the capacitor and the pin is

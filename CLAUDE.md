@@ -50,7 +50,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   (`astar: bypass: C43.1=U9.19 (+3V3) has no track of its own from pin to capacitor: the way on F.Cu is
   held by GND`; the two on opposite sides; its net open). A pad is named REF.NUM as the board has it. A pair the
   board came with joined by a track is steered the same: the net goes on from the capacitor's pad. A via
-  the board came with stays where it is. On a
+  the board came with stays where it is. A stated pair (`--near`, `--bypass`) is laid its track only
+  where no copper that stands joins its two pads already: one island of the board's own copper, each
+  pad's own way down that stands, or the tracks of the net's pairs laid before it. A net's copper is a
+  tree. On a
   345-net board with 52 pairs stated: 44 with a track of their own, the via nearer the capacitor at 44
   of 47, in 15 s, no net lost.
 - Copper the board already has is joined as KiCad counts it: whatever copper of a net overlaps is one,
@@ -144,7 +147,8 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   ends in: a pour cut in two between such pads is linked again.
   A stated pair the board came without a track for is looked for a way only where the move is: at the
   moved pads, where they stood and where they stand, at a pad named to be laid again, and where copper
-  is lifted before the first round. One the rounds give room is said, not laid (`a gain to be had`):
+  is lifted before the first round. One whose pads stand joined is laid none there either. A pair the
+  move gives room is said, not laid (`a gain to be had`):
   `astar move --again NET` on the board written lays that net again, the pair's track with it.
   Fixed, and only cut where a moved pad stood or now stands: the rest of such a net's copper (what
   joins two pads: a bypass pair's track, a tie), the copper of a net with a tap, and of a pair or a

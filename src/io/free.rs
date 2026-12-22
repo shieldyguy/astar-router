@@ -99,15 +99,12 @@ fn laid(rd: &Read, routed: &Routed, seed: u64) -> Result<String, String> {
 
 /// The nets a read of a board lays copper on (`once`: a route that lays nothing on a board that is
 /// joined). `pairs` false: those not joined as the board lies. `pairs` true: those where a stated pair
-/// is given its track where there is now room (a bypass pair's track, or a near run on a net whose
-/// pads the board's copper joins already): no net is parted by that want.
+/// has room for its track now: one whose pads copper that stands joins already, looked at and laid
+/// none (`Router::room`), or a bypass pair's own job given its track. No net is parted by that want.
 fn lays(r: &crate::Routed, pairs: bool) -> Vec<String> {
-    let one = |net: u16| {
-        let ro = &r.router;
-        let pads = &ro.sc.nets[net as usize].pads;
-        ro.sc.nets[net as usize].plane.is_none() && !ro.sc.copper.zones.iter().any(|z| z.net == net) && pads.first().and_then(|p| ro.old_isle(*p)).map_or(false, |k| pads.iter().all(|p| ro.old_isle(*p) == Some(k)))
-    };
-    let mut v: Vec<String> = r.router.jobs.iter().filter(|j| (!j.tracks.is_empty() || !j.vias.is_empty()) && pairs == (j.kind.name == "bypass" || (j.kind.name == "net" && one(j.net)))).map(|j| r.router.sc.nets[j.net as usize].name.clone()).collect();
+    let ro = &r.router;
+    let laid = |j: &&crate::route::Job| (!j.tracks.is_empty() || !j.vias.is_empty()) && pairs == (j.kind.name == "bypass");
+    let mut v: Vec<String> = ro.jobs.iter().filter(laid).map(|j| j.net).chain(ro.room.iter().filter(|_| pairs).map(|&p| ro.sc.pads[p].net)).map(|n| ro.sc.nets[n as usize].name.clone()).collect();
     v.sort();
     v.dedup();
     v
@@ -489,8 +486,8 @@ fn move_as(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shif
     // A stated pair the board came without a track for is looked for a way only where the move is
     // (`Cfg::pairs_at`): at the moved pads, where they stood and where they stand, at a pad named to be
     // laid again, and at each piece of copper lifted before the first round (what the board came with
-    // that stands neither as fixed copper nor as a job's own). A pair the rounds give room is the
-    // read-back's to find.
+    // that stands neither as fixed copper nor as a job's own). One whose pads stand joined is laid no
+    // track (`Router::joined`). A pair the move gives room is the read-back's to find.
     let mut stand = warm_sc.clone();
     for w in &warm_sc.warm {
         stand.copper.tracks.extend(w.2.iter().cloned());

@@ -158,6 +158,10 @@ pub struct Router {
     /// the stated pairs that have a job of their own (`bypass::PAIR`), by their place in `Old::near`: the
     /// job, and once its track is laid the pad it came to and the path
     pub(crate) bypass_job: std::collections::BTreeMap<usize, (usize, Option<(usize, Vec<Node>)>)>,
+    /// the pads of the stated pairs that are laid no track because copper that stands joins them to
+    /// their mates already (`bypass::joined`), and that have a way for one now: looked for only where
+    /// the caller says copper changed (`Cfg::pairs_at`)
+    pub room: Vec<usize>,
     /// how many of them take a pin into the pad it points at
     pub faced: usize,
     /// the guides: a net taken from one pad to another through checkpoints (`guide`)
@@ -868,6 +872,7 @@ impl Router {
             bypass_fig: HashMap::new(),
             bypass_to: HashMap::new(),
             bypass_job: std::collections::BTreeMap::new(),
+            room: Vec::new(),
             faced: 0,
             guided: Vec::new(),
             tie_pads: Vec::new(),

@@ -28,7 +28,7 @@ enum Join {
 /// What never changes about a net's pours.
 pub(crate) struct PourBase {
     /// the layers the net has a pour on
-    layers: Vec<usize>,
+    pub(crate) layers: Vec<usize>,
     /// per node, a bit: far enough from every fixed thing of another net
     open: Vec<u64>,
     /// per node, a bit: in the gap a thermal relief leaves round a pad of the net

@@ -75,7 +75,8 @@ one surface pad into its net's plane) and `RELIEF` (`src/route/fill.rs`: the sho
 gets where its relief has too few spokes) and `PAIR` (`src/route/bypass.rs`: a stated bypass pair's
 track from pin to capacitor, routed before every other job, the nearest pairs first; laid and locked
 where a way is found that touches nothing and is no longer than the length at which the track's
-inductance is that of the way through the board (`pair_reach`), and lifted when a net is laid
+inductance is that of the way through the board (`pair_reach`), none where copper that stands joins
+the two pads already (`Router::joined`), and lifted when a net is laid
 through it, to look again for another way that touches nothing (`yield_pairs`); the net's `NET` job, tied to it by `deps`, starts with the track in its
 tree). A tap is a new `const JobKind` in its own file and a plan
 pass that adds jobs of it. A differential pair is no kind of its own: it is its two nets' `NET` jobs,

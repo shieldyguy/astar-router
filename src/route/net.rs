@@ -379,9 +379,13 @@ impl Router {
         // The near pairs first (`Scene::near`): a pad that is to stand by another is joined to that
         // one's copper on their own layer, at the pad of it whose copper is nearest its own, edge to
         // edge. Only by a way that is free and stays on the layer; else it is a pad of the net like any.
+        // And only where no copper joins the two yet: copper that stands (`Router::joined`), or on their
+        // layer the pairs' tracks laid before it in this loop. A net's copper is a tree.
         let mut links: Vec<(Link, Link, Vec<Node>)> = Vec::new();
         // (a pad, the capacitor it goes on to the rest of the net from: a bypass pair whose track is laid)
         let mut by: Vec<(usize, usize)> = Vec::new();
+        // (what the pairs' tracks laid in this loop join on a layer: the layer, the two pads)
+        let mut flat: Vec<(usize, usize, usize)> = Vec::new();
         for (k, (b, mates)) in self.old.near.clone().into_iter().enumerate() {
             let Some(ib) = pads.iter().position(|&p| p == b) else { continue };
             if self.sc.pads[b].net != net || self.old.tapped.contains(&b) || only.is_some() {
@@ -412,14 +416,41 @@ impl Router {
                 stubbed.push((t, last.2, last.1));
                 links.push((Link::Pad(ib), Link::Pad(it), path));
                 by.extend(mates.iter().filter_map(|q| pads.iter().position(|p| p == q)).map(|i| (i, ib)));
+                flat.push((self.pad_layers(b)[0], b, t));
                 continue;
             }
             let stated = self.cfg.bypass.iter().any(|x| x.0 == pname(&self.sc, b) && mates.iter().any(|&q| x.1 == pname(&self.sc, q)));
+            // (a pad the tracks laid before it join to its mate on the layer already: no second way)
+            let lb = self.pad_layers(b)[0];
+            let mut with = mates.clone();
+            loop {
+                let Some(q) = flat.iter().filter(|x| x.0 == lb).flat_map(|x| [(x.1, x.2), (x.2, x.1)]).find(|x| with.contains(&x.0) && !with.contains(&x.1)).map(|x| x.1) else { break };
+                with.push(q);
+            }
+            if with.contains(&b) {
+                continue;
+            }
+            // (nor where copper that stands joins the two: there a way is looked for only for a caller
+            // that says where copper changed, and one found is noted, not laid)
+            let stands = self.joined(b, &mates);
+            if stands && stated {
+                self.bypass_ok.retain(|&c| c != b);
+                self.bypass_why.insert(b, super::bypass::JOINED.to_string());
+            }
+            if stands && self.cfg.pairs_at.is_none() {
+                continue;
+            }
             // (no way is looked for for a pair the board came without where no copper changed)
             if self.pair_skips(b, &mates) {
                 continue;
             }
             let Some((t, l, found)) = self.near_way(net, b, &mates) else { continue };
+            if stands {
+                if matches!(&found, Some((path, false)) if path.iter().all(|n| n.0 as usize == l)) {
+                    self.room.push(b);
+                }
+                continue;
+            }
             let Some(it) = pads.iter().position(|&p| p == t) else { continue };
             if stated {
                 match self.near_fault(net, l, &found) {
@@ -444,6 +475,13 @@ impl Router {
             stubbed.push((b, first.2, first.1));
             stubbed.push((t, last.2, last.1));
             self.commit(j, &path, Some(b), Some(t));
+            // (it joins its two pads on the layer, and a pad of the net it lies on)
+            flat.push((l, b, t));
+            for &q in pads.iter().filter(|&&q| q != b && q != t && self.pad_layers(q).contains(&l)) {
+                if path.iter().any(|nd| self.sc.pads[q].shape.dist(self.f.wx(nd.2 as usize), self.f.wy(nd.1 as usize)) <= 0.0) {
+                    flat.push((l, b, q));
+                }
+            }
             links.push((Link::Pad(ib), Link::Pad(it), path));
             // a bypass pair (`Cfg::bypass`): the pin, and what stands in its copper, goes on from the capacitor
             if stated {
@@ -550,17 +588,17 @@ impl Router {
                         if let Some(k) = isle_of[i] {
                             todo.push(Come::Isle(k));
                         }
-                        // (a near pair's track: the pad at its other end, and a track may end on it)
-                        for (a, b, path) in links.iter().filter(|x| x.0 == Link::Pad(i) || x.1 == Link::Pad(i)) {
+                        // (a near pair's track that ends on the pad or lies on it: the pads at its ends,
+                        // and a track may end on it)
+                        let lies = |path: &Vec<Node>, k: usize| {
+                            let (q, ls) = (&r.sc.pads[pads[k]], r.pad_layers(pads[k]));
+                            path.iter().any(|nd| ls.contains(&(nd.0 as usize)) && q.shape.dist(r.f.wx(nd.2 as usize), r.f.wy(nd.1 as usize)) <= 0.0)
+                        };
+                        for (a, b, path) in links.iter().filter(|x| x.0 == Link::Pad(i) || x.1 == Link::Pad(i) || lies(&x.2, i)) {
                             g.tree.extend(path.iter().copied());
-                            todo.push((if *a == Link::Pad(i) { *b } else { *a }).come());
+                            todo.extend([*a, *b].into_iter().filter(|e| *e != Link::Pad(i)).map(|e| e.come()));
                             // (a pad of the net that the track lies on is joined by it: no second track to it)
-                            for k in (0..n).filter(|&k| !g.joined[k]) {
-                                let (q, ls) = (&r.sc.pads[pads[k]], r.pad_layers(pads[k]));
-                                if path.iter().any(|nd| ls.contains(&(nd.0 as usize)) && q.shape.dist(r.f.wx(nd.2 as usize), r.f.wy(nd.1 as usize)) <= 0.0) {
-                                    todo.push(Come::Pad(k));
-                                }
-                            }
+                            todo.extend((0..n).filter(|&k| !g.joined[k] && lies(path, k)).map(Come::Pad));
                         }
                     }
                     Come::Fill(grp) => {
