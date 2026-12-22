@@ -608,9 +608,6 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     let went_round: Vec<String> = detours.iter().filter(|x| x.detours() && free(&x.net) && !own.contains(&x.net) && x.way.iter().any(|b| b.pad.as_deref().map_or(false, is_moved))).map(|x| x.net.clone()).collect();
     // (with the least, only those the board came with open: the others are joined where they were cut)
     let mut first: Vec<String> = own.iter().filter(|n| free(n)).chain(stood_on.iter()).chain(went_round.iter()).filter(|_| !least).cloned().chain(came_open.iter().filter(|n| free(n)).cloned()).collect();
-    // (a pair is one job: where one half is routed its mate is too)
-    let mates: Vec<String> = sc0.pairs.iter().flat_map(|p| [(p.p, p.n), (p.n, p.p)]).map(|(a, b)| (sc0.nets[a as usize].name.clone(), sc0.nets[b as usize].name.clone())).filter(|(a, b)| first.contains(a) && free(b)).map(|(_, b)| b).collect();
-    first.extend(mates);
     // Named to be laid again (`--again`): a net is routed in the first round; a pad's own copper (its
     // leg, or its way down to its net's plane or pour) is lifted before it and that pad laid again, the
     // rest of its net standing. A pad with no copper of its own is laid again with its whole net.
@@ -625,6 +622,11 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         }
     }
     first.extend(again_nets.iter().cloned());
+    // (a pair is one job: where one half is routed its mate is too, a half named to be laid again as
+    // any: laid alone beside its standing mate it is no pair, and at pads as close as a pair's it may
+    // find no way at all)
+    let mates: Vec<String> = sc0.pairs.iter().flat_map(|p| [(p.p, p.n), (p.n, p.p)]).map(|(a, b)| (sc0.nets[a as usize].name.clone(), sc0.nets[b as usize].name.clone())).filter(|(a, b)| first.contains(a) && free(b)).map(|(_, b)| b).collect();
+    first.extend(mates);
     first.sort();
     first.dedup();
     tick("the fixed copper cut, the first round chosen");

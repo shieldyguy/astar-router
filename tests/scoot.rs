@@ -702,3 +702,57 @@ fn a_move_lifts_only_the_copper_at_the_moved_pads() {
     whole(&dir, &out);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A board of one differential pair, drawn bare for the test and routed by astar: 14 x 10 mm, two
+/// layers, J1 at 2,5 and U1 at 12,5 on the front, pad 1 of each on USB_P and pad 2, 1 mm below it, on
+/// USB_N.
+fn pair_board(name: &str) -> (PathBuf, String) {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-{}-{}", name, std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let id = |n: usize| format!("00000000-0000-4000-8000-{:012}", n);
+    let pad = |num: usize, y: f64, net: &str, n: usize| format!("\t\t(pad \"{}\" smd rect\n\t\t\t(at 0 {})\n\t\t\t(size 0.6 0.6)\n\t\t\t(layers \"F.Cu\")\n\t\t\t(net \"{}\")\n\t\t\t(uuid \"{}\")\n\t\t)\n", num, y, net, id(n));
+    let part = |r: &str, x: f64, n: usize| {
+        format!(
+            "\t(footprint \"t:pads\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"{}\")\n\t\t(at {} 5)\n\t\t(property \"Reference\" \"{}\"\n\t\t\t(at 0 -2 0)\n\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"{}\")\n\t\t)\n{}{}\t)\n",
+            id(n),
+            x,
+            r,
+            id(n + 1),
+            pad(1, -0.5, "USB_P", n + 2),
+            pad(2, 0.5, "USB_N", n + 3)
+        )
+    };
+    let mut text = String::from("(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n\t(generator_version \"10.0\")\n\t(general\n\t\t(thickness 1.6)\n\t\t(legacy_teardrops no)\n\t)\n\t(paper \"A4\")\n\t(layers\n\t\t(0 \"F.Cu\" signal)\n\t\t(2 \"B.Cu\" signal)\n\t\t(25 \"Edge.Cuts\" user)\n\t)\n");
+    text += &part("J1", 2.0, 10);
+    text += &part("U1", 12.0, 20);
+    let c = [(0.0, 0.0), (14.0, 0.0), (14.0, 10.0), (0.0, 10.0)];
+    for k in 0..4 {
+        text += &format!("\t(gr_line\n\t\t(start {} {})\n\t\t(end {} {})\n\t\t(stroke\n\t\t\t(width 0.1)\n\t\t\t(type default)\n\t\t)\n\t\t(layer \"Edge.Cuts\")\n\t\t(uuid \"{}\")\n\t)\n", c[k].0, c[k].1, c[(k + 1) % 4].0, c[(k + 1) % 4].1, id(30 + k));
+    }
+    text += ")\n";
+    let bare = dir.join("bare.kicad_pcb");
+    std::fs::write(&bare, text).unwrap();
+    let board = dir.join("pair.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["route", bare.to_str().unwrap(), "-o", &board, "-v"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("USB_P and its mate: laid as a pair on F.Cu"), "{}", said);
+    (dir, board)
+}
+
+/// One half of a differential pair named to be laid again takes its mate: both come up, and the two
+/// are laid as the pair again. (Laid alone beside its standing mate the half is no pair.)
+#[test]
+fn a_pairs_half_named_to_be_laid_again_is_laid_with_its_mate_as_the_pair() {
+    let (dir, board) = pair_board("half");
+    for half in ["USB_P", "USB_N"] {
+        let out = dir.join(format!("again-{}.kicad_pcb", half)).to_str().unwrap().to_string();
+        let (code, said) = astar(&["move", &board, "-o", &out, "--again", half, "-v"]);
+        assert_eq!(code, Some(0), "{}", said);
+        assert!(said.contains("astar: move: nothing moved") && said.contains("of 2 nets lifted and laid again"), "{}", said);
+        assert!(said.contains("USB_P and its mate: laid as a pair on F.Cu"), "{}", said);
+        let (code, said) = astar(&["route", &out, "-o", dir.join("whole.kicad_pcb").to_str().unwrap()]);
+        assert_eq!(code, Some(0), "{}", said);
+        assert!(said.contains("2 of 2 nets joined, 0.0 mm, 0 vias"), "{}", said);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
