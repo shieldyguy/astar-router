@@ -21,6 +21,7 @@ mod probe;
 mod redraw;
 pub(crate) mod solve;
 pub mod stub;
+pub(crate) mod tear;
 mod wall;
 
 pub use access::Access;

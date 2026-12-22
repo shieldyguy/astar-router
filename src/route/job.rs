@@ -131,11 +131,14 @@ pub struct Job {
     pub ends: (u32, u32),
     /// the net's half of its pair's run side by side, where it is in one (`duo`): the job's first track
     pub trunk: Option<super::duo::Trunk>,
+    /// What stands of the board's own copper of its net, once that has given way in part (`tear`). It is
+    /// not among the job's tracks, vias and objects, which are then only what the route laid to join it.
+    pub rest: Option<super::tear::Rest>,
 }
 
 impl Job {
     pub fn new(kind: JobKind, net: u16, pad: Option<usize>) -> Job {
-        Job { kind, net, pad, pour_leans: vec![], objs: vec![], tracks: vec![], vias: vec![], small: vec![], small_links: vec![], nodes: 0, clash_cells: vec![], done: false, open: vec![], tries: 0, walled: vec![], walled_loose: 0, blockers: vec![], locked: false, stood: false, loose: vec![], pour_pads: vec![], pour_ends: vec![], refills: 0, moved: vec![], paths: vec![], rough: false, ends: (0, 0), trunk: None }
+        Job { kind, net, pad, pour_leans: vec![], objs: vec![], tracks: vec![], vias: vec![], small: vec![], small_links: vec![], nodes: 0, clash_cells: vec![], done: false, open: vec![], tries: 0, walled: vec![], walled_loose: 0, blockers: vec![], locked: false, stood: false, loose: vec![], pour_pads: vec![], pour_ends: vec![], refills: 0, moved: vec![], paths: vec![], rough: false, ends: (0, 0), trunk: None, rest: None }
     }
 }
 

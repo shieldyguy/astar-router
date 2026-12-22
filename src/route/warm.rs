@@ -17,7 +17,7 @@ use crate::scene::PathPiece;
 impl Router {
     /// What other nets keep their clearance from round a via: its copper, or more where the board asks
     /// more room round a hole than the ring and the clearance give (as the router's own vias: `Router::new`).
-    fn via_r(&self, size: f64, drill: f64) -> f64 {
+    pub(crate) fn via_r(&self, size: f64, drill: f64) -> f64 {
         (size / 2.0).max(drill / 2.0 + self.sc.rules.hole_clearance - self.sc.rules.clearance)
     }
 
@@ -29,6 +29,13 @@ impl Router {
         let mut lean: Vec<(usize, u16, Vec<(usize, usize)>)> = Vec::new();
         for (net, pad, tracks, vias) in &warm {
             let Some(j) = self.warm_job(*net, *pad) else { continue };
+            // (a net that gives way by its stretch, `tear`, whose copper as given does not join its pads:
+            // what stands of it is old copper, and its job joins it in the first round)
+            if pad.is_none() && self.tearable(j) && !self.joins_all(*net, tracks, vias) {
+                self.to_rest(j);
+                self.stand_rest(j);
+                continue;
+            }
             let more = self.more_clr(*net);
             let drawn: Vec<Track> = tracks
                 .iter()
@@ -87,11 +94,26 @@ impl Router {
 
     /// When the rounds are over: the warm copper of every job still stood goes back into the scene as
     /// the board's own, and the job holds no track or via of it (its objects stay in the field). The
-    /// warm copper of a job that was lifted is gone: its job's copper is what the route laid.
+    /// warm copper of a job that was lifted is gone: its job's copper is what the route laid. Of a job
+    /// that gave way in part (`tear`), what still stands goes back.
     pub(crate) fn unstand(&mut self) {
+        // (the nets whose standing copper gave way in part, `tear`, as their copper has gone back)
+        let mut back: Vec<u16> = Vec::new();
         for (net, pad, tracks, vias) in std::mem::take(&mut self.sc.warm) {
-            match self.warm_job(net, pad) {
-                Some(j) if !self.jobs[j].stood => {}
+            let j = self.warm_job(net, pad);
+            // a net that gave way in part: what stands of it goes back, and its job's copper is what
+            // the route laid to join that
+            let rest = j.and_then(|j| self.jobs[j].rest.as_ref()).map(|r| (r.tracks.clone(), r.vias.clone()));
+            let (tracks, vias, whole) = match rest {
+                Some(_) if back.contains(&net) => continue,
+                Some((t, v)) => {
+                    back.push(net);
+                    (t, v, false)
+                }
+                None => (tracks, vias, true),
+            };
+            match j {
+                Some(j) if whole && !self.jobs[j].stood => {}
                 j => {
                     // (a tie between two of its pins, laid before the route as on a bare board, is in
                     // the copper the board came with already)
@@ -118,7 +140,7 @@ impl Router {
                     }
                     self.sc.copper.tracks.extend(tracks);
                     self.sc.copper.vias.extend(vias);
-                    if let Some(j) = j {
+                    if let Some(j) = j.filter(|_| whole) {
                         self.jobs[j].tracks.clear();
                         self.jobs[j].vias.clear();
                         self.jobs[j].nodes = 0;
@@ -128,7 +150,8 @@ impl Router {
         }
     }
 
-    /// The nets whose warm copper was lifted and laid again by the route (`unstand` has run).
+    /// The nets whose warm copper was lifted and laid again by the route, whole or in part (`unstand`
+    /// has run; `torn` says which in part, and what stands of each).
     pub fn relaid(&self, warm: &[(u16, Option<usize>)]) -> Vec<(u16, Option<usize>)> {
         warm.iter().copied().filter(|&(n, p)| self.warm_job(n, p).map_or(false, |j| !self.jobs[j].stood)).collect()
     }

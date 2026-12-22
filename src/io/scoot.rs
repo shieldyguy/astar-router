@@ -17,11 +17,11 @@
 //! text, and the tracks to lay again as guides. `cli::scoot_command` routes them, with a longer lead
 //! where the short one leaves no way, and writes nothing when none does.
 
-use super::num::{arc_pts, mm};
+use super::num::{arc_pts, centre3, mm};
 use super::scene::Read;
 use super::sexpr::{Edits, Id};
 use super::write::num;
-use crate::geom::{hypot, seg_dist2};
+use crate::geom::{hypot, seg_dist2, Shape};
 use crate::route::Guide;
 use crate::scene::PathPiece;
 use crate::Scene;
@@ -121,6 +121,77 @@ fn line(p: &Pc) -> Vec<Pt> {
         Some(m) => arc_pts(p.a, m, p.b, 0.002),
         None => vec![p.a, p.b],
     }
+}
+
+/// An arc piece as it stands between two places on it: its circle, the angle it starts at and the
+/// angle it turns through (signed), its ends.
+struct Curve {
+    c: Pt,
+    r: f64,
+    a0: f64,
+    sweep: f64,
+    e: (Pt, Pt),
+}
+
+impl Curve {
+    /// Arc piece `p` between `e`: None for a straight piece and for an arc drawn flat.
+    fn of(p: &Pc, e: (Pt, Pt)) -> Option<Curve> {
+        let m = p.mid?;
+        let c = centre3(p.a, m, p.b)?;
+        let ang = |q: Pt| (q.1 - c.1).atan2(q.0 - c.0);
+        let tau = std::f64::consts::TAU;
+        // the way round the piece was drawn: the one that passes its middle point
+        let ccw = (ang(m) - ang(p.a)).rem_euclid(tau) <= (ang(p.b) - ang(p.a)).rem_euclid(tau);
+        let turn = (ang(e.1) - ang(e.0)).rem_euclid(tau);
+        Some(Curve { c, r: near(c, p.a), a0: ang(e.0), sweep: if ccw || turn == 0.0 { turn } else { turn - tau }, e })
+    }
+
+    fn len(&self) -> f64 {
+        self.r * self.sweep.abs()
+    }
+
+    /// How far along it `q` is (0 its start, 1 its end), by its angle; past an end, that end.
+    fn t_of(&self, q: Pt) -> f64 {
+        let tau = std::f64::consts::TAU;
+        let all = self.sweep.abs();
+        let turn = (self.sweep.signum() * ((q.1 - self.c.1).atan2(q.0 - self.c.0) - self.a0)).rem_euclid(tau);
+        if turn <= all {
+            if all > 0.0 {
+                turn / all
+            } else {
+                0.0
+            }
+        } else if turn - all < tau - turn {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// The place on it `t` of the way along.
+    fn at(&self, t: f64) -> Pt {
+        if t <= 0.0 {
+            return self.e.0;
+        }
+        if t >= 1.0 {
+            return self.e.1;
+        }
+        let a = self.a0 + self.sweep * t;
+        (self.c.0 + self.r * a.cos(), self.c.1 + self.r * a.sin())
+    }
+}
+
+/// The middle point of arc piece `p` cut to run between `e`, two places on it: None for a straight
+/// piece, and for an arc that is whole.
+fn arc_mid(p: &Pc, e: (Pt, Pt)) -> Option<Pt> {
+    p.mid?;
+    if near(e.0, p.a) < EPS && near(e.1, p.b) < EPS {
+        return None;
+    }
+    Some(match Curve::of(p, e) {
+        Some(c) => c.at(0.5),
+        None => ((e.0 .0 + e.1 .0) / 2.0, (e.0 .1 + e.1 .1) / 2.0),
+    })
 }
 
 fn poly_len(pts: &[Pt]) -> f64 {
@@ -298,9 +369,10 @@ impl<'a> Work<'a> {
         let mut cuts: Vec<(usize, Pt)> = Vec::new();
         let mine: Vec<usize> = (0..self.pcs.len()).filter(|&i| nets.contains(&self.pcs[i].net)).collect();
         let fixed = |i: usize| self.rd.board.locked(self.pcs[i].id) || (in_tap(self.pcs[i].a) && in_tap(self.pcs[i].b));
-        let pts = |i: usize, e: (Pt, Pt)| match self.pcs[i].mid {
-            Some(_) => line(&self.pcs[i]),
-            None => vec![e.0, e.1],
+        let pts = |i: usize, e: (Pt, Pt)| match (arc_mid(&self.pcs[i], e), self.pcs[i].mid) {
+            (Some(m), _) => arc_pts(e.0, m, e.1, 0.002),
+            (None, Some(_)) => line(&self.pcs[i]),
+            (None, None) => vec![e.0, e.1],
         };
         let t_of = |e: (Pt, Pt), q: Pt| {
             let (dx, dy) = (e.1 .0 - e.0 .0, e.1 .1 - e.0 .1);
@@ -323,6 +395,9 @@ impl<'a> Work<'a> {
                 // piece it is (None: a pad, a via, a pour)
                 let mut ts: Vec<(f64, Option<usize>)> = Vec::new();
                 let my = pts(i, e);
+                let curve = Curve::of(p, e);
+                let along = |q: Pt| curve.as_ref().map_or_else(|| t_of(e, q), |c| c.t_of(q));
+                let spot = |t: f64| curve.as_ref().map_or_else(|| at(e, t), |c| c.at(t));
                 for q in 0..sc.pads.len() {
                     let pad = &sc.pads[q];
                     if pad.net == 0 || self.pad_net(q) != p.net || !self.pad_on(q, p.layer) || !my.windows(2).any(|s| within(pad.shape.dist_seg(s[0], s[1]), 0.0)) {
@@ -333,11 +408,9 @@ impl<'a> Work<'a> {
                             ts.push((t, None));
                         }
                     }
-                    // (and along a straight piece: the first and the last place of it in the pad)
-                    if p.mid.is_none() {
-                        let inside: Vec<f64> = (0..=400).map(|k| k as f64 / 400.0).filter(|&t| within(pad.shape.dist(at(e, t).0, at(e, t).1), 0.0)).collect();
-                        ts.extend(inside.first().into_iter().chain(inside.last()).map(|t| (*t, None)));
-                    }
+                    // (and along the piece: the first and the last place of it in the pad)
+                    let inside: Vec<f64> = (0..=400).map(|k| k as f64 / 400.0).filter(|&t| within(pad.shape.dist(spot(t).0, spot(t).1), 0.0)).collect();
+                    ts.extend(inside.first().into_iter().chain(inside.last()).map(|t| (*t, None)));
                 }
                 for (vi, v) in self.vias.iter().enumerate() {
                     if via_on[vi] && v.net == p.net && v.lo <= p.layer && p.layer <= v.hi && within(dist_line(v.at, &my), v.size / 2.0) {
@@ -346,9 +419,7 @@ impl<'a> Work<'a> {
                                 ts.push((t, None));
                             }
                         }
-                        if p.mid.is_none() {
-                            ts.push((t_of(e, v.at), None));
-                        }
+                        ts.push((along(v.at), None));
                     }
                 }
                 for &j in &mine {
@@ -366,23 +437,23 @@ impl<'a> Work<'a> {
                             ts.push((t, Some(j)));
                         }
                     }
-                    if p.mid.is_some() {
-                        continue;
-                    }
                     // an end of theirs on this piece's copper, and where the two middle lines cross
                     for c in [f.0, f.1] {
                         if dist_line(c, &my) < p.w / 2.0 + if q.mid.is_some() { 0.0 } else { q.w / 2.0 } - EPS {
-                            ts.push((t_of(e, c), Some(j)));
+                            ts.push((along(c), Some(j)));
                         }
                     }
-                    for b in theirs.windows(2) {
-                        let (rx, ry, qx, qy) = (e.1 .0 - e.0 .0, e.1 .1 - e.0 .1, b[1].0 - b[0].0, b[1].1 - b[0].1);
-                        let den = rx * qy - ry * qx;
-                        if den.abs() > 1e-12 {
-                            let u = ((b[0].0 - e.0 .0) * qy - (b[0].1 - e.0 .1) * qx) / den;
-                            let v = ((b[0].0 - e.0 .0) * ry - (b[0].1 - e.0 .1) * rx) / den;
-                            if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) {
-                                ts.push((u, Some(j)));
+                    for a in my.windows(2) {
+                        for b in theirs.windows(2) {
+                            let (rx, ry, qx, qy) = (a[1].0 - a[0].0, a[1].1 - a[0].1, b[1].0 - b[0].0, b[1].1 - b[0].1);
+                            let den = rx * qy - ry * qx;
+                            if den.abs() > 1e-12 {
+                                let u = ((b[0].0 - a[0].0) * qy - (b[0].1 - a[0].1) * qx) / den;
+                                let v = ((b[0].0 - a[0].0) * ry - (b[0].1 - a[0].1) * rx) / den;
+                                if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) {
+                                    // (a straight piece is its one line: how far along that is how far along it)
+                                    ts.push((if curve.is_some() { along((a[0].0 + rx * u, a[0].1 + ry * u)) } else { u }, Some(j)));
+                                }
                             }
                         }
                     }
@@ -444,11 +515,21 @@ impl<'a> Work<'a> {
                     }
                     let h = d.map(|d| d < acc - EPS);
                     if h == [true, true] {
-                        let to = |c: Pt| [f.0, f.1].iter().chain(cuts.iter().filter(|x| x.0 == j).map(|x| &x.1)).map(|x| near(*x, c)).fold(f64::MAX, f64::min);
+                        // (in whole nanometres, as KiCad counts it: a tie is the far end's)
+                        let nm = |p: Pt| ((p.0 * 1e6).round(), (p.1 * 1e6).round());
+                        let to = |c: Pt| [f.0, f.1].iter().chain(cuts.iter().filter(|x| x.0 == j).map(|x| &x.1)).map(|x| (nm(*x).0 - nm(c).0).hypot(nm(*x).1 - nm(c).1).trunc()).fold(f64::MAX, f64::min);
                         let k = usize::from(to(e.0) >= to(e.1));
                         (st.0[k], st.1) = (st.0[k] + 1, [true, true]);
                         both.push(j);
                     } else {
+                        // (a track that is joined to the piece further back holds no end of it by its
+                        // width: what is past the joint carries nothing. One that ends there does)
+                        if let Some(k) = h.iter().position(|x| *x) {
+                            let butt = near(ends[k], f.0).min(near(ends[k], f.1)) < 1e-3;
+                            if !butt && ts.iter().any(|&(t, who)| who == Some(j) && !here(t, k as f64)) {
+                                continue;
+                            }
+                        }
                         one(h, &mut st);
                     }
                 }
@@ -475,10 +556,24 @@ impl<'a> Work<'a> {
                     if let Some(j) = on {
                         cuts.push((j, ends[k]));
                         changed = true;
-                    } else if both.iter().all(|&j| now[j].map_or(false, |f| [f.0, f.1].iter().chain(cuts.iter().filter(|x| x.0 == j).map(|x| &x.1)).any(|c| near(*c, ends[1 - k]) < 1e-3))) {
-                        // a spur back onto what it came from, all of which meets at its other end: it joins nothing
-                        now[i] = None;
-                        changed = true;
+                    } else {
+                        // a spur back onto what it came from: all of that is joined without it, each
+                        // piece meeting at the spur's other end or, end to end, another that does (a
+                        // corner's lead-in, shorter than a track's reach, is on the straight piece
+                        // past its arc too). It joins nothing
+                        let meets = |j: usize, c: Pt| now[j].map_or(false, |f| [f.0, f.1].iter().chain(cuts.iter().filter(|x| x.0 == j).map(|x| &x.1)).any(|x| near(*x, c) < 1e-3));
+                        let mut held: Vec<usize> = both.iter().copied().filter(|&j| meets(j, ends[1 - k])).collect();
+                        while let Some(j) = both.iter().copied().find(|j| !held.contains(j) && held.iter().any(|&o| now[o].map_or(false, |f| meets(*j, f.0) || meets(*j, f.1)))) {
+                            held.push(j);
+                        }
+                        if held.len() == both.len() {
+                            now[i] = None;
+                            changed = true;
+                        } else {
+                            // (a track of those is joined to it on the way: the end goes back to
+                            // there, as an end on nothing does)
+                            bare[k] = true;
+                        }
                     }
                 }
                 if now[i].is_none() {
@@ -491,11 +586,12 @@ impl<'a> Work<'a> {
                     continue;
                 }
                 let (lo, hi) = (ts.iter().cloned().fold(f64::MAX, f64::min), ts.iter().cloned().fold(f64::MIN, f64::max));
-                let keep = if p.mid.is_some() || ts.is_empty() {
+                let keep = if ts.is_empty() {
                     None
                 } else {
                     let (t0, t1) = (if la { lo } else { 0.0 }, if lb { hi } else { 1.0 });
-                    (near(at(e, t0), at(e, t1)) > p.w / 2.0).then(|| (at(e, t0), at(e, t1)))
+                    let long = curve.as_ref().map_or_else(|| near(at(e, t0), at(e, t1)), |c| (t1 - t0) * c.len());
+                    (long > p.w / 2.0).then(|| (spot(t0), spot(t1)))
                 };
                 if let Some(found) = list.as_mut() {
                     for (l, f) in [(la, e.0), (lb, e.1)] {
@@ -1214,11 +1310,76 @@ pub fn lift_window(rd: &Read, sc: &Scene, windows: &[(Pt, f64)]) -> Result<Lifte
 
 /// As `lift_window`, with the copper of the nets named in `spare` left where it lies.
 pub fn lift_window_sparing(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: &[String]) -> Result<Lifted, String> {
+    let all: Vec<Window> = windows.iter().map(|&(c, r)| (c, r, u32::MAX, None, None)).collect();
+    lift(rd, sc, &all, spare, None)
+}
+
+/// A place a lift reaches round, the layers it reaches on (a bit a layer, the top the first: a track
+/// on another layer stays, and a via whose span holds none of them), and a net whose copper it leaves
+/// there (a pad's own). With a shape (a pad as it stood) the reach is from that shape in place of the
+/// point, and only track comes up: what stood on the pad, by its middle line. A via there stays.
+pub type Window = (Pt, f64, u32, Option<String>, Option<Shape>);
+
+/// Where along a-b (0 to 1) the line is no further than `r` from a shape: looked for by steps much
+/// shorter than a track is wide, each edge found between two steps.
+fn in_shape(a: Pt, b: Pt, shape: &Shape, r: f64) -> Vec<(f64, f64)> {
+    let n = ((near(a, b) / 0.02).ceil() as usize).max(1);
+    let inside = |t: f64| shape.dist(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t) <= r;
+    let edge = |mut lo: f64, mut hi: f64| {
+        let at_lo = inside(lo);
+        for _ in 0..30 {
+            let m = (lo + hi) / 2.0;
+            if inside(m) == at_lo {
+                lo = m;
+            } else {
+                hi = m;
+            }
+        }
+        (lo + hi) / 2.0
+    };
+    let mut out = Vec::new();
+    let mut from: Option<f64> = inside(0.0).then_some(0.0);
+    for k in 1..=n {
+        let (t0, t1) = ((k - 1) as f64 / n as f64, k as f64 / n as f64);
+        match (from, inside(t1)) {
+            (None, true) => from = Some(edge(t0, t1)),
+            (Some(f), false) => {
+                out.push((f, edge(t0, t1)));
+                from = None;
+            }
+            _ => {}
+        }
+    }
+    out.extend(from.map(|f| (f, 1.0)));
+    out
+}
+
+/// The layers a pad has copper on, as a `Window`'s.
+pub fn pad_mask(sc: &Scene, p: usize) -> u32 {
+    let nl = sc.layers.len();
+    if sc.pads[p].tht {
+        (1u32 << nl) - 1
+    } else if sc.pads[p].back {
+        1 << (nl - 1)
+    } else {
+        1
+    }
+}
+
+/// As `lift_window_sparing`, each place reaching only on its own layers: what a pad on one side of
+/// the board is too near.
+pub fn lift_at(rd: &Read, sc: &Scene, windows: &[Window], spare: &[String]) -> Result<Lifted, String> {
     lift(rd, sc, windows, spare, None)
 }
 
 /// Named copper of a net: its pieces of track, each by its two ends, and its vias, each by its middle.
 pub type Named = (String, Vec<(Pt, Pt)>, Vec<Pt>);
+
+/// As `lift_at`, of the named pieces of track only: each comes up where it is within a place's reach,
+/// and no other copper does.
+pub fn lift_at_named(rd: &Read, sc: &Scene, windows: &[Window], named: &[Named]) -> Result<Lifted, String> {
+    lift(rd, sc, windows, &[], Some(named))
+}
 
 /// The taps' keep-outs ("tap REF.NUM ..."), each as its box and its pin's net: the run in one is that
 /// net's, and a lift leaves it on the board.
@@ -1235,10 +1396,10 @@ pub fn in_tap(taps: &[((f64, f64, f64, f64), Option<String>)], p: Pt, net: &str)
 /// The named pieces of track and vias lifted whole, and nothing else (what `lift_window` never lifts
 /// stays here too).
 pub fn lift_named(rd: &Read, sc: &Scene, named: &[Named]) -> Result<Lifted, String> {
-    lift(rd, sc, &[((0.0, 0.0), 1e9)], &[], Some(named))
+    lift(rd, sc, &[((0.0, 0.0), 1e9, u32::MAX, None, None)], &[], Some(named))
 }
 
-fn lift(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: &[String], only: Option<&[Named]>) -> Result<Lifted, String> {
+fn lift(rd: &Read, sc: &Scene, windows: &[Window], spare: &[String], only: Option<&[Named]>) -> Result<Lifted, String> {
     let same = |p: Pt, q: Pt| near(p, q) < 1e-6;
     let named_pc = |net: &str, a: Pt, b: Pt| only.map_or(true, |o| o.iter().any(|(n, segs, _)| n == net && segs.iter().any(|&(c, d)| (same(a, c) && same(b, d)) || (same(a, d) && same(b, c)))));
     let named_via = |net: &str, at: Pt| only.map_or(true, |o| o.iter().any(|(n, _, vias)| n == net && vias.iter().any(|&c| same(at, c))));
@@ -1255,7 +1416,7 @@ fn lift(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: &[String], only: Op
         let layer = sc.layers[pc.layer].clone();
         if pc.mid.is_some() {
             let pts = line(pc);
-            if windows.iter().any(|(c, r)| dist_line(*c, &pts) < *r) {
+            if windows.iter().any(|(c, r, m, own, shape)| m >> pc.layer & 1 == 1 && own.as_deref() != Some(pc.net.as_str()) && shape.as_ref().map_or_else(|| dist_line(*c, &pts) < *r, |s| pts.windows(2).any(|q| s.dist_seg(q[0], q[1]) <= *r))) {
                 all.push(Bit { src: pi, a: pc.a, b: pc.b, mid: pc.mid, fate: Fate::Lift, via: None });
                 out.tracks += 1;
                 if !out.nets.contains(&pc.net) {
@@ -1271,7 +1432,11 @@ fn lift(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: &[String], only: Op
             continue;
         }
         let mut inside: Vec<(f64, f64)> = Vec::new();
-        for (c, r) in windows {
+        for (c, r, _, _, shape) in windows.iter().filter(|w| w.2 >> pc.layer & 1 == 1 && w.3.as_deref() != Some(pc.net.as_str())) {
+            if let Some(s) = shape {
+                inside.extend(in_shape(pc.a, pc.b, s, *r));
+                continue;
+            }
             // |a + t (b - a) - c| = r
             let (fx, fy) = (pc.a.0 - c.0, pc.a.1 - c.1);
             let (qa, qb, qc) = (len * len, 2.0 * (fx * dx + fy * dy), fx * fx + fy * fy - r * r);
@@ -1323,11 +1488,116 @@ fn lift(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: &[String], only: Op
         }
     }
     let mut edits = Edits::new();
-    for v in w.vias.iter().filter(|v| !in_tap(v.at, &v.net) && !w.in_own_pad(v) && !spare.contains(&v.net) && named_via(&v.net, v.at) && windows.iter().any(|(c, r)| near(v.at, *c) < r + v.size / 2.0)) {
+    for v in w.vias.iter().filter(|v| !in_tap(v.at, &v.net) && !w.in_own_pad(v) && !spare.contains(&v.net) && named_via(&v.net, v.at) && windows.iter().any(|(c, r, m, own, shape)| shape.is_none() && own.as_deref() != Some(v.net.as_str()) && (v.lo..=v.hi).any(|l| m >> l & 1 == 1) && near(v.at, *c) < r + v.size / 2.0)) {
         edits.remove(d, v.id);
         out.vias += 1;
         if !out.nets.contains(&v.net) {
             out.nets.push(v.net.clone());
+        }
+    }
+    w.write(&all, &[], (0.0, 0.0), &mut edits, &mut Vec::new());
+    out.text = edits.apply(d)?;
+    Ok(out)
+}
+
+/// What stands of a net's copper: its straight pieces (layer, width, the two ends), its arcs (the two
+/// ends) and its vias (the middle).
+pub struct Stands {
+    pub net: String,
+    pub lines: Vec<(usize, f64, Pt, Pt)>,
+    pub arcs: Vec<(Pt, Pt)>,
+    pub vias: Vec<Pt>,
+}
+
+/// Of each net named, only what stands is left on the board. A straight piece keeps the stretches of it
+/// that stand (each given piece that lies on it, same layer and width) and loses the rest; an arc or a
+/// via stays where one stands with the same ends or middle, and goes otherwise. A piece that stands
+/// whole is not touched. Nothing else on the board changes.
+pub fn lift_but(rd: &Read, sc: &Scene, stands: &[Stands]) -> Result<Lifted, String> {
+    let same = |p: Pt, q: Pt| near(p, q) < 1e-6;
+    let w = Work::new(rd, sc);
+    let d = &rd.board.doc;
+    let mut out = Lifted { text: String::new(), nets: Vec::new(), tracks: 0, vias: 0, stumps: Vec::new() };
+    let mut all: Vec<Bit> = Vec::new();
+    for (pi, pc) in w.pcs.iter().enumerate() {
+        let Some(st) = stands.iter().find(|s| s.net == pc.net) else { continue };
+        let mut gone = false;
+        if pc.mid.is_some() {
+            if !st.arcs.iter().any(|&(a, b)| (same(a, pc.a) && same(b, pc.b)) || (same(a, pc.b) && same(b, pc.a))) {
+                all.push(Bit { src: pi, a: pc.a, b: pc.b, mid: pc.mid, fate: Fate::Lift, via: None });
+                gone = true;
+            }
+        } else {
+            let (dx, dy) = (pc.b.0 - pc.a.0, pc.b.1 - pc.a.1);
+            let len = hypot(dx, dy);
+            if len < EPS {
+                continue;
+            }
+            // the stretches of it that stand: where along it (0 to 1) each begins and ends, and the places
+            let along = |p: Pt| ((p.0 - pc.a.0) * dx + (p.1 - pc.a.1) * dy) / (len * len);
+            let off = |p: Pt| ((p.0 - pc.a.0) * dy - (p.1 - pc.a.1) * dx).abs() / len;
+            let tol = 2e-6 / len;
+            let mut kept: Vec<(f64, f64, Pt, Pt)> = Vec::new();
+            for &(_, _, a, b) in st.lines.iter().filter(|x| x.0 == pc.layer && (x.1 - pc.w).abs() < 1e-9) {
+                if off(a) > 2e-6 || off(b) > 2e-6 {
+                    continue;
+                }
+                let (a, b) = if along(a) <= along(b) { (a, b) } else { (b, a) };
+                let (t0, t1) = (along(a), along(b));
+                if t0 < -tol || t1 > 1.0 + tol || t1 - t0 < tol {
+                    continue;
+                }
+                kept.push((t0, t1, if t0 <= tol { pc.a } else { a }, if t1 >= 1.0 - tol { pc.b } else { b }));
+            }
+            kept.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap());
+            let mut spans: Vec<(f64, f64, Pt, Pt)> = Vec::new();
+            for k in kept {
+                match spans.last_mut() {
+                    Some(l) if k.0 <= l.1 + tol => {
+                        if k.1 > l.1 {
+                            (l.1, l.3) = (k.1, k.3);
+                        }
+                    }
+                    _ => spans.push(k),
+                }
+            }
+            if spans.len() == 1 && spans[0].0 <= tol && spans[0].1 >= 1.0 - tol {
+                continue;
+            }
+            let mut from = pc.a;
+            let mut t = 0.0;
+            for (t0, t1, a, b) in spans {
+                if t0 > t + tol {
+                    all.push(Bit { src: pi, a: from, b: a, mid: None, fate: Fate::Lift, via: None });
+                    out.stumps.push((pc.net.clone(), a.0, a.1, sc.layers[pc.layer].clone()));
+                }
+                all.push(Bit { src: pi, a, b, mid: None, fate: Fate::Keep, via: None });
+                (from, t) = (b, t1);
+            }
+            if t < 1.0 - tol {
+                all.push(Bit { src: pi, a: from, b: pc.b, mid: None, fate: Fate::Lift, via: None });
+                if t > tol {
+                    out.stumps.push((pc.net.clone(), from.0, from.1, sc.layers[pc.layer].clone()));
+                }
+            }
+            gone = true;
+        }
+        if gone {
+            out.tracks += 1;
+            if !out.nets.contains(&pc.net) {
+                out.nets.push(pc.net.clone());
+            }
+        }
+    }
+    let mut edits = Edits::new();
+    for v in &w.vias {
+        let Some(st) = stands.iter().find(|s| s.net == v.net) else { continue };
+        if !st.vias.iter().any(|&c| same(v.at, c)) {
+            edits.remove(d, v.id);
+            out.vias += 1;
+            if !out.nets.contains(&v.net) {
+                out.nets.push(v.net.clone());
+            }
         }
     }
     w.write(&all, &[], (0.0, 0.0), &mut edits, &mut Vec::new());
@@ -1345,7 +1615,7 @@ pub struct Trimmed {
     pub split: usize,
 }
 
-/// The ends of the named nets that KiCad would call dangling, as the board is: (net, x, y, layer), and
+/// The ends of the named nets that `trim_tails` would take, as the board is: (net, x, y, layer), and
 /// a via with copper on one layer only as (net, x, y, "*"). Taken before a lift, it is what
 /// `trim_tails` spares.
 pub fn loose_ends(rd: &Read, sc: &Scene, nets: &[String]) -> Vec<(String, f64, f64, String)> {
@@ -1358,11 +1628,16 @@ pub fn loose_ends(rd: &Read, sc: &Scene, nets: &[String]) -> Vec<(String, f64, f
 /// The tails a lift left taken off, once the board is routed again, by KiCad's own count of a dangling
 /// end (its DRC's TestTrackEndpointDangling): each thing joined to a track counts for the end of it
 /// that it is on, within half the track's width; a track that is on both ends counts only for the end
-/// its own nearer end is at; a pad, a via or a pour on both ends holds the track. An end with nothing
-/// on it is taken back to the nearest thing along the track that it does stand on: a straight piece is
-/// cut there, an arc goes whole. An end that is only on tracks counted for the other end is on the
-/// middle of a track, which is made two there so the end is on an end; or it is a spur back onto what
-/// it came from, which goes where all of that meets at its other end. What this leaves loose is
+/// its own nearer end is at (in whole nanometres, and a tie is the far end's); a pad, a via or a pour
+/// on both ends holds the track. One end more is
+/// loose, that KiCad lets stand: where a track is on the end by its width alone and is joined to the
+/// piece further back, what is past that joint carries nothing (a track that ends at the end holds
+/// it). An end with nothing on it is taken back to the nearest thing along the track that it does
+/// stand on: the piece is cut there, a straight one and an arc alike. An end that is only on tracks
+/// counted for the other end is on the middle of a track, which is made two there so the end is on an
+/// end; or it is a spur back onto what it came from, which goes where all of that is joined without
+/// it (each piece meets the spur's other end, or meets end to end one that does); or one of those
+/// tracks is joined to it on the way, and it is taken back to there. What this leaves loose is
 /// trimmed the same way, until nothing is. A via left with copper on one layer only, no pad and no
 /// pour of its net on it, goes too where the tracks on it end at its middle. Never taken: an end or a
 /// via at a place in `spare` (the board's `loose_ends` before the lift: what dangled there before
@@ -1392,7 +1667,7 @@ pub fn trim_tails(rd: &Read, sc: &Scene, nets: &[String], spare: &[(String, f64,
         let mut ends = vec![k.0];
         ends.extend(cuts.iter().map(|t| (k.0 .0 + (k.1 .0 - k.0 .0) * t, k.0 .1 + (k.1 .1 - k.0 .1) * t)));
         ends.push(k.1);
-        let items: Vec<String> = ends.windows(2).enumerate().map(|(n, e)| w.item(p, e[0], e[1], None, n)).collect();
+        let items: Vec<String> = ends.windows(2).enumerate().map(|(n, e)| w.item(p, e[0], e[1], arc_mid(p, (e[0], e[1])), n)).collect();
         edits.replace(d, p.id, items.join(&format!("\n{}", w.indent(p.id))));
         out.tracks += usize::from(!whole);
         out.split += cuts.len();

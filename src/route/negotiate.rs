@@ -87,7 +87,7 @@ impl Router {
         // that cares where it runs, and what comes after stands clear of it)
         let duo = |r: &Router, j: usize| !pair(r, j) && r.duos.iter().any(|d| !d.off && (d.p == r.jobs[j].net || d.n == r.jobs[j].net));
         let order: Vec<usize> = (0..n).filter(|&j| pair(self, j)).chain((0..n).filter(|&j| duo(self, j))).chain((0..n).filter(|&j| !pair(self, j) && !duo(self, j))).collect();
-        self.pair_first = self.jobs.iter().any(|j| j.stood);
+        self.pair_first = self.jobs.iter().any(|j| j.stood || j.rest.is_some());
         for j in order {
             if self.out_of_time() {
                 break;
@@ -197,7 +197,8 @@ impl Router {
                 } else {
                     self.stats.rips += 1;
                 }
-                for v in self.lift(j) {
+                // (a job that stands on the board's own copper gives way by its stretch: `tear`)
+                for v in self.give(j) {
                     if v != j && !bad[k..].contains(&v) {
                         bad.push(v);
                     }
@@ -221,7 +222,7 @@ impl Router {
                 break;
             }
             bad.sort_by_key(|&j| self.jobs[j].nodes);
-            let mut again = self.lift(bad[0]);
+            let mut again = self.give(bad[0]);
             again.sort();
             for v in again {
                 self.route_job(v);
@@ -266,10 +267,14 @@ impl Router {
     pub fn lock_job(&mut self, j: usize) {
         self.jobs[j].locked = true;
         self.f.set_locked(&self.jobs[j].objs, true);
+        if let Some(r) = &self.jobs[j].rest {
+            self.f.set_locked(&r.objs, true);
+        }
     }
 
     /// Lift a job's copper, and with it every finished job whose track ends on it. Returns every job
-    /// lifted. A locked job is refused: it is not lifted, nor is anything lifted on its account.
+    /// lifted. A locked job is refused: it is not lifted, nor is anything lifted on its account. What
+    /// stands of the board's own copper of its net comes up with it (`tear`).
     pub(crate) fn lift(&mut self, j: usize) -> Vec<usize> {
         let tl = Instant::now();
         let mut all: Vec<usize> = Vec::new();
@@ -279,6 +284,7 @@ impl Router {
                 continue;
             }
             all.push(j);
+            self.drop_rest(j);
             let net = self.jobs[j].net as usize;
             let objs = std::mem::take(&mut self.jobs[j].objs);
             self.f.remove_objs(&objs);

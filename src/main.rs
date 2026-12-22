@@ -44,10 +44,18 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
        astar move IN.kicad_pcb -o OUT.kicad_pcb --again NET|REF.NUM[,...] [astar route's flags]
                                                                parts moved on a routed board, several as one: the first to X,Y at
                                                                ROT with the others keeping their places against it, or all slid by
-                                                               DX,DY and turned DEG about X,Y (the middle of their places). The
-                                                               copper within --reach mm (2) of their pads, where they were and where
-                                                               they are, is lifted and those nets laid again; the rest is not
-                                                               touched. A pad left open or standing too near: OUT is not written,
+                                                               DX,DY and turned DEG about X,Y (the middle of their places). What
+                                                               comes up is the least that closes. First only the copper at the
+                                                               moved pads: of a pad's own net the track that stood on the pad and
+                                                               the track it now stands on or touches, of any other net what the
+                                                               pad now stands on or nearer than the clearance. Each net cut is
+                                                               joined again where it was cut, a moved pad from its middle, and a net
+                                                               that stands gives way only along the stretch a net is laid through.
+                                                               Where that leaves a pad open, the nets the move unsettles come up
+                                                               whole, and the move says so. --reach MM cuts a circle of that
+                                                               radius about each moved pad, where it was and where it is, in place
+                                                               of the pad's own shape. The rest of the board is not touched. A pad
+                                                               left open or standing too near: OUT is not written,
                                                                exit 1. Said, and OUT written all the same: a net with more loops
                                                                than it came with, track laid on track of its own net, a via with
                                                                no track and no pad of its net on it, a moved part's courtyard
@@ -272,7 +280,7 @@ fn free_flags(args: &[String]) -> (astar::io::free::Ask, Vec<String>) {
 
 /// `astar move`: its own flags; what is left is `astar route`'s.
 fn move_flags(args: &[String]) -> (astar::io::free::Ask, Vec<String>) {
-    const HOW: &str = "astar move takes --part REF[,REF ...] and --to X,Y[,ROT] (the first part there, at that angle; the others keep their places against it) or --by DX,DY and --turn DEG [--about X,Y] (slid, and turned about that point or the middle of the parts), --reach MM (how far round the moved pads copper is lifted, 2), and --laid-first (the nets the move is for laid first through standing copper, kept only where the board is no worse), and --again NET|REF.NUM[,...] (connections laid again with the rest standing: a net whole, or one pad's own copper; with no --part nothing moves); mm and degrees as the board file has them";
+    const HOW: &str = "astar move takes --part REF[,REF ...] and --to X,Y[,ROT] (the first part there, at that angle; the others keep their places against it) or --by DX,DY and --turn DEG [--about X,Y] (slid, and turned about that point or the middle of the parts), --reach MM (a circle of that radius about each moved pad, where it was and where it is, cut in place of the pad's own shape), and --laid-first (the nets the move is for laid first through standing copper, kept only where the board is no worse), and --again NET|REF.NUM[,...] (connections laid again with the rest standing: a net whole, or one pad's own copper; with no --part nothing moves); mm and degrees as the board file has them";
     let nums = |v: Option<&String>| -> Vec<f64> { v.map_or(Vec::new(), |s| s.split(',').map(|t| t.parse::<f64>().unwrap_or(f64::NAN)).collect()) };
     let mut ask = astar::io::free::Ask::default();
     let mut rest: Vec<String> = Vec::new();

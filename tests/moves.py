@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""A set of moves on one routed board, one line a move: does it close, by legs or by whole nets, in
-how many rounds and seconds, with how much copper; and is the board it wrote whole (a move by nothing
+"""A set of moves on one routed board, one line a move: does it close, with which lift (the least,
+legs, whole nets), in how many rounds and seconds, with how much copper; and is the board it wrote whole (a move by nothing
 on it exits 0: the move itself reads what it writes and refuses a parted net, and this reads it again).
 
     tests/moves.py BOARD.kicad_pcb MOVES.txt OUTDIR [--flags FILE] [--base OLD.tsv] [TAG ...]
@@ -41,7 +41,7 @@ def main():
         open(os.path.join(out, tag + '.log'), 'w').write(log)
         m = re.search(r'these (\d+) nets together: ([\d.]+) mm and (\d+) via\(s\) before, ([\d.]+) mm and (\d+) after', log)
         rd = re.search(r'in (\d+) round', log)
-        way = 'whole' if 'routed again with every net whole' in log else 'legs'
+        way = 'whole' if 'routed again with every net whole' in log else 'legs' if 'routed again with the nets it unsettles lifted whole' in log else 'least'
         whole = '-'
         if r.returncode == 0:
             back = os.path.join(out, tag + '.back.kicad_pcb')

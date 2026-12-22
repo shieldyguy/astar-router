@@ -224,6 +224,7 @@ impl Scene {
             warm: Vec::new(),
             seeded: Vec::new(),
             again: Vec::new(),
+            tear: false,
         })
     }
 }

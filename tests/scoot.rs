@@ -393,3 +393,312 @@ fn a_move_of_nothing_writes_the_board_back_as_it_was() {
     assert!(std::fs::read(&board).unwrap() == std::fs::read(&out).unwrap(), "the board written differs from the board read\n{}", said);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A board drawn for one test, where the case is the copper itself and no route makes it: 14 x 10 mm,
+/// two layers, R1.1 at 2,5 and R2.1 at 12,5 on the front, both of net N, and the copper given (`seg`,
+/// `arc`, `via_at`).
+fn drawn(name: &str, copper: &[String]) -> (PathBuf, String) {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-{}-{}", name, std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let id = |n: usize| format!("00000000-0000-4000-8000-{:012}", n);
+    let part = |r: &str, x: f64, n: usize| {
+        format!(
+            "\t(footprint \"t:pad\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"{}\")\n\t\t(at {} 5)\n\t\t(property \"Reference\" \"{}\"\n\t\t\t(at 0 -2 0)\n\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"{}\")\n\t\t)\n\t\t(pad \"1\" smd rect\n\t\t\t(at 0 0)\n\t\t\t(size 0.8 0.8)\n\t\t\t(layers \"F.Cu\")\n\t\t\t(net \"N\")\n\t\t\t(uuid \"{}\")\n\t\t)\n\t)\n",
+            id(n),
+            x,
+            r,
+            id(n + 1),
+            id(n + 2)
+        )
+    };
+    let mut text = String::from("(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n\t(generator_version \"10.0\")\n\t(general\n\t\t(thickness 1.6)\n\t\t(legacy_teardrops no)\n\t)\n\t(paper \"A4\")\n\t(layers\n\t\t(0 \"F.Cu\" signal)\n\t\t(2 \"B.Cu\" signal)\n\t\t(25 \"Edge.Cuts\" user)\n\t)\n");
+    text += &part("R1", 2.0, 10);
+    text += &part("R2", 12.0, 20);
+    let c = [(0.0, 0.0), (14.0, 0.0), (14.0, 10.0), (0.0, 10.0)];
+    for k in 0..4 {
+        text += &format!("\t(gr_line\n\t\t(start {} {})\n\t\t(end {} {})\n\t\t(stroke\n\t\t\t(width 0.1)\n\t\t\t(type default)\n\t\t)\n\t\t(layer \"Edge.Cuts\")\n\t\t(uuid \"{}\")\n\t)\n", c[k].0, c[k].1, c[(k + 1) % 4].0, c[(k + 1) % 4].1, id(30 + k));
+    }
+    for (k, item) in copper.iter().enumerate() {
+        text += &item.replace("UUID", &id(100 + k));
+    }
+    text += ")\n";
+    let board = dir.join("drawn.kicad_pcb");
+    std::fs::write(&board, text).unwrap();
+    (dir, board.to_str().unwrap().to_string())
+}
+
+fn seg(a: (f64, f64), b: (f64, f64), layer: &str) -> String {
+    format!("\t(segment\n\t\t(start {} {})\n\t\t(end {} {})\n\t\t(width 0.2)\n\t\t(layer \"{}\")\n\t\t(net \"N\")\n\t\t(uuid \"UUID\")\n\t)\n", a.0, a.1, b.0, b.1, layer)
+}
+
+fn arc(a: (f64, f64), m: (f64, f64), b: (f64, f64)) -> String {
+    format!("\t(arc\n\t\t(start {} {})\n\t\t(mid {} {})\n\t\t(end {} {})\n\t\t(width 0.2)\n\t\t(layer \"F.Cu\")\n\t\t(net \"N\")\n\t\t(uuid \"UUID\")\n\t)\n", a.0, a.1, m.0, m.1, b.0, b.1)
+}
+
+fn via_at(x: f64, y: f64) -> String {
+    format!("\t(via\n\t\t(at {} {})\n\t\t(size 0.6)\n\t\t(drill 0.3)\n\t\t(layers \"F.Cu\" \"B.Cu\")\n\t\t(net \"N\")\n\t\t(uuid \"UUID\")\n\t)\n", x, y)
+}
+
+/// The straight pieces of a scene on one layer, each from its lower end: (x0, y0, x1, y1).
+fn lines_on(sc: &Scene, layer: usize) -> Vec<[f64; 4]> {
+    let mut out: Vec<[f64; 4]> = sc
+        .copper
+        .tracks
+        .iter()
+        .filter(|t| t.layer == layer)
+        .flat_map(|t| t.path.iter())
+        .filter_map(|p| match p {
+            PathPiece::Line(q) => Some(if (q[0], q[1]) <= (q[2], q[3]) { *q } else { [q[2], q[3], q[0], q[1]] }),
+            PathPiece::Arc(_) => None,
+        })
+        .collect();
+    out.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    out
+}
+
+/// The trim and a dead end that turns a corner. The corner is a small arc with a lead-in after it that
+/// is shorter than half the track is wide (a corner begun off the grid), so both ends of the lead-in
+/// are within reach of the arc and of the straight piece before the arc. With the tail past it gone
+/// the lead-in is a spur back onto those two, which are joined without it, and the whole branch goes,
+/// back to the track it left.
+#[test]
+fn the_trim_takes_a_dead_end_back_round_a_corner_with_a_short_lead_in() {
+    let copper = [
+        seg((2.0, 5.0), (12.0, 5.0), "F.Cu"),
+        seg((7.0, 5.0), (7.0, 7.0), "F.Cu"),
+        arc((7.0, 7.0), (7.0293, 7.0707), (7.1, 7.1)),
+        seg((7.1, 7.1), (7.15, 7.1), "F.Cu"),
+        seg((7.15, 7.1), (11.0, 7.1), "F.Cu"),
+    ];
+    let (dir, board) = drawn("spur", &copper);
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    assert_eq!(sc.copper.tracks.iter().map(|t| t.path.len()).sum::<usize>(), 5);
+    let t = astar::io::scoot::trim_tails(&rd, &sc, &["N".to_string()], &[]).unwrap();
+    assert_eq!((t.tracks, t.vias, t.split), (4, 0, 0));
+    let out = dir.join("trimmed.kicad_pcb");
+    std::fs::write(&out, &t.text).unwrap();
+    let after = scene(out.to_str().unwrap());
+    assert_eq!(after.copper.tracks.iter().map(|t| t.path.len()).sum::<usize>(), 1);
+    assert_eq!(lines_on(&after, 0), vec![[2.0, 5.0, 12.0, 5.0]]);
+    // a dead end that dangled as the board came is the board's own, and stays
+    let spare = astar::io::scoot::loose_ends(&rd, &sc, &["N".to_string()]);
+    let t = astar::io::scoot::trim_tails(&rd, &sc, &["N".to_string()], &spare).unwrap();
+    assert_eq!((t.tracks, t.vias, t.split), (0, 0, 0));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The trim and a track that goes on past its joint. Where a track ends on another a little short of
+/// that one's end, the stretch past the joint is within the track's reach: KiCad counts the end as
+/// joined, and it carries nothing. It goes, back to the joint. A stump so short that the track is on
+/// both its ends (its far end is one KiCad calls dangling) goes whole, and what it stood on is joined
+/// without it. What the board came with stays.
+#[test]
+fn the_trim_takes_a_track_back_to_its_joint_where_what_is_past_it_carries_nothing() {
+    let nets = ["N".to_string()];
+    let joined = |dir: &Path, text: &str| {
+        let (out, again) = (dir.join("trimmed.kicad_pcb"), dir.join("again.kicad_pcb"));
+        std::fs::write(&out, text).unwrap();
+        let (code, said) = astar(&["route", out.to_str().unwrap(), "-o", again.to_str().unwrap()]);
+        assert_eq!(code, Some(0), "{}", said);
+        assert!(said.contains("1 of 1 nets joined, 0.0 mm, 0 vias"), "{}", said);
+        scene(out.to_str().unwrap())
+    };
+    // a tail of 0.15 mm past a T
+    let copper = [seg((2.0, 5.0), (7.15, 5.0), "F.Cu"), seg((7.0, 5.0), (7.0, 6.0), "F.Cu"), seg((7.0, 6.0), (12.0, 6.0), "F.Cu"), seg((12.0, 6.0), (12.0, 5.0), "F.Cu")];
+    let (dir, board) = drawn("tail", &copper);
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    let t = astar::io::scoot::trim_tails(&rd, &sc, &nets, &[]).unwrap();
+    assert_eq!((t.tracks, t.vias, t.split), (1, 0, 0));
+    assert_eq!(lines_on(&joined(&dir, &t.text), 0), vec![[2.0, 5.0, 7.0, 5.0], [7.0, 5.0, 7.0, 6.0], [7.0, 6.0, 12.0, 6.0], [12.0, 5.0, 12.0, 6.0]]);
+    let spare = astar::io::scoot::loose_ends(&rd, &sc, &nets);
+    assert_eq!(spare.len(), 1, "{:?}", spare);
+    let t = astar::io::scoot::trim_tails(&rd, &sc, &nets, &spare).unwrap();
+    assert_eq!((t.tracks, t.vias, t.split), (0, 0, 0));
+    std::fs::remove_dir_all(&dir).ok();
+    // a stump of 0.22 mm, and the track that leaves it 0.03 mm along it
+    let copper = [seg((2.0, 5.0), (6.8, 5.0), "F.Cu"), seg((6.8, 5.0), (7.02, 5.0), "F.Cu"), seg((6.83, 5.0), (7.4, 5.6), "F.Cu"), seg((7.4, 5.6), (12.0, 5.6), "F.Cu"), seg((12.0, 5.6), (12.0, 5.0), "F.Cu")];
+    let (dir, board) = drawn("stump", &copper);
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    let t = astar::io::scoot::trim_tails(&rd, &sc, &nets, &[]).unwrap();
+    assert_eq!((t.tracks, t.vias, t.split), (1, 0, 0));
+    assert_eq!(lines_on(&joined(&dir, &t.text), 0), vec![[2.0, 5.0, 6.8, 5.0], [6.83, 5.0, 7.4, 5.6], [7.4, 5.6, 12.0, 5.6], [12.0, 5.0, 12.0, 5.6]]);
+    let spare = astar::io::scoot::loose_ends(&rd, &sc, &nets);
+    assert_eq!(spare.len(), 1, "{:?}", spare);
+    let t = astar::io::scoot::trim_tails(&rd, &sc, &nets, &spare).unwrap();
+    assert_eq!((t.tracks, t.vias, t.split), (0, 0, 0));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The trim and a tie. A piece 0.1 mm long stands past a track's end with its two ends as far from
+/// that end, to the nanometre. KiCad counts in whole nanometres and gives a tie to the piece's far end,
+/// so its near end dangles, and the trim takes the piece: the track and what the piece led to are
+/// joined without it. (As plain doubles the near end is the nearer by a hair, and nothing would go.)
+#[test]
+fn the_trim_breaks_a_tie_between_a_short_pieces_ends_as_kicad_does() {
+    let nets = ["N".to_string()];
+    let copper = [
+        seg((2.0, 5.0), (2.0, 6.1), "F.Cu"),
+        seg((2.0, 6.1), (7.0, 6.1), "F.Cu"),
+        seg((7.05, 6.05), (7.05, 6.15), "F.Cu"),
+        seg((7.05, 6.15), (7.05, 7.5), "F.Cu"),
+        seg((7.05, 7.5), (12.0, 7.5), "F.Cu"),
+        seg((12.0, 7.5), (12.0, 5.0), "F.Cu"),
+    ];
+    let (dir, board) = drawn("tie", &copper);
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    let t = astar::io::scoot::trim_tails(&rd, &sc, &nets, &[]).unwrap();
+    assert_eq!((t.tracks, t.vias, t.split), (1, 0, 0));
+    let (out, again) = (dir.join("trimmed.kicad_pcb"), dir.join("again.kicad_pcb"));
+    std::fs::write(&out, &t.text).unwrap();
+    let (code, said) = astar(&["route", out.to_str().unwrap(), "-o", again.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("1 of 1 nets joined, 0.0 mm, 0 vias"), "{}", said);
+    assert_eq!(lines_on(&scene(out.to_str().unwrap()), 0), vec![[2.0, 5.0, 2.0, 6.1], [2.0, 6.1, 7.0, 6.1], [7.05, 6.15, 7.05, 7.5], [7.05, 7.5, 12.0, 7.5], [12.0, 5.0, 12.0, 7.5]]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// What the least lifts of a moved pad's own net where the pad stood (`lift_at` with the pad's shape):
+/// the track on the pad, by its middle line, on the pad's own layers. The via beside the pad stays,
+/// and the track under the pad on the other side of the board. A circle about the pad takes the via
+/// with the track, and through the board the track under the pad too.
+#[test]
+fn of_a_pads_own_net_the_track_on_the_pad_comes_up_and_the_via_beside_it_stays() {
+    let copper = [seg((2.0, 5.0), (12.0, 5.0), "F.Cu"), via_at(2.5, 5.0), seg((1.7, 5.0), (2.5, 5.0), "B.Cu")];
+    let (dir, board) = drawn("shape", &copper);
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    let p = sc.pads.iter().position(|p| p.ref_ == "R1").unwrap();
+    let (at, mask) = ((sc.pads[p].x, sc.pads[p].y), astar::io::scoot::pad_mask(&sc, p));
+    assert_eq!(mask, 1);
+    let read = |name: &str, text: &str| {
+        let out = dir.join(name);
+        std::fs::write(&out, text).unwrap();
+        scene(out.to_str().unwrap())
+    };
+    let close = |a: &[[f64; 4]], b: &[[f64; 4]]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (0..4).all(|k| (x[k] - y[k]).abs() < 1e-4));
+    let under = [[1.7, 5.0, 2.5, 5.0]];
+    // by the pad's shape: the track from the pad's middle to its edge, and nothing else
+    let l = astar::io::scoot::lift_at(&rd, &sc, &[(at, 0.0, mask, None, Some(sc.pads[p].shape.clone()))], &[]).unwrap();
+    assert_eq!((l.tracks, l.vias), (1, 0));
+    let after = read("shape.kicad_pcb", &l.text);
+    assert!(close(&lines_on(&after, 0), &[[2.4, 5.0, 12.0, 5.0]]), "{:?}", lines_on(&after, 0));
+    assert!(close(&lines_on(&after, 1), &under) && after.copper.vias.len() == 1);
+    // a circle about the pad, on the pad's layers: the via's copper is in it, and the via goes
+    let l = astar::io::scoot::lift_at(&rd, &sc, &[(at, 0.6, mask, None, None)], &[]).unwrap();
+    assert_eq!((l.tracks, l.vias), (1, 1));
+    let after = read("circle.kicad_pcb", &l.text);
+    assert!(close(&lines_on(&after, 0), &[[2.6, 5.0, 12.0, 5.0]]), "{:?}", lines_on(&after, 0));
+    assert!(close(&lines_on(&after, 1), &under) && after.copper.vias.is_empty());
+    // the circle through the board
+    let l = astar::io::scoot::lift_at(&rd, &sc, &[(at, 0.6, u32::MAX, None, None)], &[]).unwrap();
+    assert_eq!((l.tracks, l.vias), (2, 1));
+    assert!(lines_on(&read("through.kicad_pcb", &l.text), 1).is_empty());
+    // and a place that leaves a net's copper where it lies takes none of it
+    let l = astar::io::scoot::lift_at(&rd, &sc, &[(at, 0.6, mask, Some("N".to_string()), None)], &[]).unwrap();
+    assert_eq!((l.tracks, l.vias), (0, 0));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A pad moved by less than its own size still has its old track on it, or against it. That track is
+/// no joint: it ends off the pad's middle (R1 0.3 mm aside: the track cut where the pad stood ends on
+/// the pad's edge) or only touches the pad by its rim (0.45 mm aside: its middle line is 0.05 mm off
+/// the pad). It comes up as far as the clearance from the pad and the pad's way is laid from the pad's
+/// middle; the rest of the track stands.
+#[test]
+fn a_moved_pads_track_is_laid_again_from_the_pads_middle() {
+    let copper = [seg((2.0, 5.0), (2.0, 7.0), "F.Cu"), seg((2.0, 7.0), (12.0, 7.0), "F.Cu"), seg((12.0, 7.0), (12.0, 5.0), "F.Cu")];
+    for by in [0.3, 0.45] {
+        let (dir, board) = drawn(&format!("middle{}", (by * 100.0) as usize), &copper);
+        let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+        let (code, said) = astar(&["move", &board, "-o", &out, "--part", "R1", "--by", &format!("{},0", by)]);
+        assert_eq!(code, Some(0), "{}", said);
+        let after = scene(&out);
+        let lines = lines_on(&after, 0);
+        let mid = (2.0 + by, 5.0);
+        assert_eq!(pad(&after, "R1.1"), mid);
+        // a track ends at the pad's middle
+        assert!(lines.iter().any(|v| [(v[0], v[1]), (v[2], v[3])].iter().any(|e| (e.0 - mid.0).hypot(e.1 - mid.1) < 1e-6)), "by {}: {:?}\n{}", by, lines, said);
+        // what stands of the old track stops short of the pad: its copper (0.1 mm to its edge) is off
+        // the pad, whose lower edge is at 5.4
+        let old = lines.iter().find(|v| v[0] == 2.0 && v[2] == 2.0 && v[3] == 7.0);
+        assert!(old.map_or(false, |v| v[1] >= 5.5), "by {}: {:?}\n{}", by, lines, said);
+        // the track past the pad stands as it was drawn
+        assert!(lines.contains(&[2.0, 7.0, 12.0, 7.0]) && lines.contains(&[12.0, 5.0, 12.0, 7.0]), "by {}: {:?}", by, lines);
+        assert!(!said.contains("is joined by") && !said.contains("stands on the rim"), "{}", said);
+        let (code, said) = astar(&["route", &out, "-o", dir.join("again.kicad_pcb").to_str().unwrap()]);
+        assert_eq!(code, Some(0), "{}", said);
+        assert!(said.contains("1 of 1 nets joined, 0.0 mm, 0 vias"), "{}", said);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// A via stays where a moved pad comes to stand on its rim: the pad's track to it comes up, the board
+/// reads joined through the via's copper on the pad, nothing is laid, and the move says so.
+#[test]
+fn a_move_says_a_pad_left_standing_on_the_rim_of_its_nets_via() {
+    let copper = [seg((2.0, 5.0), (2.9, 5.0), "F.Cu"), via_at(2.9, 5.0), seg((2.9, 5.0), (11.0, 5.0), "B.Cu"), via_at(11.0, 5.0), seg((11.0, 5.0), (12.0, 5.0), "F.Cu")];
+    let (dir, board) = drawn("rim", &copper);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "R1", "--by", "0.3,0"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: R1.1 stands on the rim of a via of its net (N, the via at 2.90,5.00) and is joined by that alone: no track comes onto the pad"), "{}", said);
+    let after = scene(&out);
+    assert_eq!(lines_on(&after, 0), vec![[11.0, 5.0, 12.0, 5.0]]);
+    assert_eq!(after.copper.vias.len(), 2);
+    let (code, said) = astar(&["route", &out, "-o", dir.join("again.kicad_pcb").to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("1 of 1 nets joined, 0.0 mm, 0 vias"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A move lifts the least. C1 half a millimetre aside: its own net is cut where its pad stood and
+/// joined again there, the ground under its other pad is cut at the pad, and that is all. Nothing
+/// is laid further than 2 mm from where C1's pads were or are, the rest of +5V stands as the board
+/// had it, and no other net is touched.
+#[test]
+fn a_move_lifts_only_the_copper_at_the_moved_pads() {
+    let (dir, board) = routed("least");
+    let before = scene(&board);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "C1", "--by", "0.5,-0.25"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("Cut at the moved pads, where they stood and where they stand, and joined again (+5V)"), "{}", said);
+    assert!(!said.contains("does not close"), "{}", said);
+    let after = scene(&out);
+    assert_eq!(tracks(&before, &["+5V", "GND"], false), tracks(&after, &["+5V", "GND"], false));
+    let places: Vec<(f64, f64)> = ["C1.1", "C1.2"].iter().flat_map(|n| [pad(&before, n), pad(&after, n)]).collect();
+    let pieces = |sc: &Scene| -> (Vec<[f64; 4]>, Vec<[f64; 6]>) {
+        let k = sc.nets.iter().position(|n| n.name == "+5V").unwrap() as u16;
+        let all: Vec<PathPiece> = sc.copper.tracks.iter().filter(|t| t.net == k).flat_map(|t| t.path.iter().copied()).collect();
+        (all.iter().filter_map(|p| if let PathPiece::Line(v) = p { Some(*v) } else { None }).collect(), all.iter().filter_map(|p| if let PathPiece::Arc(v) = p { Some(*v) } else { None }).collect())
+    };
+    let far = |q: (f64, f64)| places.iter().all(|c| (q.0 - c.0).hypot(q.1 - c.1) > 2.0);
+    let on = |lines: &[[f64; 4]], q: (f64, f64)| {
+        lines.iter().any(|v| {
+            let (dx, dy) = (v[2] - v[0], v[3] - v[1]);
+            let s = (((q.0 - v[0]) * dx + (q.1 - v[1]) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
+            (q.0 - v[0] - dx * s).hypot(q.1 - v[1] - dy * s) < 1e-4
+        })
+    };
+    let (was, is) = (pieces(&before), pieces(&after));
+    // every place of +5V's track further than that from the pads is on the one board as on the other:
+    // none lifted there, none laid there
+    for (a, b, what) in [(&was, &is, "lifted"), (&is, &was, "laid")] {
+        for v in &a.0 {
+            let n = ((v[2] - v[0]).hypot(v[3] - v[1]) / 0.05).ceil().max(1.0) as usize;
+            for q in (0..=n).map(|k| (v[0] + (v[2] - v[0]) * k as f64 / n as f64, v[1] + (v[3] - v[1]) * k as f64 / n as f64)) {
+                assert!(!far(q) || on(&b.0, q), "+5V is {} at {:?}, further than 2 mm from the moved pads\n{}", what, q, said);
+            }
+        }
+        for v in &a.1 {
+            assert!(!(far((v[0], v[1])) && far((v[4], v[5]))) || b.1.contains(v), "an arc of +5V is {} at {:?}\n{}", what, v, said);
+        }
+    }
+    assert!(was != is);
+    whole(&dir, &out);
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -337,6 +337,10 @@ pub struct Scene {
     pub seeded: Vec<u16>,
     /// Pads whose own job's standing copper (`warm`) is lifted before the first round: laid again.
     pub again: Vec<usize>,
+    /// Standing copper (`warm`) of a net that is one tree of tracks gives way only where a net is laid
+    /// through it, and what is left standing is joined again by the net's own job (`route::tear`). Such
+    /// a net's copper need not join its pads as it is given: what it does not join, the job does.
+    pub tear: bool,
 }
 
 /// A pour drawn the house way (`Scene::draw_pour`): what it keeps from other nets, its least width,

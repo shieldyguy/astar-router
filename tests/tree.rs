@@ -146,3 +146,18 @@ fn a_bypass_pair_whose_pads_each_stand_in_the_pour_by_their_own_way_down_is_laid
     assert!(r.open_nets().is_empty());
     assert!(said(&r, "astar: bypass: 1 of 1 stated pairs").is_some(), "{:?}", r.lines(false));
 }
+
+#[test]
+fn a_near_pairs_track_ends_on_the_mates_copper_where_that_is_nearer_than_the_mate() {
+    // P is to stand by T. T's own track on the front runs 7 mm past P, a millimetre from it. The
+    // pair's track goes that millimetre, onto the track: joined to T on the layer with no via between,
+    // as the pair asks. It does not run back along the track to T's pad
+    let mut sc = scene(&[pad("T", "N", 2.0, 4.0), pad("P", "N", 8.0, 5.0)], true);
+    sc.copper.tracks.push(track(1, 0, (2.0, 4.0), (9.0, 4.0)));
+    let r = route(sc, &Cfg { near: near(&[("P.1", "T.1")]), ..Cfg::default() }).unwrap();
+    assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
+    let (pieces, vias) = copper(&r);
+    let mm: f64 = pieces.iter().map(|s| (s[2] - s[0]).hypot(s[3] - s[1])).sum();
+    assert!(vias == 0 && mm > 0.5 && mm < 1.5, "{} mm, {} vias: {:?}", mm, vias, pieces);
+    assert!(pieces.iter().all(|s| s[0] > 7.0 && s[2] > 7.0), "{:?}", pieces);
+}

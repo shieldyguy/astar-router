@@ -166,9 +166,10 @@ impl Router {
     }
 
     /// A near pair's way (`Scene::near`): from pad `b` to the copper its mates stand in, on their own
-    /// layer. The pad it goes to, the layer, and what the search found (the path, whether it runs
-    /// through other copper).
-    fn near_way(&mut self, net: u16, b: usize, mates: &[usize]) -> Option<(usize, usize, Option<(Vec<Node>, bool)>)> {
+    /// layer: the nearest mate's pad, or a track that stands on those pads on the layer (`on`, the
+    /// nodes of it: `Old::near_on`). The pad it goes to, the layer, and what the search found (the
+    /// path, whether it runs through other copper).
+    fn near_way(&mut self, net: u16, b: usize, mates: &[usize], on: &[Node]) -> Option<(usize, usize, Option<(Vec<Node>, bool)>)> {
         let room = |q: usize| self.sc.pads[b].shape.gap(&self.sc.pads[q].shape);
         let &t = mates.iter().filter(|&&q| self.sc.pads[q].back == self.sc.pads[b].back || self.sc.pads[q].tht).min_by(|&&p, &&q| room(p).partial_cmp(&room(q)).unwrap())?;
         let l = self.pad_layers(b)[0];
@@ -176,12 +177,12 @@ impl Router {
         self.pad_sources(b, &mut sources);
         let (ux, uy) = self.f.node_near(self.sc.pads[b].x, self.sc.pads[b].y);
         let (mut aim, mut best) = (None, i64::MAX);
-        for a in &self.acc[t] {
-            self.search.mark_target(&self.f, l, a.y as usize, a.x as usize);
-            let (dx, dy) = (a.x as i64 - ux as i64, a.y as i64 - uy as i64);
+        for (x, y) in self.acc[t].iter().map(|a| (a.x, a.y)).chain(on.iter().filter(|n| n.0 as usize == l).map(|n| (n.2, n.1))) {
+            self.search.mark_target(&self.f, l, y as usize, x as usize);
+            let (dx, dy) = (x as i64 - ux as i64, y as i64 - uy as i64);
             if dx * dx + dy * dy < best {
                 best = dx * dx + dy * dy;
-                aim = Some((a.x, a.y));
+                aim = Some((x, y));
             }
         }
         let Some(aim) = aim.filter(|_| !sources.is_empty()) else {
@@ -456,7 +457,8 @@ impl Router {
             if self.pair_skips(b, &mates) {
                 continue;
             }
-            let Some((t, l, found)) = self.near_way(net, b, &mates) else { continue };
+            let on = self.old.near_on.get(k).cloned().unwrap_or_default();
+            let Some((t, l, found)) = self.near_way(net, b, &mates, &on) else { continue };
             if stands {
                 if matches!(&found, Some((path, false)) if path.iter().all(|n| n.0 as usize == l)) {
                     self.room.push(b);
@@ -486,14 +488,19 @@ impl Router {
             }
             let path = self.shape(net, path);
             let (first, last) = (path[0], *path.last().unwrap());
+            // (a way that ends on a track that stands on the mate, not on the mate's pad: it ends where
+            // that copper is, and joins the two all the same)
+            let at_pad_t = self.access_at(t, last.2, last.1).is_some();
             stubbed.push((b, first.2, first.1));
-            stubbed.push((t, last.2, last.1));
+            if at_pad_t {
+                stubbed.push((t, last.2, last.1));
+            }
             // (laid as the tracks it is: where it runs through a pad of the net it ends in it, and each
             // joins its two pads on the layer)
             let pieces = self.near_pieces(net, &path, b, t);
             let m = pieces.len();
             for (q, (from, to, nodes)) in pieces.into_iter().enumerate() {
-                self.commit(j, &nodes, (q == 0).then_some(from), (q + 1 == m).then_some(to));
+                self.commit(j, &nodes, (q == 0).then_some(from), (q + 1 == m && at_pad_t).then_some(to));
                 flat.push((l, from, to));
                 if let (Some(a), Some(c)) = (at_pad(from), at_pad(to)) {
                     links.push((a, c, nodes));
