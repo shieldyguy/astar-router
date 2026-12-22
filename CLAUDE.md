@@ -116,8 +116,8 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   way, and that net is then lifted whole and routed again. A net nothing presses is not touched: its
   copper is written back to the byte, and a move by nothing writes the board back as it was read.
   Fixed, and only cut where a moved pad stood or now stands: the copper of a net with a pour, a plane,
-  a tap or a pair, and of a net the run states a near or bypass pair on unless the move unsettles it
-  (then it is routed whole in the first round with its pairs' jobs). `--reach MM` sets the circle about
+  or a tap, and of a pair or a net the run states a near or bypass pair on unless the move unsettles
+  it (then it is routed whole in the first round with its pairs' jobs, a pair as a pair with its mate). `--reach MM` sets the circle about
   a pad that the cut takes in place of the pad's own corner and the clearance. The route's flags are
   `astar route`'s, and `--plan` writes the patch's plan, its `bypass` rows for the pairs of the nets it
   laid. A pad left open, a part on another part's pads, or one too near what stays: the lines say

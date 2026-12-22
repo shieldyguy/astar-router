@@ -156,13 +156,13 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     };
     let pad_of = |sc: &Scene, name: &str| sc.pads.iter().position(|p| format!("{}.{}", p.ref_, p.num) == name);
     let net_at = |name: &str| sc0.nets.iter().position(|m| m.name == name);
-    // A net that can be routed again whole: one with no pour and no plane, no tap, no pair, nothing
+    // A net that can be routed again whole: one with no pour and no plane, no tap, nothing
     // locked and no via that is not through. Every other net's copper is fixed. Of these, a net the run
     // states no tap, near pair or bypass pair on can stand as its job's own copper (`route::warm`) and
     // give way in the rounds; one with a stated pair is routed again only in the first round, with its
     // pairs' jobs, and is fixed copper otherwise.
     // (the nets the run states a tap, a near pair or a bypass pair on: their copper is other jobs' too)
-    let stated: Vec<u16> = cfg.taps.iter().chain(cfg.near.iter()).chain(cfg.bypass.iter()).flat_map(|(a, b)| [a, b]).filter_map(|n| pad_of(&sc0, n)).map(|p| sc0.pads[p].net).collect();
+    let stated: Vec<u16> = cfg.taps.iter().chain(cfg.near.iter()).chain(cfg.bypass.iter()).flat_map(|(a, b)| [a, b]).filter_map(|n| pad_of(&sc0, n)).map(|p| sc0.pads[p].net).chain(sc0.pairs.iter().flat_map(|p| [p.p, p.n])).collect();
     let tapped: Vec<u16> = cfg.taps.iter().flat_map(|(a, b)| [a, b]).filter_map(|n| pad_of(&sc0, n)).map(|p| sc0.pads[p].net).collect();
     let free = |name: &str| {
         net_at(name).map_or(false, |k| {
@@ -171,7 +171,6 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
                 && !sc0.copper.zones.iter().any(|z| z.net as usize == k)
                 && !sc0.taps.iter().any(|t| sc0.pads[t.0].net as usize == k)
                 && !sc0.near.iter().any(|t| sc0.pads[t.0].net as usize == k)
-                && !sc0.pairs.iter().any(|p| p.p as usize == k || p.n as usize == k)
                 && !sc0.copper.tracks.iter().any(|t| t.net as usize == k && t.locked)
                 && !sc0.copper.vias.iter().any(|v| v.net as usize == k && (v.locked || v.span.is_some()))
                 && sc0.nets[k].pads.len() >= 2
@@ -210,6 +209,9 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     let stood_on: Vec<String> = on_pads_now.nets.iter().filter(|n| free(n) && !own.contains(n)).cloned().collect();
     let went_round: Vec<String> = detours.iter().filter(|x| x.detours() && free(&x.net) && !own.contains(&x.net) && x.way.iter().any(|b| b.pad.as_deref().map_or(false, is_moved))).map(|x| x.net.clone()).collect();
     let mut first: Vec<String> = own.iter().filter(|n| free(n)).cloned().chain(stood_on.iter().cloned()).chain(went_round.iter().cloned()).chain(came_open.iter().filter(|n| free(n)).cloned()).collect();
+    // (a pair is one job: where one half is routed its mate is too)
+    let mates: Vec<String> = sc0.pairs.iter().flat_map(|p| [(p.p, p.n), (p.n, p.p)]).map(|(a, b)| (sc0.nets[a as usize].name.clone(), sc0.nets[b as usize].name.clone())).filter(|(a, b)| first.contains(a) && free(b)).map(|(_, b)| b).collect();
+    first.extend(mates);
     first.sort();
     first.dedup();
     // (what hung loose on the board as it came is the board's own, and no trim takes it)
