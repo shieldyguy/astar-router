@@ -97,6 +97,48 @@ fn laid(rd: &Read, routed: &Routed, seed: u64) -> Result<String, String> {
     super::lay(rd, &plan, seed).map(|(text, _)| text)
 }
 
+/// The nets a read of a board lays copper on (`once`: a route that lays nothing on a board that is
+/// joined). `pairs` false: those not joined as the board lies. `pairs` true: those where a stated pair
+/// is given its track where there is now room (a bypass pair's track, or a near run on a net whose
+/// pads the board's copper joins already): no net is parted by that want.
+fn lays(r: &crate::Routed, pairs: bool) -> Vec<String> {
+    let one = |net: u16| {
+        let ro = &r.router;
+        let pads = &ro.sc.nets[net as usize].pads;
+        ro.sc.nets[net as usize].plane.is_none() && !ro.sc.copper.zones.iter().any(|z| z.net == net) && pads.first().and_then(|p| ro.old_isle(*p)).map_or(false, |k| pads.iter().all(|p| ro.old_isle(*p) == Some(k)))
+    };
+    let mut v: Vec<String> = r.router.jobs.iter().filter(|j| (!j.tracks.is_empty() || !j.vias.is_empty()) && pairs == (j.kind.name == "bypass" || (j.kind.name == "net" && one(j.net)))).map(|j| r.router.sc.nets[j.net as usize].name.clone()).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// What a board came with, by the route's own read of it: its open nets, its check's finding lines, and
+/// the nets a read lays copper on (not joined; a stated pair with room).
+struct Came {
+    open: Vec<String>,
+    faults: Vec<String>,
+    laid: (Vec<String>, Vec<String>),
+}
+
+fn came_of(rd: &Read, sc: &Scene, r: &crate::Routed) -> Came {
+    Came { open: r.open_nets().iter().map(|n| n.0.to_string()).collect(), faults: crate::check::of_run(&rd.scene, sc, &r.plan()).0, laid: (lays(r, false), lays(r, true)) }
+}
+
+/// What is written is what is checked: the board as it will be written, read once more by the route
+/// (`once`). The lines of what it has that the board did not come with (a net in pieces, a net a
+/// route of it lays copper to join, a finding of its own check): with any, nothing is written. And the
+/// gains to be had: a stated pair that had no room for its track and has it now.
+fn read_back(verb: &str, rd3: &Read, sc3: &Scene, once: &Cfg, came: &Came) -> Result<(Vec<String>, Vec<String>), String> {
+    let r = crate::route(sc3.clone(), once).map_err(|e| e.to_string())?;
+    let parted = r.open_nets().iter().filter(|n| !came.open.iter().any(|c| c == n.0)).map(|n| format!("astar: {}: the board as it would be written has {} in pieces: {} of its {} pads joined", verb, n.0, n.1, n.2))
+        .chain(lays(&r, false).into_iter().filter(|n| !came.laid.0.contains(n)).map(|n| format!("astar: {}: the board as it would be written is not whole at {}: a route of it lays copper there", verb, n)))
+        .chain(crate::check::of_run(&rd3.scene, sc3, &r.plan()).0.into_iter().filter(|l| l.starts_with("astar:   ") && !came.faults.contains(l)).map(|l| format!("astar: {}: the board as it would be written: {}", verb, l.trim_start_matches("astar:").trim())))
+        .collect();
+    let gains = lays(&r, true).into_iter().filter(|n| !came.laid.1.contains(n)).map(|n| format!("astar: {}: a gain to be had: a stated pair of {} has room for its track on the board as written, which it had not before; the {} does not lay it", verb, n, verb)).collect();
+    Ok((parted, gains))
+}
+
 /// `astar move`: parts moved as one body, and the route begun again from the board as it lies.
 ///
 /// The parts go where they are told (`scoot::move_parts`), with the vias in their pads. The nets the
@@ -166,25 +208,18 @@ fn move_as(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shif
     // were open.
     let mut whole_board = cfg.clone();
     whole_board.once = true;
-    // (the nets a read lays copper on: not joined as the board lies, or a stated pair without its track)
-    let lays = |r: &crate::Routed, pairs: bool| -> Vec<String> {
-        // (a bypass pair's track, or a near run on a net whose pads the board's copper joins already,
-        // is a stated pair given its track where there is now room: no net is parted by its want)
-        let one = |net: u16| {
-            let ro = &r.router;
-            let pads = &ro.sc.nets[net as usize].pads;
-            ro.sc.nets[net as usize].plane.is_none() && !ro.sc.copper.zones.iter().any(|z| z.net == net) && pads.first().and_then(|p| ro.old_isle(*p)).map_or(false, |k| pads.iter().all(|p| ro.old_isle(*p) == Some(k)))
-        };
-        let mut v: Vec<String> = r.router.jobs.iter().filter(|j| (!j.tracks.is_empty() || !j.vias.is_empty()) && pairs == (j.kind.name == "bypass" || (j.kind.name == "net" && one(j.net)))).map(|j| r.router.sc.nets[j.net as usize].name.clone()).collect();
-        v.sort();
-        v.dedup();
-        v
-    };
-    let (had, detours, came_open, came_faults, came_laid) = match crate::route(sc_in.clone(), &whole_board) {
-        Ok(r) => (pair_tracks(&r.plan()), crate::report::inway::rows(&r.router), r.open_nets().iter().map(|n| n.0.to_string()).collect::<Vec<String>>(), crate::check::of_run(&rd_in.scene, &sc_in, &r.plan()).0, (lays(&r, false), lays(&r, true))),
+    let (had, detours, came) = match crate::route(sc_in.clone(), &whole_board) {
+        Ok(r) => (pair_tracks(&r.plan()), crate::report::inway::rows(&r.router), came_of(&rd_in, &sc_in, &r)),
         Err(e) => return fail(&format!("move: the board as it came: {}", e)),
     };
+    let (came_open, came_laid) = (&came.open, &came.laid);
     tick("the board as it came read by the route");
+    // (said first: what the move then lays on these nets is the board's own want, not the move's)
+    if !came_open.is_empty() || !came_laid.0.is_empty() {
+        let mut v: Vec<String> = came_open.iter().map(|n| format!("{} (open)", n)).chain(came_laid.0.iter().filter(|n| !came_open.contains(n)).map(|n| format!("{} (a pad without its way to the rest)", n))).collect();
+        v.sort();
+        eprintln!("astar: move: the board as it came was not whole: {}", v.join(", "));
+    }
     let corner = |p: &crate::scene::Pad| {
         let b = p.shape.bbox();
         (b.2 - b.0).hypot(b.3 - b.1) / 2.0
@@ -475,15 +510,14 @@ fn move_as(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shif
     // (which lays nothing on a board that is joined). A net in pieces that was whole as the board came,
     // or a fault its own check finds that the board did not come with, and nothing is written.
     // (a board written back as it came is the board that was read at the start)
-    let (parted, gains): (Vec<String>, Vec<String>) = if text == rd_in.board.doc.text() { (Vec::new(), Vec::new()) } else { match crate::route(sc3.clone(), &whole_board) {
-        Ok(r) => (r.open_nets().iter().filter(|n| !came_open.iter().any(|c| c == n.0)).map(|n| format!("astar: move: the board as it would be written has {} in pieces: {} of its {} pads joined", n.0, n.1, n.2))
-            .chain(lays(&r, false).into_iter().filter(|n| !came_laid.0.contains(n)).map(|n| format!("astar: move: the board as it would be written is not whole at {}: a route of it lays copper there", n)))
-            .chain(crate::check::of_run(&rd3.scene, &sc3, &r.plan()).0.into_iter().filter(|l| l.starts_with("astar:   ") && !came_faults.contains(l)).map(|l| format!("astar: move: the board as it would be written: {}", l.trim_start_matches("astar:").trim())))
-            .collect(),
-            // (a gain to be had: a stated pair that had no room for its track and has it now)
-            lays(&r, true).into_iter().filter(|n| !came_laid.1.contains(n)).map(|n| format!("astar: move: a gain to be had: a stated pair of {} has room for its track on the board as written, which it had not before; the move does not lay it", n)).collect()),
-        Err(e) => return Err(fail(&format!("move: the board as it would be written: {}", e))),
-    } };
+    let (parted, gains): (Vec<String>, Vec<String>) = if text == rd_in.board.doc.text() {
+        (Vec::new(), Vec::new())
+    } else {
+        match read_back("move", &rd3, &sc3, &whole_board, &came) {
+            Ok(x) => x,
+            Err(e) => return Err(fail(&format!("move: the board as it would be written: {}", e))),
+        }
+    };
     tick("the board as written read by the route");
     lines.extend(routed.lines(cfg.verbose).iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:") || l.starts_with("astar: bypass:")).chain(said.iter()).chain(gains.iter()).cloned());
     let near: Vec<String> = parts.iter().flat_map(|n| super::scoot::pads_stand(&sc3, n)).collect();
@@ -962,6 +996,37 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
         (text, open, faults)
     };
     tick("the whole board routed once more");
+    // What is written is what is checked, as in a move: the board as it will be written read once more
+    // by the route, against its read of the board as it came. (A pad still open is said below, and its
+    // net is not held against the board twice.)
+    if best.is_some() {
+        let mut once = cfg.clone();
+        once.once = true;
+        let back = read(run.board).map_err(|e| e.to_string()).and_then(|rd_c| {
+            let r = crate::route(sc_came.clone(), &once).map_err(|e| e.to_string())?;
+            let mut came = came_of(&rd_c, &sc_came, &r);
+            for &p in &open {
+                let n = sc0.nets[sc0.pads[p].net as usize].name.clone();
+                came.open.push(n.clone());
+                came.laid.0.push(n);
+            }
+            let (rd3, sc3) = reread(text.clone(), run.board)?;
+            read_back("free", &rd3, &sc3, &once, &came)
+        });
+        match back {
+            Ok((parted, gains)) => {
+                for l in parted.iter().chain(gains.iter()) {
+                    eprintln!("{}", l);
+                }
+                if !parted.is_empty() {
+                    eprintln!("astar: free: the board as it would be written is not whole where the board as it came was: {} is not written", run.out);
+                    return exit::FAULT;
+                }
+            }
+            Err(e) => return fail(&format!("free: the board as it would be written: {}", e)),
+        }
+        tick("the board as written read by the route");
+    }
     // a part that moved must stand clear of what could not be lifted: another part's pad, copper kept
     if let Some((name, _)) = &ask.moved {
         let near = match reread(text.clone(), run.board) {
