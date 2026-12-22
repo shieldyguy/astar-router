@@ -223,6 +223,7 @@ impl Scene {
             near: Vec::new(),
             warm: Vec::new(),
             seeded: Vec::new(),
+            again: Vec::new(),
         })
     }
 }

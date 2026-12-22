@@ -17,6 +17,12 @@ fn route(r: &mut Router) {
     r.make_net_jobs();
     r.make_relief_jobs();
     r.stand_warm();
+    // (the pads named to be laid again: their own jobs' copper comes up, and the first round lays them)
+    for p in r.sc.again.clone() {
+        if let Some(&j) = r.drop_of.get(&p) {
+            r.lift(j);
+        }
+    }
     r.run();
     r.unstand();
 }

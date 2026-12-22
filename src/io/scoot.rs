@@ -1139,7 +1139,8 @@ pub fn move_parts(rd: &Read, sc: &Scene, names: &[String], how: &Shift) -> Resul
         let (Some(x), Some(y)) = (d.arg_num(at, 0), d.arg_num(at, 1)) else { return Err(format!("{} has no place on the board to move from", name)) };
         fps.push((fp, at, (x, y), d.arg_num(at, 2).unwrap_or(0.0)));
     }
-    let Some(first) = fps.first() else { return Err("no part is named".to_string()) };
+    // (no part named: the board as it is, nothing moved)
+    let Some(first) = fps.first() else { return Ok(Moved { text: d.text().to_string(), pads: Vec::new(), vias: 0 }) };
     let (pivot, turn, by) = match how {
         Shift::By { by, turn, about } => (about.unwrap_or_else(|| (fps.iter().map(|f| f.2 .0).sum::<f64>() / fps.len() as f64, fps.iter().map(|f| f.2 .1).sum::<f64>() / fps.len() as f64)), *turn, *by),
         Shift::To { at, rot } => (first.2, rot.map_or(0.0, |r| r - first.3), (at.0 - first.2 .0, at.1 - first.2 .1)),

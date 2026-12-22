@@ -130,6 +130,12 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   it runs through is lifted and routed again round it. That board is kept where it closes with no
   stated pair lost and no more track than the board had before the move; else the move is routed
   again with nothing laid first, and the board with less track is kept. The move says which.
+  `--again NET|REF.NUM[,...]` names connections to lay again, with a move or with no `--part` at all
+  (nothing moves, the rest stands). A net with no pour, plane, tap, pair or locked copper is routed in
+  the first round. A pad is laid again alone: its leg, or its way down to its net's plane, lifted
+  before the first round; its way down into a pour lifted off the board and laid by its net's job. A
+  pad with no leg of its own takes its net whole; one on fixed copper that other pads share has that
+  copper cut at the pad as under a moved pad. The per-net lines say what each cost.
   In a poured net's own job a pad with a way down of its own is joined by the piece of fill that way
   ends in: a pour cut in two between such pads is linked again.
   Fixed, and only cut where a moved pad stood or now stands: the rest of such a net's copper (what
