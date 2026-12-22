@@ -98,7 +98,8 @@ fn laid(rd: &Read, routed: &Routed, seed: u64) -> Result<String, String> {
 /// The parts go where they are told (`scoot::move_parts`), with the vias in their pads. The copper
 /// within `reach` mm of each of their pads, where it was and where it is, is lifted (`scoot::lift_window`),
 /// and the nets that lost copper and the pads' own nets are routed, the rest of the board as it lies.
-/// One read of the board, one lift, one route: no second reach, no route of the whole board after.
+/// A net that loses copper is lifted whole unless it has a pour. One route, the once: no second reach,
+/// no route of the whole board after.
 /// Nothing is written where a moved pad stands on another part's pad, a pad is left open, what moved
 /// stands too near what stayed, or astar's check finds fault: exit 1 (4 for the check), and the lines
 /// say which. `--plan` gets the patch's plan, the stated pairs' rows in it.
@@ -138,10 +139,26 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     }
     tick("the parts moved and the board read again");
     let windows: Vec<((f64, f64), f64)> = moved.pads.iter().flat_map(|(_, old, new)| [(*old, reach), (*new, reach)]).collect();
-    let lifted = match super::scoot::lift_window(&rd0, &sc0, &windows) {
+    let mut lifted = match super::scoot::lift_window(&rd0, &sc0, &windows) {
         Ok(l) => l,
         Err(e) => return fail(&format!("move: {}", e)),
     };
+    // A track cut at the window's edge would be held there, and what the patch can lay would turn on where
+    // the cut fell. So a net that loses copper is lifted whole and laid as the route lays a net, a pair as
+    // a pair; a net with a pour keeps what lies outside the window, since its pour joins it there.
+    let whole: Vec<String> = lifted.nets.iter().filter(|n| sc0.nets.iter().position(|m| m.name == **n).map_or(false, |k| !sc0.copper.zones.iter().any(|z| z.net as usize == k))).cloned().collect();
+    if !whole.is_empty() {
+        let spare: Vec<String> = sc0.nets.iter().map(|n| n.name.clone()).filter(|n| !whole.contains(n)).collect();
+        let all = reread(lifted.text.clone(), run.board).and_then(|(rd1, sc1)| super::scoot::lift_window_sparing(&rd1, &sc1, &[((0.0, 0.0), 1e9)], &spare));
+        match all {
+            Ok(l) => {
+                lifted.text = l.text;
+                lifted.tracks += l.tracks;
+                lifted.vias += l.vias;
+            }
+            Err(e) => return fail(&format!("move: {}", e)),
+        }
+    }
     let mut nets: Vec<String> = lifted.nets.iter().cloned().chain(sc0.pads.iter().filter(|p| p.net != 0 && parts.iter().any(|n| *n == p.ref_)).map(|p| sc0.nets[p.net as usize].name.clone())).collect();
     nets.sort();
     nets.dedup();
@@ -157,6 +174,8 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     let mut patch = cfg.clone();
     patch.nets = nets.clone();
     patch.except = Vec::new();
+    // (routed the once: a patch that does not close is said, and nothing wider is tried)
+    patch.once = true;
     let routed = match crate::route(sc.clone(), &patch) {
         Ok(r) => r,
         Err(e) => return fail(&format!("move: the board as lifted: {}", e)),
@@ -176,7 +195,7 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
         eprintln!("{}", l);
     }
     let near: Vec<String> = parts.iter().flat_map(|n| super::scoot::pads_stand(&sc3, n)).collect();
-    let what = format!("{} moved: {} pieces of track and {} vias of {} nets within {} mm of its pads lifted and laid again ({})", names, lifted.tracks, lifted.vias, nets.len(), reach, nets.join(" "));
+    let what = format!("{} moved: {} pieces of track and {} vias of {} nets with copper within {} mm of its pads lifted and laid again, a net with no pour whole ({})", names, lifted.tracks, lifted.vias, nets.len(), reach, nets.join(" "));
     if !open.is_empty() || !near.is_empty() || faults > 0 {
         for l in &near {
             eprintln!("{}", l);

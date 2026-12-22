@@ -107,13 +107,15 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
 
   Several parts are one move. `--to` puts the first part at X,Y (at ROT degrees, KiCad's angle) and the
   others keep their places against it; `--by` slides them and `--turn` turns them together about
-  `--about` (the middle of their places). A via in a pad goes with its pad. The copper within `--reach`
-  mm (2) of each of their pads, where it was and where it is, is lifted, any net's, and those nets and
-  the parts' own are laid again in one patch; nothing else on the board changes. The route's flags are
+  `--about` (the middle of their places). A via in a pad goes with its pad. A net with copper within
+  `--reach` mm (2) of one of their pads, where it was or where it is, is lifted whole, so no cut end
+  holds the new copper to the old; a net with a pour loses only what lies within the reach. Those nets
+  and the parts' own are laid again in one patch, routed the once, a pair as a pair; nothing else on
+  the board changes. The route's flags are
   `astar route`'s, and `--plan` writes the patch's plan, its `bypass` rows for the pairs of the nets it
   laid. A pad left open, a part on another part's pads, or one too near what stays: the lines say
   which, OUT is not written, exit 1. A locked part is refused. `astar: move: ...` says what was lifted
-  and the time; `-v` says where it went. 2.1 to 2.4 s on a 345-net board. Refill and judge as after a
+  and the time; `-v` says where it went. 2.3 to 5.5 s on a 345-net board. Refill and judge as after a
   route.
 - Pads the route left shut in, freed (a prototype, on its branch):
 
