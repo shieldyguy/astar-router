@@ -40,7 +40,7 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                                                cut. Nothing else changes. No way, or what moved stands too near
                                                                what stays: the lines say what, and OUT is not written: exit 1
        astar move IN.kicad_pcb -o OUT.kicad_pcb --part REF[,REF ...] (--to X,Y[,ROT] | [--by DX,DY] [--turn DEG] [--about X,Y])
-             [--reach MM] [--plan PLAN.json] [astar route's flags]
+             [--reach MM] [--laid-first] [--plan PLAN.json] [astar route's flags]
                                                                parts moved on a routed board, several as one: the first to X,Y at
                                                                ROT with the others keeping their places against it, or all slid by
                                                                DX,DY and turned DEG about X,Y (the middle of their places). The
@@ -264,7 +264,7 @@ fn free_flags(args: &[String]) -> (astar::io::free::Ask, Vec<String>) {
 
 /// `astar move`: its own flags; what is left is `astar route`'s.
 fn move_flags(args: &[String]) -> (astar::io::free::Ask, Vec<String>) {
-    const HOW: &str = "astar move takes --part REF[,REF ...] and --to X,Y[,ROT] (the first part there, at that angle; the others keep their places against it) or --by DX,DY and --turn DEG [--about X,Y] (slid, and turned about that point or the middle of the parts), and --reach MM (how far round the moved pads copper is lifted, 2); mm and degrees as the board file has them";
+    const HOW: &str = "astar move takes --part REF[,REF ...] and --to X,Y[,ROT] (the first part there, at that angle; the others keep their places against it) or --by DX,DY and --turn DEG [--about X,Y] (slid, and turned about that point or the middle of the parts), --reach MM (how far round the moved pads copper is lifted, 2), and --laid-first (the nets the move is for laid first through standing copper, kept only where the board is no worse); mm and degrees as the board file has them";
     let nums = |v: Option<&String>| -> Vec<f64> { v.map_or(Vec::new(), |s| s.split(',').map(|t| t.parse::<f64>().unwrap_or(f64::NAN)).collect()) };
     let mut ask = astar::io::free::Ask::default();
     let mut rest: Vec<String> = Vec::new();
@@ -302,6 +302,7 @@ fn move_flags(args: &[String]) -> (astar::io::free::Ask, Vec<String>) {
                     _ => refuse(HOW),
                 }
             }
+            "--laid-first" => ask.laid_first = true,
             _ => rest.push(args[i].clone()),
         }
         i += 1;

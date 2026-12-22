@@ -119,7 +119,7 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   outside the pad, on that pad alone; a bypass capacitor's via stub is such) stands as that pad's own
   job and gives way the same, a pad at a time: lifted, the pad is routed down again alone.
   A pair laid again is laid first, as in a route from nothing: what stands in its line is lifted at
-  once and routed again round it. So are the nets the move is for (the moved pads' own, and those
+  once and routed again round it. With `--laid-first` so are the nets the move is for (the moved pads' own, and those
   that went the long way round them): each is searched through standing copper at no price, and what
   it runs through is lifted and routed again round it. That board is kept where it closes with no
   stated pair lost and no more track than the board had before the move; else the move is routed

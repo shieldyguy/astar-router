@@ -43,6 +43,8 @@ pub struct Ask {
     pub whole_or_nothing: bool,
     /// `astar move`: these parts moved as one, and the copper round their pads laid again, the once
     pub shift: Option<(Vec<String>, super::scoot::Shift)>,
+    /// `astar move --laid-first`: the nets the move is for are laid first, through standing copper
+    pub laid_first: bool,
 }
 
 fn pad_name(sc: &Scene, p: usize) -> String {
@@ -106,7 +108,7 @@ fn laid(rd: &Read, routed: &Routed, seed: u64) -> Result<String, String> {
 /// Nothing is written where a moved pad stands on another part's pad, a pad is left open, what moved
 /// stands too near what stayed, or astar's check finds fault: exit 1 (4 for the check), and the lines
 /// say which. `--plan` gets the route's plan, the stated pairs' rows in it.
-pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shift, reach: Option<f64>) -> i32 {
+pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shift, reach: Option<f64>, laid_first: bool) -> i32 {
     let t0 = std::time::Instant::now();
     let tick = |what: &str| {
         if cfg.verbose {
@@ -276,13 +278,13 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     patch.except = Vec::new();
     // (routed the once: a board that does not close is said, and no other style is tried)
     patch.once = true;
-    // The nets the move is for, the moved pads' own and those that went the long way round them, are
+    // With `--laid-first` the nets the move is for, the moved pads' own and those that went the long way round them, are
     // seeds: each is laid in the first round as on a board with nothing of the other nets routed, and
     // what stands where it runs is lifted and routed again round it. That board is kept where it closes
     // with no stated pair lost and no more track on it than before the move; else the move is routed
     // again without seeds, and the one with less track is kept.
     let was_for = |n: &String| own.contains(n) || went_round.contains(n);
-    let seeds: Vec<u16> = first.iter().filter(|n| was_for(n)).filter_map(|n| sc.nets.iter().position(|m| m.name == *n)).map(|k| k as u16).collect();
+    let seeds: Vec<u16> = first.iter().filter(|n| laid_first && was_for(n)).filter_map(|n| sc.nets.iter().position(|m| m.name == *n)).map(|k| k as u16).collect();
     let whole = |b: &Scene| -> f64 { all_names.iter().map(|n| copper_of(b, n).0).sum() };
     let before_mm = whole(&sc_in);
     let (rd_cut, sc_cut) = (rd, sc);
@@ -486,7 +488,7 @@ fn pair_tracks(plan: &str) -> std::collections::BTreeMap<String, Vec<String>> {
 /// not be taken, 4 astar's own check found fault with what it wrote.
 pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
     if let Some((parts, how)) = &ask.shift {
-        return move_board(run, cfg, parts, how, ask.reach);
+        return move_board(run, cfg, parts, how, ask.reach, ask.laid_first);
     }
     let far = ask.reach.unwrap_or(3.0).max(1.0);
     // (the first lift is 2 mm: on the audio board 1 mm freed no pad, and a round that frees none is the dear one)
