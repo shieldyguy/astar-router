@@ -93,8 +93,9 @@ impl Router {
         let f = &self.f;
         let mut zones: Vec<Vec<u32>> = vec![Vec::new(); self.sc.nets.len()];
         let mut seen = vec![0u64; f.cells.len() / 64 + 1];
-        // (a narrow piece is drawn three nodes past the last tight one, and an end on its pad's true
-        // line lies a little off its nodes: the pocket ends that much short of the reach)
+        // (a narrow piece is drawn three nodes past the last tight one and ends on the node after, four
+        // steps: the pocket ends that much short of the reach. Four steps across the grid are longer
+        // than four along it, and there `commit` ends the piece a node or two sooner, within the reach)
         let reach = self.cfg.stub_mm - 4.0 * f.pitch;
         let grow = self.cfg.fence_mm + 2.0 * f.pitch;
         // a break in a pocket: the grid reads a node or two roomy between two tight stretches of one way

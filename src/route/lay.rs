@@ -209,6 +209,35 @@ impl Router {
                             }
                         }
                     }
+                    // (and no further than a stub goes, `stub`: a node narrow only by this, from which the
+                    // piece would end past the stub's reach of every pad of the net on the layer, keeps
+                    // the full width the search took it at)
+                    let reach = self.cfg.stub_mm + 1e-9;
+                    let near = |q: usize| {
+                        let (x, y) = (self.f.wx(run[q].2 as usize), self.f.wy(run[q].1 as usize));
+                        n.pads.iter().any(|&p| {
+                            let s = &self.sc.pads[p].shape;
+                            let b = s.bbox();
+                            x >= b.0 - reach && x <= b.2 + reach && y >= b.1 - reach && y <= b.3 + reach && s.dist(x, y) <= reach && self.pad_layers(p).contains(&(l as usize))
+                        })
+                    };
+                    loop {
+                        // (where the piece ends, were this its last narrow node on a side: on the full-width
+                        // node next to it, or on the node itself at an end of the run)
+                        let far: Vec<usize> = (0..fits.len()).filter(|&q| {
+                            raw[q] && !fits[q] && {
+                                let before = if q == 0 { Some(q) } else { Some(q - 1).filter(|&e| fits[e]) };
+                                let after = if q + 1 == fits.len() { Some(q) } else { Some(q + 1).filter(|&e| fits[e]) };
+                                before.into_iter().chain(after).any(|e| !near(e))
+                            }
+                        }).collect();
+                        if far.is_empty() {
+                            break;
+                        }
+                        for q in far {
+                            fits[q] = true;
+                        }
+                    }
                 }
                 let mut pts: Vec<Pt> = run.iter().zip(&fits).enumerate().map(|(q, (&(_, y, x), &ok))| ((self.f.wx(x as usize), self.f.wy(y as usize)), ok, q)).collect();
                 // the piece from a pad's centre to the first node: along the pad's fence when the node is

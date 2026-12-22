@@ -123,6 +123,36 @@ fn a_fine_pitch_pin_is_left_by_a_stub_and_the_run_keeps_its_width() {
 }
 
 #[test]
+fn a_stub_that_leaves_across_the_grid_ends_within_its_reach() {
+    // PWR asks 0.5 mm; its pin, U.1, is shut in but for a way out 0.66 mm wide that runs across the grid,
+    // at 45 degrees, where 0.5 mm does not fit. The stub's pocket ends 2.05 mm from the pin. A narrow
+    // piece is drawn three nodes past its pocket and ends on the node after: four steps, which across
+    // the grid would end it 2.62 mm from the pin. It ends a node sooner, within a stub's reach
+    let text = std::fs::read_to_string(fixture("stub_across.json")).unwrap();
+    let sc = Scene::parse(&text).unwrap();
+    let routed = route(sc.clone(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let plan = routed.plan();
+    let t = tracks(&plan);
+    let (narrow, full): (Vec<_>, Vec<_>) = t.iter().partition(|t| t.1 < 0.5 - 1e-9);
+    // one stub, and it stands on the pin (2.75 to 3.25 both ways)
+    assert_eq!(narrow.len(), 1, "{:?}", t);
+    let pin = (2.75, 2.75, 3.25, 3.25);
+    assert!(narrow[0].2.iter().any(|&p| off(p, pin) < 1e-6), "{:?}", narrow);
+    // no part of it further from the pin than a stub reaches, and it is narrow as far as its pocket goes
+    let reach = Cfg::default().stub_mm;
+    let far = narrow[0].2.iter().map(|&p| off(p, pin)).fold(0.0, f64::max);
+    assert!(far <= reach && far > 2.0, "{} mm: {:?}", far, narrow);
+    // the rest is at the net's width
+    assert!(!full.is_empty() && full.iter().all(|t| (t.1 - 0.5).abs() < 1e-9), "{:?}", t);
+    // and astar's own check, which measures it apart from the router, finds no width to name
+    let planes = astar::check::scene_planes(&astar::json::parse(&text).unwrap(), &sc);
+    let read = astar::check::plan::Plan::from_json(&astar::json::parse(&plan).unwrap()).unwrap();
+    let r = astar::check::check(&sc, &read, &planes);
+    assert!(r.findings.iter().all(|f| f.kind != "width"), "{:?}", r.findings);
+}
+
+#[test]
 fn a_gap_near_a_pad_is_no_stub() {
     // the wall and its gap 1.4 mm from pad A: nearer than a stub reaches (2.5 mm), but the board between
     // the pad and the gap is open, so a narrow piece there would be a narrowing in the middle of the
