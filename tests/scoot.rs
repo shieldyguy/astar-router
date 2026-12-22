@@ -287,6 +287,31 @@ fn a_move_lifts_the_copper_round_the_part_and_lays_it_again() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// The trim after a route (`trim_tails`) and a pour whose fill is as the board came: a pad's way down
+/// ends in a via that stands in a hole of the old fill (other copper stood there when the board was last
+/// filled). The via is on its pour by the pour's outline, and it and its track stay: taken off, the pad
+/// is left with no way down and the net is parted.
+#[test]
+fn the_trim_keeps_a_via_that_stands_in_a_hole_of_a_stale_fill() {
+    let (dir, board) = routed("stale");
+    let rd = astar::io::read(&board).unwrap();
+    let mut sc = rd.to_scene().unwrap();
+    let gnd = sc.nets.iter().position(|n| n.name == "GND").unwrap() as u16;
+    let spare = astar::io::scoot::loose_ends(&rd, &sc, &["GND".to_string()]);
+    // (a via of GND off every pad, with a track on it: a pad's way down)
+    let v = sc.copper.vias.iter().find(|v| v.net == gnd && sc.pads.iter().all(|p| p.shape.dist(v.x, v.y) > v.size) && sc.copper.tracks.iter().any(|t| t.net == gnd && t.path.iter().any(|p| matches!(p, PathPiece::Line(q) if (q[0] - v.x).hypot(q[1] - v.y) < 1e-6 || (q[2] - v.x).hypot(q[3] - v.y) < 1e-6)))).expect("dock routed has a GND pad's way down").clone();
+    let hole = vec![(v.x - 0.6, v.y - 0.6), (v.x + 0.6, v.y - 0.6), (v.x + 0.6, v.y + 0.6), (v.x - 0.6, v.y + 0.6)];
+    let mut holed = 0;
+    for z in sc.copper.zones.iter_mut().filter(|z| z.net == gnd) {
+        z.fill = vec![astar::scene::Island { outline: z.outline.clone(), holes: vec![hole.clone()] }];
+        holed += 1;
+    }
+    assert!(holed > 0, "dock has a GND pour");
+    let t = astar::io::scoot::trim_tails(&rd, &sc, &["GND".to_string()], &spare).unwrap();
+    assert_eq!((t.tracks, t.vias), (0, 0), "the trim took off copper of a net that was whole");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// `astar move --again NET` with no part: nothing moves, the named net is lifted and laid again, the
 /// rest stands, every net joined.
 #[test]

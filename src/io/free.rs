@@ -167,21 +167,21 @@ fn move_as(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shif
     let mut whole_board = cfg.clone();
     whole_board.once = true;
     // (the nets a read lays copper on: not joined as the board lies, or a stated pair without its track)
-    let lays = |r: &crate::Routed| -> Vec<String> {
-        // (not a bypass pair's track, and not a near run on a net whose pads the board's copper joins
-        // already: those are stated pairs given their track where there is now room, and no net is parted)
+    let lays = |r: &crate::Routed, pairs: bool| -> Vec<String> {
+        // (a bypass pair's track, or a near run on a net whose pads the board's copper joins already,
+        // is a stated pair given its track where there is now room: no net is parted by its want)
         let one = |net: u16| {
             let ro = &r.router;
             let pads = &ro.sc.nets[net as usize].pads;
             ro.sc.nets[net as usize].plane.is_none() && !ro.sc.copper.zones.iter().any(|z| z.net == net) && pads.first().and_then(|p| ro.old_isle(*p)).map_or(false, |k| pads.iter().all(|p| ro.old_isle(*p) == Some(k)))
         };
-        let mut v: Vec<String> = r.router.jobs.iter().filter(|j| (!j.tracks.is_empty() || !j.vias.is_empty()) && j.kind.name != "bypass" && !(j.kind.name == "net" && one(j.net))).map(|j| r.router.sc.nets[j.net as usize].name.clone()).collect();
+        let mut v: Vec<String> = r.router.jobs.iter().filter(|j| (!j.tracks.is_empty() || !j.vias.is_empty()) && pairs == (j.kind.name == "bypass" || (j.kind.name == "net" && one(j.net)))).map(|j| r.router.sc.nets[j.net as usize].name.clone()).collect();
         v.sort();
         v.dedup();
         v
     };
     let (had, detours, came_open, came_faults, came_laid) = match crate::route(sc_in.clone(), &whole_board) {
-        Ok(r) => (pair_tracks(&r.plan()), crate::report::inway::rows(&r.router), r.open_nets().iter().map(|n| n.0.to_string()).collect::<Vec<String>>(), crate::check::of_run(&rd_in.scene, &sc_in, &r.plan()).0, lays(&r)),
+        Ok(r) => (pair_tracks(&r.plan()), crate::report::inway::rows(&r.router), r.open_nets().iter().map(|n| n.0.to_string()).collect::<Vec<String>>(), crate::check::of_run(&rd_in.scene, &sc_in, &r.plan()).0, (lays(&r, false), lays(&r, true))),
         Err(e) => return fail(&format!("move: the board as it came: {}", e)),
     };
     tick("the board as it came read by the route");
@@ -463,15 +463,17 @@ fn move_as(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shif
     // (which lays nothing on a board that is joined). A net in pieces that was whole as the board came,
     // or a fault its own check finds that the board did not come with, and nothing is written.
     // (a board written back as it came is the board that was read at the start)
-    let parted: Vec<String> = if text == rd_in.board.doc.text() { Vec::new() } else { match crate::route(sc3.clone(), &whole_board) {
-        Ok(r) => r.open_nets().iter().filter(|n| !came_open.iter().any(|c| c == n.0)).map(|n| format!("astar: move: the board as it would be written has {} in pieces: {} of its {} pads joined", n.0, n.1, n.2))
-            .chain(lays(&r).into_iter().filter(|n| !came_laid.contains(n)).map(|n| format!("astar: move: the board as it would be written is not whole at {}: a route of it lays copper there", n)))
+    let (parted, gains): (Vec<String>, Vec<String>) = if text == rd_in.board.doc.text() { (Vec::new(), Vec::new()) } else { match crate::route(sc3.clone(), &whole_board) {
+        Ok(r) => (r.open_nets().iter().filter(|n| !came_open.iter().any(|c| c == n.0)).map(|n| format!("astar: move: the board as it would be written has {} in pieces: {} of its {} pads joined", n.0, n.1, n.2))
+            .chain(lays(&r, false).into_iter().filter(|n| !came_laid.0.contains(n)).map(|n| format!("astar: move: the board as it would be written is not whole at {}: a route of it lays copper there", n)))
             .chain(crate::check::of_run(&rd3.scene, &sc3, &r.plan()).0.into_iter().filter(|l| l.starts_with("astar:   ") && !came_faults.contains(l)).map(|l| format!("astar: move: the board as it would be written: {}", l.trim_start_matches("astar:").trim())))
             .collect(),
+            // (a gain to be had: a stated pair that had no room for its track and has it now)
+            lays(&r, true).into_iter().filter(|n| !came_laid.1.contains(n)).map(|n| format!("astar: move: a gain to be had: a stated pair of {} has room for its track on the board as written, which it had not before; the move does not lay it", n)).collect()),
         Err(e) => return Err(fail(&format!("move: the board as it would be written: {}", e))),
     } };
     tick("the board as written read by the route");
-    lines.extend(routed.lines(cfg.verbose).iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:") || l.starts_with("astar: bypass:")).chain(said.iter()).cloned());
+    lines.extend(routed.lines(cfg.verbose).iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:") || l.starts_with("astar: bypass:")).chain(said.iter()).chain(gains.iter()).cloned());
     let near: Vec<String> = parts.iter().flat_map(|n| super::scoot::pads_stand(&sc3, n)).collect();
     let (tracks, vias) = (cut_old.tracks + cut_new.tracks + off_tracks, cut_old.vias + cut_new.vias + off_vias);
     let st = &routed.router.stats;
