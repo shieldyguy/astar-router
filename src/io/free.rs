@@ -997,8 +997,12 @@ fn net_legs(sc: &Scene, k: usize) -> Vec<(u16, usize, Vec<usize>, Vec<usize>)> {
             if pcs[a].0 & pcs[b].0 == 0 || on[a].iter().any(|q| on[b].contains(q)) {
                 continue;
             }
-            let reach = pcs[a].2 + pcs[b].2 - TOUCH;
-            if pcs[a].1.iter().any(|s| pcs[b].1.iter().any(|t| seg_seg_dist2(s.0, s.1, t.0, t.1).sqrt() <= reach)) {
+            // (joined as the board file's own count has it, and as the trim after the route does: an end
+            // of the one, or a via's middle, within the other's copper. Copper that only overlaps at
+            // its edges is no joint: a piece taken for spare by that would leave an end loose)
+            let ends = |x: usize| [pcs[x].1[0].0, pcs[x].1[pcs[x].1.len() - 1].1];
+            let on_it = |x: usize, y: usize| ends(x).iter().any(|&e| pcs[y].1.iter().any(|t| seg_seg_dist2(e, e, t.0, t.1).sqrt() <= pcs[y].2 + TOUCH));
+            if on_it(a, b) || on_it(b, a) {
                 adj[a].push(b);
                 adj[b].push(a);
             }
