@@ -74,6 +74,8 @@ pub struct PairFig {
     pub nh: Option<f64>,
     /// the nearer capacitor's pad it is joined to, where it is not joined to the pin itself (`bypass::chain`)
     pub to: Option<usize>,
+    /// the other way goes into a pour of the net under both pads; without one it is two vias and a track
+    pub pour: bool,
 }
 
 pub struct Router {

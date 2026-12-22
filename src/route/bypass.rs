@@ -171,7 +171,7 @@ impl Router {
         let l = self.pad_layers(b)[0];
         let d = mates.iter().filter(|&&q| self.pad_layers(q).contains(&l)).map(|&q| self.sc.pads[b].shape.gap(&self.sc.pads[q].shape)).fold(f64::MAX, f64::min);
         let (reach, other, _) = self.pair_reach(net, b, &mates, l, d, d);
-        self.bypass_fig.insert(b, super::PairFig { gap: d, reach, other: other.clone(), mm: None, nh: None, to: Some(mates[0]).filter(|_| mates != self.old.near[k].1) });
+        self.bypass_fig.insert(b, super::PairFig { gap: d, reach, other: other.clone(), mm: None, nh: None, to: Some(mates[0]).filter(|_| mates != self.old.near[k].1), pour: other.contains("into its pour") });
         let found = if d > reach { None } else { self.pair_way(net, b, &mates, l, reach) };
         let why = match &found {
             None if d > reach => Some(format!("the pads are {:.1} mm apart on {}, and past {:.1} mm a track is the longer way: {}", d, self.sc.layers[l], reach, other)),
