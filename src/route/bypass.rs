@@ -155,6 +155,38 @@ impl Router {
         best.map_or(mates.clone(), |x| vec![x.1])
     }
 
+    /// A pair on opposite sides of the board, as it is joined: down through the board by a via at the
+    /// pin (a stub away where the pad cannot hold it) and across to the capacitor's pad on its side.
+    /// The gap between the two pads as seen from above, in mm, and that way's inductance in nH.
+    pub(crate) fn across(&self, cap: usize, pin: usize) -> (f64, f64) {
+        let net = self.sc.pads[cap].net;
+        let (lc, lp) = (self.pad_layers(cap)[0], self.pad_layers(pin)[0]);
+        let d = self.sc.pads[cap].shape.gap(&self.sc.pads[pin].shape);
+        let (pad, drill) = self.sc.via_of(net as usize);
+        let st = &self.stack;
+        let barrel = via(drill, st.span(lc, lp), st.via_plating, st.temp, st.rise, None).l;
+        let stub = if self.holds_via(pin) { 0.0 } else { self.pair_reach(net, pin, &[], lp, 0.0, pad).2 };
+        (d, stub + barrel + self.pair_reach(net, cap, &[], lc, 0.0, d).2)
+    }
+
+    /// What a capacitor's ground pad adds to its pin's loop, in nH: nothing where the pad stands in a
+    /// ground pour or plane on its own layer, else the board's via from it to the nearest layer that
+    /// has ground under it. None where the part has no ground pad or no ground is under it. (Whether
+    /// that ground reaches the chip's own ground pin unbroken is not looked at.)
+    pub(crate) fn ground_side(&self, cap: usize) -> Option<f64> {
+        let c = &self.sc.pads[cap];
+        let g = (0..self.sc.pads.len()).find(|&q| q != cap && self.sc.pads[q].ref_ == c.ref_ && self.is_ground(self.sc.pads[q].net))?;
+        let (gn, l) = (self.sc.pads[g].net, self.pad_layers(g)[0]);
+        let at = (self.sc.pads[g].x, self.sc.pads[g].y);
+        let under = |m: usize| self.sc.nets[gn as usize].plane == Some(m) || self.sc.copper.zones.iter().any(|z| z.net == gn && z.layer == m && z.outline.len() >= 3 && crate::io::num::inside(&z.outline, at));
+        if under(l) {
+            return Some(0.0);
+        }
+        let st = &self.stack;
+        let (_, drill) = self.sc.via_of(gn as usize);
+        (0..self.sc.layers.len()).filter(|&m| m != l && under(m)).map(|m| via(drill, st.span(l, m), st.via_plating, st.temp, st.rise, None).l).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.min(x))))
+    }
+
     /// A pair's track: found touching nothing and no longer than the way through the board, laid, and
     /// locked.
     pub(crate) fn route_pair(&mut self, j: usize) {
