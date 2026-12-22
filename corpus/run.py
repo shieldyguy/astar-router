@@ -70,7 +70,14 @@ def route(astar, scene, plan, log, budget, mem_gb):
     capped (two jobs share the machine: past the cap an allocation fails and astar dies, which is a crash)"""
     cmd = ["nice", "-n", "10", astar, "route", scene, plan, "--seconds", str(budget)]
     cap = int(mem_gb * (1 << 30))
-    limit = (lambda: resource.setrlimit(resource.RLIMIT_AS, (cap, cap))) if mem_gb > 0 else None
+    def limit():
+        # (macOS takes no address-space limit: the job runs without the cap there)
+        try:
+            resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+        except (ValueError, OSError):
+            pass
+    if mem_gb <= 0:
+        limit = None
     t0 = time.time()
     with J.heavy_slot():
         t0 = time.time()
