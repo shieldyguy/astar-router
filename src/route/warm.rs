@@ -25,6 +25,8 @@ impl Router {
     /// copper would have been: it goes back into the scene at once.
     pub(crate) fn stand_warm(&mut self) {
         let warm = self.sc.warm.clone();
+        // (the pads' own ways down into a pour: job, net, where its vias stand)
+        let mut lean: Vec<(usize, u16, Vec<(usize, usize)>)> = Vec::new();
         for (net, pad, tracks, vias) in &warm {
             let Some(j) = self.warm_job(*net, *pad) else { continue };
             let more = self.more_clr(*net);
@@ -49,9 +51,31 @@ impl Router {
                 self.via_owner.insert((*net, x as u16, y as u16), j);
                 self.jobs[j].vias.push((x as u16, y as u16));
             }
+            if pad.is_some() && self.sc.nets[*net as usize].plane.is_none() {
+                lean.push((j, *net, vias.iter().map(|v| self.f.node_near(v.x, v.y)).collect()));
+            }
             self.jobs[j].tracks = drawn;
             self.jobs[j].done = true;
             self.jobs[j].stood = true;
+        }
+        // with everything stood: a pad's way down into a pour leans on the fill its vias stand in, as one
+        // the route laid does (`fill`)
+        let mut fills: std::collections::HashMap<u16, Option<super::fill::Pour>> = std::collections::HashMap::new();
+        for (j, net, at) in lean {
+            if !fills.contains_key(&net) {
+                let pm = self.pour(net);
+                fills.insert(net, pm);
+            }
+            let Some(pm) = &fills[&net] else { continue };
+            for (x, y) in at {
+                for l in 0..self.f.nl {
+                    let cell = self.f.idx(l, y, x);
+                    let c = pm.comp[cell] as usize;
+                    if c != 0 {
+                        self.jobs[j].pour_ends.push((cell as u32, pm.comp_group[c]));
+                    }
+                }
+            }
         }
     }
 

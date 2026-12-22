@@ -81,6 +81,7 @@ impl Router {
         // that cares where it runs, and what comes after stands clear of it)
         let duo = |r: &Router, j: usize| !pair(r, j) && r.duos.iter().any(|d| !d.off && (d.p == r.jobs[j].net || d.n == r.jobs[j].net));
         let order: Vec<usize> = (0..n).filter(|&j| pair(self, j)).chain((0..n).filter(|&j| duo(self, j))).chain((0..n).filter(|&j| !pair(self, j) && !duo(self, j))).collect();
+        self.pair_first = self.jobs.iter().any(|j| j.stood);
         for j in order {
             if self.out_of_time() {
                 break;
@@ -91,6 +92,7 @@ impl Router {
             }
             self.route_job(j);
         }
+        self.pair_first = false;
         let mut round = 0;
         // (how many rounds have had each set of jobs to route again)
         let mut seen: HashMap<Vec<usize>, u32> = HashMap::new();

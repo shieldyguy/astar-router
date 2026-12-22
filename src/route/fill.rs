@@ -508,7 +508,7 @@ impl Router {
     /// no longer joins, or a track that ends in fill since cut off?
     pub(crate) fn pour_stale(&self, j: usize) -> bool {
         let job = &self.jobs[j];
-        if job.pour_pads.is_empty() || !job.done {
+        if (job.pour_pads.is_empty() && job.pour_ends.is_empty()) || !job.done {
             return false;
         }
         let Some(pm) = self.pour(job.net) else { return false };

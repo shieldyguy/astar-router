@@ -229,8 +229,8 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     // the scene the route gets: the free nets' copper out of the fixed copper, and that of the nets not
     // in the first round warm
     let mut warm_sc = sc.clone();
-    // (a plane net's copper from one pad down to its plane stands as that pad's drop: `plane_drops`)
-    let named_pads: Vec<usize> = cfg.taps.iter().chain(cfg.near.iter()).chain(cfg.bypass.iter()).flat_map(|(a, b)| [a, b]).filter_map(|n| pad_of(&sc, n)).collect();
+    // (copper from one pad down to its net's plane or pour stands as that pad's own job: `plane_drops`)
+    let named_pads: Vec<usize> = cfg.taps.iter().flat_map(|(a, b)| [a, b]).filter_map(|n| pad_of(&sc, n)).chain(sc.taps.iter().map(|t| t.0)).collect();
     let drops = plane_drops(&sc, &named_pads);
     let (gone_t, gone_v): (Vec<usize>, Vec<usize>) = (drops.iter().flat_map(|d| d.2.iter().copied()).collect(), drops.iter().flat_map(|d| d.3.iter().copied()).collect());
     let mut warm_ids: Vec<(u16, Option<usize>)> = Vec::new();
@@ -242,6 +242,15 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     warm_sc.copper.tracks.retain(|_| { i += 1; !gone_t.contains(&(i - 1)) });
     let mut i = 0;
     warm_sc.copper.vias.retain(|_| { i += 1; !gone_v.contains(&(i - 1)) });
+    if cfg.verbose {
+        let mut per: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for d in &drops {
+            per.entry(sc.nets[d.0 as usize].name.clone()).or_default().push(pad_name(&sc, d.1));
+        }
+        for (n, pads) in &per {
+            eprintln!("astar: move: {}: the way down of {} pad(s) stands as each pad's own job: {}", n, pads.len(), pads.join(" "));
+        }
+    }
     let mut drop_nets: Vec<String> = drops.iter().map(|d| sc.nets[d.0 as usize].name.clone()).collect();
     drop_nets.sort();
     drop_nets.dedup();
@@ -319,7 +328,7 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     let (tracks, vias) = (cut_old.tracks + cut_new.tracks + off_tracks, cut_old.vias + cut_new.vias + off_vias);
     let st = &routed.router.stats;
     let what = format!(
-        "{} moved: {} pieces of track and {} vias of {} nets lifted and laid again in {} round(s), {} routing(s). Routed first: the moved pads' own ({}), those the pads now stand on ({}), those that went the long way round them ({}); lifted by the rounds ({}), and of the plane nets the way down of ({}); fixed copper cut at the pads ({})",
+        "{} moved: {} pieces of track and {} vias of {} nets lifted and laid again in {} round(s), {} routing(s). Routed first: the moved pads' own ({}), those the pads now stand on ({}), those that went the long way round them ({}); lifted by the rounds ({}), and the way down to its plane or pour of ({}); fixed copper cut at the pads ({})",
         names, tracks, vias, nets.len(), st.rounds, st.routings, own.join(" "), stood_on.join(" "), went_round.join(" "), pressed.join(" "), drops_said.join(", "), fixed_cut.join(" ")
     );
     if !open.is_empty() || !near.is_empty() || faults > 0 {
@@ -785,12 +794,14 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
     }
 }
 
-/// The copper of the plane nets that is one pad's way down to its plane and nothing else: tracks and
-/// vias that touch each other and that one pad, a surface pad off its plane's layer, with a through via
-/// outside the pad. Each: (net, pad, its tracks, its vias), as indices into the scene's copper. Such
-/// copper can stand as the pad's drop (`route::warm`). What joins two pads, what is locked, a via in
-/// its pad or one that is not through, and the copper of a pad in `named` (a stated tap, near pair or
-/// bypass pair: other jobs' copper too) is not among them: it is fixed.
+/// The copper of the nets with a plane or a pour that is one pad's way down and nothing else: tracks
+/// and vias that touch each other and that one pad, a surface pad off its plane's layer, with a through
+/// via outside the pad. Each: (net, pad, its tracks, its vias), as indices into the scene's copper. Such
+/// copper can stand as the pad's own job (`route::warm`). Two pieces that meet only on a pad are two
+/// things: a bypass pair's track and the capacitor's via stub both start at the capacitor's middle, and
+/// the stub is the capacitor's way down. What joins two pads, what is locked, a via in its pad or one
+/// that is not through, and the copper of a pad in `named` (a tapped pin: its run is its only copper)
+/// is not among them: it is fixed.
 fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<usize>)> {
     use crate::geom::{arc_points, seg_seg_dist2};
     use crate::scene::PathPiece;
@@ -798,7 +809,10 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
     let mut out = Vec::new();
     let nl = sc.layers.len();
     for k in 1..sc.nets.len() {
-        let Some(pl) = sc.nets[k].plane else { continue };
+        let pl = sc.nets[k].plane;
+        if pl.is_none() && !sc.copper.zones.iter().any(|z| z.net as usize == k) {
+            continue;
+        }
         let ts: Vec<usize> = (0..sc.copper.tracks.len()).filter(|&i| sc.copper.tracks[i].net as usize == k && !sc.copper.tracks[i].drawn).collect();
         let vs: Vec<usize> = (0..sc.copper.vias.len()).filter(|&i| sc.copper.vias[i].net as usize == k).collect();
         let pads = &sc.nets[k].pads;
@@ -822,6 +836,13 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
             pcs.push((mask, vec![((v.x, v.y), (v.x, v.y))], v.size / 2.0));
         }
         let n = pcs.len();
+        // (the pads each piece lies on: two pieces that meet on a pad are joined by the pad, and are not
+        // one piece of copper)
+        let on: Vec<Vec<usize>> = (0..n).map(|a| pads.iter().copied().filter(|&q| {
+            let pad = &sc.pads[q];
+            let mask = if pad.tht { (1u32 << nl) - 1 } else if pad.back { 1 << (nl - 1) } else { 1 };
+            pcs[a].0 & mask != 0 && pcs[a].1.iter().any(|s| pad.shape.dist_seg(s.0, s.1) <= pcs[a].2 - TOUCH)
+        }).collect()).collect();
         let mut up: Vec<usize> = (0..n).collect();
         fn find(up: &mut [usize], mut a: usize) -> usize {
             while up[a] != a {
@@ -832,7 +853,7 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
         }
         for a in 0..n {
             for b in a + 1..n {
-                if pcs[a].0 & pcs[b].0 == 0 {
+                if pcs[a].0 & pcs[b].0 == 0 || on[a].iter().any(|q| on[b].contains(q)) {
                     continue;
                 }
                 let reach = pcs[a].2 + pcs[b].2 - TOUCH;
@@ -845,10 +866,8 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
         // the pads each island touches
         let mut of: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
         for &q in pads {
-            let pad = &sc.pads[q];
-            let mask = if pad.tht { (1u32 << nl) - 1 } else if pad.back { 1 << (nl - 1) } else { 1 };
             for a in 0..n {
-                if pcs[a].0 & mask != 0 && pcs[a].1.iter().any(|s| pad.shape.dist_seg(s.0, s.1) <= pcs[a].2 - TOUCH) {
+                if on[a].contains(&q) {
                     let r = find(&mut up, a);
                     let e = of.entry(r).or_default();
                     if !e.contains(&q) {
@@ -860,7 +879,7 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
         for (r, on) in of {
             let [q] = on[..] else { continue };
             let pad = &sc.pads[q];
-            if pad.tht || named.contains(&q) || pl == if pad.back { nl - 1 } else { 0 } {
+            if pad.tht || named.contains(&q) || pl == Some(if pad.back { nl - 1 } else { 0 }) {
                 continue;
             }
             let mine: Vec<usize> = (0..n).filter(|&a| find(&mut up, a) == r).collect();

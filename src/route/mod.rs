@@ -90,6 +90,9 @@ pub struct Router {
     pub(crate) wear: Vec<u8>,
     /// how dear a clash is now, as a multiple of its first price
     pub(crate) pressure: f64,
+    /// the first round of a route begun from standing copper (`warm`): a pair laid now takes its line
+    /// as the first thing on the board, as it is in a route from nothing, and what stands in it gives way
+    pub(crate) pair_first: bool,
     /// the last pass: no clash may be made
     pub(crate) strict: bool,
     /// per net: every via it has, as nodes (x, y)
@@ -825,6 +828,7 @@ impl Router {
             jobs: Vec::new(),
             wear: Vec::new(),
             pressure: 1.0,
+            pair_first: false,
             strict: false,
             net_vias: vec![Vec::new(); nn],
             net_tht: vec![Vec::new(); nn],

@@ -167,7 +167,8 @@ impl Router {
             dear_cost: if ask.down { ((self.cfg.share_mm * 1000.0) as u32).max(1) } else { 0 },
             toll_mul: ((self.sc.nets[net as usize].width / self.sc.rules.track).round() as u32).clamp(1, 8),
             weight256: (self.cfg.weight * 256.0).round() as u64,
-            weight256_soft: (self.cfg.weight_soft * 256.0).round() as u64,
+            // (a search that pays nothing to go through other copper is as sure of its way as one that touches none)
+            weight256_soft: ((if ask.rip_mm == 0.0 { self.cfg.weight } else { self.cfg.weight_soft }) * 256.0).round() as u64,
             own_vias: &ask.own_vias,
             own_pads: &ask.own_pads,
             via_gap2: self.kinds[kind].gap2,

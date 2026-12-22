@@ -57,6 +57,10 @@ struct Grown {
 
 pub const NET: JobKind = JobKind { name: "net", pass: "route", route: Router::route_net };
 
+/// One pad of a net with a pour, down into the pour by itself: the job of a pad whose own way down the
+/// board came with (`route::warm`). Routed, it is the net's tree with every other pad taken as joined.
+pub const POUR_DROP: JobKind = JobKind { name: "pour drop", pass: "route", route: Router::route_tree };
+
 impl Router {
     /// One job a net that has no plane: wide nets first (they need the room), then the short before
     /// the long.
@@ -94,6 +98,13 @@ impl Router {
         let (first, rest): (Vec<_>, Vec<_>) = nets.into_iter().partition(|&(ni, _, _)| self.duo_of(ni as u16).is_some());
         for (ni, _, _) in first.into_iter().chain(rest) {
             self.add_job(Job::new(NET, ni as u16, None));
+        }
+        // (a pad of a poured net whose own way down stands on the board has a job of its own: `warm`)
+        let own: Vec<(u16, usize)> = self.sc.warm.iter().filter(|w| self.sc.nets[w.0 as usize].plane.is_none()).filter_map(|w| w.1.map(|p| (w.0, p))).collect();
+        for (net, p) in own {
+            if self.net_job(net).is_some() && !self.drop_of.contains_key(&p) {
+                self.add_job(Job::new(POUR_DROP, net, Some(p)));
+            }
         }
     }
 
@@ -223,10 +234,21 @@ impl Router {
     /// already (`Job::trunk`) starts its tree at the two pads that track joins.
     pub(crate) fn route_tree(&mut self, j: usize) {
         let net = self.jobs[j].net;
-        self.full_at.retain(|k| k.0 != net);
+        // (a pad's own job: that pad alone is routed, with what old copper joins to it)
+        let only = self.jobs[j].pad;
+        if only.is_none() {
+            self.full_at.retain(|k| k.0 != net);
+        }
         self.jobs[j].small_links.clear();
         let pads: Vec<usize> = self.sc.nets[net as usize].pads.clone();
         let n = pads.len();
+        // the pads this job does not route: in a pad's own job every pad but that one and those old
+        // copper joins to it; in the net's job the pads that have a job of their own
+        let with_only: Vec<usize> = only.map_or(Vec::new(), |p| self.old.of_pad.get(&p).map_or(vec![p], |&k| self.old.isles[k].pads.clone()));
+        let others: Vec<usize> = (0..n).filter(|&i| match only {
+            Some(_) => !with_only.contains(&pads[i]),
+            None => self.drop_of.get(&pads[i]).map_or(false, |&q| q != j),
+        }).collect();
         // node -> pad, for telling which pad a path ended on
         // (two pads that face each other may have the one node between them: both are kept)
         let mut at: HashMap<(u8, u16, u16), Vec<usize>> = HashMap::new();
@@ -243,7 +265,7 @@ impl Router {
         let mut pad_via: Vec<Option<(u16, u16)>> = vec![None; n];
         for i in 0..n {
             let p = pads[i];
-            if !self.ringed(p) {
+            if !self.ringed(p) || others.contains(&i) {
                 continue;
             }
             let l = self.pad_layers(p)[0];
@@ -320,7 +342,7 @@ impl Router {
         let mut by: Vec<(usize, usize)> = Vec::new();
         for (k, (b, mates)) in self.old.near.clone().into_iter().enumerate() {
             let Some(ib) = pads.iter().position(|&p| p == b) else { continue };
-            if self.sc.pads[b].net != net || self.old.tapped.contains(&b) {
+            if self.sc.pads[b].net != net || self.old.tapped.contains(&b) || only.is_some() {
                 continue;
             }
             // (two pads the net's half of a pair's run joins already, `Job::trunk`: no second track between them)
@@ -385,7 +407,7 @@ impl Router {
         // The guides next (`guide`): the net taken from one pad to another through its checkpoints, as one
         // track, before anything else of it is routed. A guide that has no way is not laid another way:
         // the net is left as it stands, and the report says which leg and what is in the way.
-        let mine: Vec<usize> = (0..self.guided.len()).filter(|&gi| self.guided[gi].net == net).collect();
+        let mine: Vec<usize> = (0..self.guided.len()).filter(|&gi| self.guided[gi].net == net && only.is_none()).collect();
         for gi in mine {
             let (a, b) = (self.guided[gi].from.clone(), self.guided[gi].to.clone());
             // (an end is a pad of the net, or a place on an island of its old copper)
@@ -550,9 +572,16 @@ impl Router {
                 // (and the track itself: another pad of the net is joined to it wherever that is nearest)
                 g.tree.extend(self.jobs[j].trunk.as_ref().map_or(Vec::new(), |t| t.on.iter().map(|o| o.0).collect()));
             }
+            // (a pad's own job: the tree is the rest of the net, taken below)
+            _ if only.is_some() => {}
             (Some(_), Some(grp), None) if size.contains_key(&grp) => take(Come::Fill(grp), self, &mut g),
             _ => take(Come::Pad(seed), self, &mut g),
         }
+        // (the pads that are not this job's are joined as far as it goes: each with its fill and its copper)
+        for &i in &others {
+            take(Come::Pad(i), self, &mut g);
+        }
+        let ends_before = g.ends.len();
         // the pads the board itself leaves no way to (`Job::walled`): one with no node to stand on, and
         // those a routing before this saw walled in. What stays does not change, so they are not tried
         // again; but a pour's fill does, and a net with one is asked afresh each time.
@@ -570,7 +599,7 @@ impl Router {
         let mut no_link: Vec<u32> = Vec::new();
         // old copper of the net that no pad stands on is part of the net all the same (KiCad counts a
         // track that hangs loose as not joined): each such island is joined like a pad, once the pads are
-        let lone: Vec<usize> = (0..self.old.isles.len()).filter(|&k| self.old.isles[k].net == net && self.old.isles[k].pads.is_empty()).collect();
+        let lone: Vec<usize> = (0..self.old.isles.len()).filter(|&k| only.is_none() && self.old.isles[k].net == net && self.old.isles[k].pads.is_empty()).collect();
         let mut loose: Vec<usize> = Vec::new();
         loop {
             let next = (0..n).filter(|&i| !g.joined[i] && !failed[i]).min_by(|&a, &b| g.mind[a].partial_cmp(&g.mind[b]).unwrap());
@@ -883,8 +912,13 @@ impl Router {
         }
         self.jobs[j].loose = loose.iter().filter_map(|&k| self.old.isles[k].nodes.first().map(|&(_, y, x)| (self.f.wx(x as usize), self.f.wy(y as usize)))).collect();
         if let Some(pm) = &pour {
-            self.jobs[j].pour_pads = pm.pad_group.clone();
-            self.jobs[j].pour_ends = g.ends;
+            // (a pad's own job leans on the fill only where its own track ends in it)
+            if only.is_none() {
+                self.jobs[j].pour_pads = pm.pad_group.clone();
+                self.jobs[j].pour_ends = g.ends;
+            } else {
+                self.jobs[j].pour_ends = g.ends.split_off(ends_before);
+            }
         }
         self.jobs[j].open = (0..n).filter(|&i| !g.joined[i]).map(|i| pads[i]).collect();
         // (a pad that came in with the fill or with old copper after all is not walled)
