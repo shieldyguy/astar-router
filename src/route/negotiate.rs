@@ -137,6 +137,32 @@ impl Router {
                     // (few enough to name: which nets keep each other going)
                     let names: Vec<String> = bad.iter().map(|&j| format!("{} {}{}", self.jobs[j].kind.name, self.sc.nets[self.jobs[j].net as usize].name, if self.clashing(j) { "" } else { " (not clashing)" })).collect();
                     eprintln!("  again: {}", names.join(", "));
+                    // (and where: each stretch of a job's own paths that stands in another's copper, from
+                    // its first node to its last as the path runs, and the jobs it clashes with)
+                    for &j in bad.iter().filter(|&&j| self.clashing(j)) {
+                        let with: Vec<String> = self.pairs.iter().filter(|p| p.0 == j || p.1 == j).map(|p| if p.0 == j { p.1 } else { p.0 }).map(|q| format!("{} {}", self.jobs[q].kind.name, self.sc.nets[self.jobs[q].net as usize].name)).collect();
+                        let (w, h) = (self.f.w, self.f.h);
+                        // (a stretch: its layer, its first node, its last, how many nodes)
+                        let mut runs: Vec<(usize, (usize, usize), (usize, usize), usize)> = Vec::new();
+                        let mut seen: Vec<usize> = Vec::new();
+                        for &ci in &self.jobs[j].clash_cells {
+                            if seen.contains(&ci) {
+                                continue;
+                            }
+                            seen.push(ci);
+                            let (l, x, y) = (ci / (w * h), ci % w, (ci / w) % h);
+                            match runs.last_mut() {
+                                Some(r) if r.0 == l && r.2 .0.abs_diff(x) <= 1 && r.2 .1.abs_diff(y) <= 1 => {
+                                    r.2 = (x, y);
+                                    r.3 += 1;
+                                }
+                                _ => runs.push((l, (x, y), (x, y), 1)),
+                            }
+                        }
+                        let at = |p: (usize, usize)| format!("({:.1}, {:.1})", self.f.wx(p.0), self.f.wy(p.1));
+                        let places: Vec<String> = runs.iter().map(|r| if r.3 == 1 { format!("{} {}", self.sc.layers[r.0], at(r.1)) } else { format!("{} {} to {} ({} nodes)", self.sc.layers[r.0], at(r.1), at(r.2), r.3) }).collect();
+                        eprintln!("    {} {} clashes with {}{}", self.jobs[j].kind.name, self.sc.nets[self.jobs[j].net as usize].name, with.join(", "), if places.is_empty() { String::new() } else { format!(": its own paths in other copper at {}", places.join("; ")) });
+                    }
                 }
             }
             // rounds that come back to the same jobs to route again are going round in a circle (nets

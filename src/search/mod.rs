@@ -178,6 +178,9 @@ pub struct Search {
     aside: Vec<Aside>,
     /// a front has refused a step since this was last cleared (`Router::solve`)
     pub front_shut: bool,
+    /// the last search's first phase ran dry: it tried every node it could reach without touching
+    /// another net's routed copper, and none was a goal
+    pub dry: bool,
     tmark: Vec<u64>,
     tlist: Vec<usize>,
     /// goals that cost `Query::dear_cost` to end on
@@ -204,6 +207,7 @@ impl Search {
             queue: Queue::new(bshift),
             aside: Vec::new(),
             front_shut: false,
+            dry: false,
             tmark: vec![0; (f.w * f.h * f.nl) / 64 + 1],
             tlist: Vec::new(),
             dmark: vec![0; (f.w * f.h * f.nl) / 64 + 1],
@@ -289,6 +293,7 @@ impl Search {
         self.used = 0;
         self.queue.clear();
         self.aside.clear();
+        self.dry = false;
 
         let nl = f.nl;
         let net = q.net;
@@ -381,6 +386,7 @@ impl Search {
                     break;
                 }
                 soft = true;
+                self.dry = popped.is_none();
                 weight.set(q.weight256_soft);
                 let mut rest: Vec<Entry> = Vec::new();
                 if let Some(e) = popped {
