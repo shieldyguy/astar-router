@@ -22,9 +22,15 @@
 //! capacitor.
 
 use super::{Ask, Job, JobKind, Node, Router};
-use crate::estimate::{strip, via, Stackup, MU};
+use crate::estimate::{strip, via, Stackup};
 
 pub const PAIR: JobKind = JobKind { name: "bypass", pass: "route", route: Router::route_pair };
+
+/// How far the estimate can tell two different ways of joining a pair apart: its whole pour-side figure
+/// against the solver's on three pairs of the 345-net board came out 0.88 for 0.74, 0.91 for 1.17 and
+/// 0.75 for 1.00 nH, a quarter either way. Inside that the two are the same to the chip, and the track
+/// is kept: its figure does not depend on the pour staying whole under the chip.
+const TIE: f64 = 1.25;
 
 impl Router {
     /// One job a stated pair that the board's copper does not join yet (`Old::near`), in the order
@@ -59,7 +65,7 @@ impl Router {
     /// length at which the track's inductance is that of the shortest way through the board, which is
     /// a via at each end (the net's own, a stub away from a pad that cannot hold it) and, on the layer
     /// they come out on, the net's pour where it
-    /// has one under both pads (the loop its two vias make with the copper next to the pour), else a
+    /// has one under both pads (the loop of the two barrels, as far apart as the pads), else a
     /// track straight across the `d` mm between them. A board that
     /// gives no stackup is taken as the estimate's own four layers. A track's inductance is its loop
     /// over the nearest solid copper under both pads, of any net.
@@ -90,16 +96,18 @@ impl Router {
             if !pour && !self.routable.contains(&m) {
                 continue;
             }
-            let barrel = via(drill, st.span(at(l), at(m)), st.via_plating, st.temp, st.rise, None).l;
-            // (through a pour: the loop the two vias make with the solid copper nearest the pour, `d` apart)
-            let across = if pour { h(m).map_or(0.0, |hp| 2.0 * MU * hp * (d / (drill / 2.0)).max(1.0).ln()) } else { track(d, m) };
-            let nh = stubs + 2.0 * barrel + across;
+            let span = st.span(at(l), at(m));
+            // (through a pour: the loop of the two barrels `d` apart, which is the pour's spreading between
+            // them too; else each barrel by itself and the track across)
+            let nh = stubs + if pour { 2.0 * via(drill, span, st.via_plating, st.temp, st.rise, Some(d.max(drill / 2.0))).l } else { 2.0 * via(drill, span, st.via_plating, st.temp, st.rise, None).l + track(d, m) };
             if best.as_ref().map_or(true, |x| nh < x.0) {
                 let what = if pour { format!("two {:.2} mm vias into its pour on {}", pad, self.sc.layers[m]) } else { format!("two {:.2} mm vias and a track on {}", pad, self.sc.layers[m]) };
                 best = Some((nh, format!("{}, {:.2} nH", what, nh)));
             }
         }
         let Some((nh, what)) = best else { return (f64::MAX, String::new()) };
+        // (two different ways of joining a pair are told apart only to `TIE`: within it the track is kept)
+        let nh = nh * TIE;
         // (the length whose inductance that is: the figure only rises with length)
         let (mut lo, mut hi) = (0.0, 1.0);
         while track(hi, l) < nh {
