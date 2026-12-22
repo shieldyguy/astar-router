@@ -134,10 +134,20 @@ pub fn plan_json(r: &Router, note: &str, read_s: f64, total_s: f64) -> String {
             )
         })
         .collect();
+    // each net with a track and no pour: its length against the straight way, and what stands on that way
+    let in_way: Vec<String> = super::inway::rows(r)
+        .iter()
+        .filter(|x| !x.way.is_empty())
+        .map(|x| {
+            let way: Vec<String> = x.way.iter().map(|b| format!("{{\"what\": {}, \"net\": {}, \"pad\": {}, \"at\": [{}, {}], \"mm\": {:.2}}}", quote(b.what), quote(&b.net), b.pad.as_ref().map_or("null".to_string(), |p| quote(p)), num(b.at.0), num(b.at.1), b.mm)).collect();
+            format!("\n  {{\"net\": {}, \"mm\": {:.2}, \"straight\": {:.2}, \"round\": {:.2}, \"detours\": {}, \"way\": [{}]}}", quote(&x.net), x.mm, x.straight, x.round, x.detours(), way.join(", "))
+        })
+        .collect();
     let _ = write!(
         o,
-        "],\n \"bypass\": [{}],\n \"moves\": [],\n \"notes\": [{}],\n \"timing_s\": {{\"read\": {:.4}, \"build\": {:.4}, \"route\": {:.4}, \"round\": {:.4}, \"total\": {:.4},\n   \"passes\": {{{}}}}},\n \"summary\": {{\"router\": \"astar\", \"note\": {}, \"pitch\": {}, \"grid\": [{}, {}], \"track_mm\": {:.1}, \"vias\": {}, \"fences\": {}, \"corners\": {}, \"rounded\": {}, \"routings\": {}, \"rounds\": {}, \"rerouted\": {}, \"searches\": {}, \"expanded\": {}, \"skipped\": [{}]}}\n}}\n",
+        "],\n \"bypass\": [{}],\n \"in_the_way\": [{}],\n \"moves\": [],\n \"notes\": [{}],\n \"timing_s\": {{\"read\": {:.4}, \"build\": {:.4}, \"route\": {:.4}, \"round\": {:.4}, \"total\": {:.4},\n   \"passes\": {{{}}}}},\n \"summary\": {{\"router\": \"astar\", \"note\": {}, \"pitch\": {}, \"grid\": [{}, {}], \"track_mm\": {:.1}, \"vias\": {}, \"fences\": {}, \"corners\": {}, \"rounded\": {}, \"routings\": {}, \"rounds\": {}, \"rerouted\": {}, \"searches\": {}, \"expanded\": {}, \"skipped\": [{}]}}\n}}\n",
         bypass.join(","),
+        in_way.join(","),
         notes.join(","),
         read_s,
         r.stats.build_s,
@@ -291,6 +301,26 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
         for &p in &open {
             let pad = &r.sc.pads[p];
             out.push(format!("astar: closed: {}.{} ({}) at {:.2},{:.2} is not joined to its pour on {}", pad.ref_, pad.num, r.sc.nets[pad.net as usize].name, pad.x, pad.y, name));
+        }
+    }
+    // the nets laid longer than their straight way by more than going round what stands in it accounts
+    // for, the longest against its straight way first
+    let mut way: Vec<super::inway::Row> = super::inway::rows(r).into_iter().filter(|x| x.detours()).collect();
+    way.sort_by(|a, b| (b.mm / b.straight).partial_cmp(&(a.mm / a.straight)).unwrap());
+    if !way.is_empty() {
+        out.push(format!(
+            "astar: in the way: {} net(s) are laid longer than the straight way between their pads by more than going round the copper on that way accounts for, {:.0} mm over in all; the worst, {}: {:.1} mm for {:.1}. The plan's \"in_the_way\" has each with what stands in its way{}",
+            way.len(),
+            way.iter().map(|x| x.over()).sum::<f64>(),
+            way[0].net,
+            way[0].mm,
+            way[0].straight,
+            if verbose { "" } else { "; -v says them" }
+        ));
+    }
+    if verbose {
+        for x in &way {
+            out.push(x.line());
         }
     }
     // the stated bypass pairs: how many are joined, and each that is not, with why

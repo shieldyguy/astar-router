@@ -140,6 +140,12 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   where the time went. Refill and judge as after a route.
 - Every `X,Y` and `DX,DY` (`--through`, `--at`, `--by`) is in mm in KiCad's own frame, as the board
   file has it: X to the right, Y down. `--by 0,1` moves down.
+- A net laid the long way round says what stands on its straight way: `astar: in the way: ...` counts the
+  nets with a track and no pour that are longer than the shortest tree over their pad centres by more
+  than going round the other nets' copper on that tree accounts for; `-v` gives a line a net (its
+  length, the straight way, each track, via or pad of another net on it and where), the longest against
+  its straight way first. The plan's `in_the_way` has every such net and its blockers, `detours` true
+  for the ones counted. Nothing is done about them.
 - A net left open says what is in its way: `astar: open: NET: ...` names the pad or keep-out that shuts
   a pad in, or the nets whose copper the nearest way runs through, with the place.
 - **Pours are drawn on the board before the route.** A net's pour is a zone on the board: any layer, the

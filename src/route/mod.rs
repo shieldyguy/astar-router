@@ -10,7 +10,7 @@ mod ends;
 pub(crate) mod exact;
 pub(crate) mod fill;
 pub mod guide;
-mod job;
+pub(crate) mod job;
 mod lay;
 mod mend;
 mod negotiate;

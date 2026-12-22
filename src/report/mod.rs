@@ -1,5 +1,6 @@
 //! What a run has to say for itself: its counts, its open nets, the plan.
 
+pub mod inway;
 pub mod plan;
 
 use crate::route::Router;
