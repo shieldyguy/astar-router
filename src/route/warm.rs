@@ -1,0 +1,105 @@
+//! A warm start: the route begun from a board that is routed already.
+//!
+//! The copper of `Scene::warm` is not fixed copper. Each net's is stood in the field as its net job's
+//! own before the first round, and the job is done: it is not routed. The rounds then go as they always
+//! do. A job that is routed (a net with none of its copper stood: the caller's choice of what a change
+//! to the board unsettles) may be laid through stood copper where that is much the shorter way, and the
+//! job stood there is then lifted whole and routed again like any job that clashes. A job nothing
+//! presses is never lifted, and when the rounds end its copper goes back into the scene as the board's
+//! own, to the last digit: nothing is drawn again, pulled tight or rounded.
+
+use super::job::Track;
+use super::{Router, StaticObj};
+use crate::field::{DynObj, Kind, ALL_LAYERS};
+use crate::geom::{arc_points, Shape};
+use crate::scene::PathPiece;
+
+impl Router {
+    /// What other nets keep their clearance from round a via: its copper, or more where the board asks
+    /// more room round a hole than the ring and the clearance give (as the router's own vias: `Router::new`).
+    fn via_r(&self, size: f64, drill: f64) -> f64 {
+        (size / 2.0).max(drill / 2.0 + self.sc.rules.hole_clearance - self.sc.rules.clearance)
+    }
+
+    /// Stand the scene's warm copper for the net jobs. A net with no job of its own keeps it as fixed
+    /// copper would have been: it goes back into the scene at once.
+    pub(crate) fn stand_warm(&mut self) {
+        let warm = self.sc.warm.clone();
+        for (net, tracks, vias) in &warm {
+            let Some(j) = self.net_job(*net) else { continue };
+            let more = self.more_clr(*net);
+            let drawn: Vec<Track> = tracks
+                .iter()
+                .flat_map(|t| {
+                    t.path.iter().map(move |p| {
+                        let pts = match p {
+                            PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
+                            PathPiece::Arc(v) => arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.005),
+                        };
+                        Track { layer: t.layer as u8, width: t.width, arcs: vec![None; pts.len()], pts }
+                    })
+                })
+                .collect();
+            self.stand(j, &drawn);
+            for v in vias {
+                let (x, y) = self.f.node_near(v.x, v.y);
+                let id = self.f.add_obj(DynObj { kind: Kind::Via, net: *net, job: j as u32, locked: false, layer: ALL_LAYERS, ax: v.x, ay: v.y, bx: v.x, by: v.y, r: self.via_r(v.size, v.drill) + more, alive: true });
+                self.jobs[j].objs.push(id);
+                self.net_vias[*net as usize].push((x as u16, y as u16));
+                self.via_owner.insert((*net, x as u16, y as u16), j);
+                self.jobs[j].vias.push((x as u16, y as u16));
+            }
+            self.jobs[j].tracks = drawn;
+            self.jobs[j].done = true;
+            self.jobs[j].stood = true;
+        }
+    }
+
+    /// When the rounds are over: the warm copper of every job still stood goes back into the scene as
+    /// the board's own, and the job holds no track or via of it (its objects stay in the field). The
+    /// warm copper of a job that was lifted is gone: its job's copper is what the route laid.
+    pub(crate) fn unstand(&mut self) {
+        for (net, tracks, vias) in std::mem::take(&mut self.sc.warm) {
+            match self.net_job(net) {
+                Some(j) if !self.jobs[j].stood => {}
+                j => {
+                    // (a tie between two of its pins, laid before the route as on a bare board, is in
+                    // the copper the board came with already)
+                    let ties: Vec<[f64; 4]> = self.ties.iter().filter(|t| t.0 == net).map(|t| [t.1.pts[0].0, t.1.pts[0].1, t.1.pts[1].0, t.1.pts[1].1]).collect();
+                    self.ties.retain(|t| t.0 != net);
+                    self.sc.copper.tracks.retain(|t| t.net != net || t.drawn || !matches!(t.path.as_slice(), [PathPiece::Line(l)] if ties.contains(l)));
+                    // (and it is fixed copper from here on, for what measures against fixed copper: the
+                    // arcs, which know the routed copper by the jobs' tracks)
+                    let more = self.more_clr(net);
+                    let all = (1u32 << self.sc.layers.len()) - 1;
+                    for t in &tracks {
+                        for p in &t.path {
+                            let pts = match p {
+                                PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
+                                PathPiece::Arc(v) => arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.005),
+                            };
+                            for w in pts.windows(2) {
+                                self.statics.add(StaticObj::fixed(Kind::Existing, Shape::Capsule { ax: w[0].0, ay: w[0].1, bx: w[1].0, by: w[1].1, r: t.width / 2.0 }, 1 << t.layer, net, more));
+                            }
+                        }
+                    }
+                    for v in &vias {
+                        self.statics.add(StaticObj::fixed(Kind::Existing, Shape::Capsule { ax: v.x, ay: v.y, bx: v.x, by: v.y, r: self.via_r(v.size, v.drill) }, all, net, more));
+                    }
+                    self.sc.copper.tracks.extend(tracks);
+                    self.sc.copper.vias.extend(vias);
+                    if let Some(j) = j {
+                        self.jobs[j].tracks.clear();
+                        self.jobs[j].vias.clear();
+                        self.jobs[j].nodes = 0;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The nets whose warm copper was lifted and laid again by the route (`unstand` has run).
+    pub fn relaid(&self, warm: &[u16]) -> Vec<u16> {
+        warm.iter().copied().filter(|&n| self.net_job(n).map_or(false, |j| !self.jobs[j].stood)).collect()
+    }
+}

@@ -11,6 +11,7 @@ pub(crate) mod exact;
 pub(crate) mod fill;
 pub mod guide;
 pub(crate) mod job;
+mod warm;
 mod lay;
 mod mend;
 mod negotiate;

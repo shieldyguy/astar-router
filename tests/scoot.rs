@@ -286,3 +286,16 @@ fn a_move_lifts_the_copper_round_the_part_and_lays_it_again() {
     whole(&dir, &out);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// `astar move` by nothing: no pad has moved, so nothing is unsettled, no net is routed and the board
+/// is written back as it was read, to the byte (`route::warm`).
+#[test]
+fn a_move_of_nothing_writes_the_board_back_as_it_was() {
+    let (dir, board) = routed("zero");
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "C1", "--by", "0,0"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("0 nets lifted and laid again"), "{}", said);
+    assert!(std::fs::read(&board).unwrap() == std::fs::read(&out).unwrap(), "the board written differs from the board read\n{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -327,6 +327,9 @@ pub struct Scene {
     /// near pairs: (a pad, the pad it is joined to), as indices into `pads`: the two are joined by a
     /// track on their own layer, with no via between (`route::net`)
     pub near: Vec<(usize, usize)>,
+    /// copper the board came with that is not fixed: (net, its tracks, its vias). It is its net's job's
+    /// own from the start, laid, and gives way like any routed copper (`route::warm`). Not in `copper`.
+    pub warm: Vec<(u16, Vec<OldTrack>, Vec<OldVia>)>,
 }
 
 /// A pour drawn the house way (`Scene::draw_pour`): what it keeps from other nets, its least width,

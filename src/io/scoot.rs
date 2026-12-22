@@ -1201,7 +1201,8 @@ pub struct Lifted {
 /// reach and what lies outside is kept as it is (a part of it shorter than the track is wide goes with
 /// what is lifted); an arc with any of it inside goes whole. Copper that lies in a keep-out named
 /// "tap ..." (both its ends in the keep-out's box; a via's middle) stays: a tap's run is the pin's
-/// only copper, and is not a route's to lay again. A via that stands whole inside a pad of its own net
+/// only copper, and is not a route's to lay again (the copper of the net of the pin the keep-out is
+/// named for; another net's copper in the box is lifted like any). A via that stands whole inside a pad of its own net
 /// stays too: it is the pad's (an exposed pad's vias to its plane). Nothing else on the board changes.
 pub fn lift_window(rd: &Read, sc: &Scene, windows: &[(Pt, f64)]) -> Result<Lifted, String> {
     lift_window_sparing(rd, sc, windows, &[])
@@ -1211,12 +1212,14 @@ pub fn lift_window(rd: &Read, sc: &Scene, windows: &[(Pt, f64)]) -> Result<Lifte
 pub fn lift_window_sparing(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: &[String]) -> Result<Lifted, String> {
     let w = Work::new(rd, sc);
     let d = &rd.board.doc;
-    let taps: Vec<(f64, f64, f64, f64)> = sc.keepouts.iter().filter(|k| k.name.starts_with("tap ")).filter_map(|k| super::shapes::bbox(&k.poly)).collect();
-    let in_tap = |p: Pt| taps.iter().any(|b| p.0 >= b.0 - 0.05 && p.0 <= b.2 + 0.05 && p.1 >= b.1 - 0.05 && p.1 <= b.3 + 0.05);
+    // (a tap's keep-out is named for its pin, "tap REF.NUM ...": the run in it is that pin's net's)
+    let tap_net = |name: &str| name.split(' ').nth(1).and_then(|pin| sc.pads.iter().find(|p| format!("{}.{}", p.ref_, p.num) == pin)).map(|p| sc.nets[p.net as usize].name.clone());
+    let taps: Vec<((f64, f64, f64, f64), Option<String>)> = sc.keepouts.iter().filter(|k| k.name.starts_with("tap ")).filter_map(|k| super::shapes::bbox(&k.poly).map(|b| (b, tap_net(&k.name)))).collect();
+    let in_tap = |p: Pt, net: &str| taps.iter().any(|(b, n)| n.as_deref().map_or(true, |n| n == net) && p.0 >= b.0 - 0.05 && p.0 <= b.2 + 0.05 && p.1 >= b.1 - 0.05 && p.1 <= b.3 + 0.05);
     let mut out = Lifted { text: String::new(), nets: Vec::new(), tracks: 0, vias: 0, stumps: Vec::new() };
     let mut all: Vec<Bit> = Vec::new();
     for (pi, pc) in w.pcs.iter().enumerate() {
-        if (in_tap(pc.a) && in_tap(pc.b)) || spare.contains(&pc.net) {
+        if (in_tap(pc.a, &pc.net) && in_tap(pc.b, &pc.net)) || spare.contains(&pc.net) {
             continue;
         }
         let layer = sc.layers[pc.layer].clone();
@@ -1290,7 +1293,7 @@ pub fn lift_window_sparing(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: 
         }
     }
     let mut edits = Edits::new();
-    for v in w.vias.iter().filter(|v| !in_tap(v.at) && !w.in_own_pad(v) && !spare.contains(&v.net) && windows.iter().any(|(c, r)| near(v.at, *c) < r + v.size / 2.0)) {
+    for v in w.vias.iter().filter(|v| !in_tap(v.at, &v.net) && !w.in_own_pad(v) && !spare.contains(&v.net) && windows.iter().any(|(c, r)| near(v.at, *c) < r + v.size / 2.0)) {
         edits.remove(d, v.id);
         out.vias += 1;
         if !out.nets.contains(&v.net) {

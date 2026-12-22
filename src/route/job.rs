@@ -105,6 +105,9 @@ pub struct Job {
     pub blockers: Vec<(u16, (f64, f64))>,
     /// its copper is locked (`Router::lock_job`): the job is never lifted, so never routed again
     pub locked: bool,
+    /// its copper is the board's own, stood for it before the route (`Scene::warm`), and it has not
+    /// been lifted since
+    pub stood: bool,
     /// old copper of the net that no pad stands on and that could not be joined to the rest: where
     pub loose: Vec<(f64, f64)>,
     /// a net with a pour: per pad, the group the pour had it in when the job was routed (`fill`)
@@ -129,7 +132,7 @@ pub struct Job {
 
 impl Job {
     pub fn new(kind: JobKind, net: u16, pad: Option<usize>) -> Job {
-        Job { kind, net, pad, objs: vec![], tracks: vec![], vias: vec![], small: vec![], small_links: vec![], nodes: 0, clash_cells: vec![], done: false, open: vec![], tries: 0, walled: vec![], walled_loose: 0, blockers: vec![], locked: false, loose: vec![], pour_pads: vec![], pour_ends: vec![], refills: 0, moved: vec![], paths: vec![], rough: false, ends: (0, 0), trunk: None }
+        Job { kind, net, pad, objs: vec![], tracks: vec![], vias: vec![], small: vec![], small_links: vec![], nodes: 0, clash_cells: vec![], done: false, open: vec![], tries: 0, walled: vec![], walled_loose: 0, blockers: vec![], locked: false, stood: false, loose: vec![], pour_pads: vec![], pour_ends: vec![], refills: 0, moved: vec![], paths: vec![], rough: false, ends: (0, 0), trunk: None }
     }
 }
 

@@ -107,16 +107,24 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
 
   Several parts are one move. `--to` puts the first part at X,Y (at ROT degrees, KiCad's angle) and the
   others keep their places against it; `--by` slides them and `--turn` turns them together about
-  `--about` (the middle of their places). A via in a pad goes with its pad. A net with copper within
-  `--reach` mm (2) of one of their pads, where it was or where it is, is lifted whole, so no cut end
-  holds the new copper to the old; a net with a pour loses only what lies within the reach. Those nets
-  and the parts' own are laid again in one patch, routed the once, a pair as a pair; nothing else on
-  the board changes. The route's flags are
+  `--about` (the middle of their places). A via in a pad goes with its pad. The route then starts from
+  the board as it lies (`route/warm.rs`): every net with no pour, plane, tap or pair keeps its copper as
+  its own job's, laid. Routed in the first round are the nets the move unsettles: the moved pads' own,
+  those whose copper the pads now stand on or nearer than the clearance, those that went the long way
+  round a moved pad (`in the way`), and any the board came with open. From there the rounds are the
+  route's own: a net laid again may go through a standing net's copper where that is much the shorter
+  way, and that net is then lifted whole and routed again. A net nothing presses is not touched: its
+  copper is written back to the byte, and a move by nothing writes the board back as it was read.
+  Fixed, and only cut where a moved pad stood or now stands: the copper of a net with a pour, a plane,
+  a tap or a pair, and of a net the run states a near or bypass pair on unless the move unsettles it
+  (then it is routed whole in the first round with its pairs' jobs). `--reach MM` sets the circle about
+  a pad that the cut takes in place of the pad's own corner and the clearance. The route's flags are
   `astar route`'s, and `--plan` writes the patch's plan, its `bypass` rows for the pairs of the nets it
   laid. A pad left open, a part on another part's pads, or one too near what stays: the lines say
   which, OUT is not written, exit 1. A locked part is refused. `astar: move: NET: ...` says of each net laid again its track and vias before and
   after and which of its stated pairs kept, lost or gained a track, then the sum; a last line says what
-  was lifted and the time; `-v` says where it went. 2.3 to 5.5 s on a 345-net board. Refill and judge as after a
+  was routed first, what the rounds lifted, the rounds and the time; `-v` says where it went. 4.3 to 5.4 s on a
+  345-net board, about a second of it the route. Refill and judge as after a
   route.
 - Pads the route left shut in, freed (a prototype, on its branch):
 

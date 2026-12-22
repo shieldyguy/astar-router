@@ -16,7 +16,9 @@ fn route(r: &mut Router) {
     r.make_pair_jobs();
     r.make_net_jobs();
     r.make_relief_jobs();
+    r.stand_warm();
     r.run();
+    r.unstand();
 }
 
 impl Router {
@@ -82,6 +84,10 @@ impl Router {
         for j in order {
             if self.out_of_time() {
                 break;
+            }
+            // (a job whose copper the board came with is laid already: `warm`)
+            if self.jobs[j].stood {
+                continue;
             }
             self.route_job(j);
         }
@@ -257,6 +263,7 @@ impl Router {
             self.jobs[j].pour_pads.clear();
             self.jobs[j].pour_ends.clear();
             self.jobs[j].done = false;
+            self.jobs[j].stood = false;
             for v in std::mem::take(&mut self.deps[j]) {
                 // (a job with copper; or a drop that has none because old copper joins its pad to this one's)
                 if self.jobs[v].done && (!self.jobs[v].objs.is_empty() || self.jobs[v].pad.map_or(false, |p| self.old.of_pad.contains_key(&p))) {

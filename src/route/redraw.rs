@@ -37,7 +37,7 @@ impl Router {
         self.settled = true;
         for j in 0..self.jobs.len() {
             let net = self.jobs[j].net;
-            if !self.wide(net) || !self.jobs[j].tracks.iter().any(|t| t.width < self.sc.nets[net as usize].width - 1e-9) {
+            if self.jobs[j].stood || !self.wide(net) || !self.jobs[j].tracks.iter().any(|t| t.width < self.sc.nets[net as usize].width - 1e-9) {
                 continue;
             }
             let mut tracks = std::mem::take(&mut self.jobs[j].tracks);
