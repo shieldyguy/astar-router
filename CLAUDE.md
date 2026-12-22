@@ -118,6 +118,12 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   Of a net with a plane or a pour, the copper from one pad down to it (a track and a through via
   outside the pad, on that pad alone; a bypass capacitor's via stub is such) stands as that pad's own
   job and gives way the same, a pad at a time: lifted, the pad is routed down again alone.
+  Of a standing net with no pour and three pads or more, each pad's leg stands as that pad's own job
+  (`io/free.rs`, `net_legs`): the copper from the pad that the rest of the net does without, to the
+  first branch or the next pad. A net laid through a leg lifts that one connection: the pad is routed
+  again to whatever of its net stands, in its net's place in the round, and the rest of the net is
+  written back to the byte. A leg that finds no free way gives way as its net: the net's own job is
+  lifted and the net laid whole. Lifting the rest of a net lifts the legs that end on it.
   A pair laid again is laid first, as in a route from nothing: what stands in its line is lifted at
   once and routed again round it. With `--laid-first` so are the nets the move is for (the moved pads' own, and those
   that went the long way round them): each is searched through standing copper at no price, and what

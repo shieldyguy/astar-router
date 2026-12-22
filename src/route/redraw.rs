@@ -77,7 +77,17 @@ impl Router {
             // (a pair's run is no path: it stands as it was laid)
             self.stand_trunk(j);
             // the nodes where one path of the job ends on another: they stay where they are
-            let joints: Vec<super::Node> = paths.iter().flat_map(|p| [p.0[0], p.0[p.0.len() - 1]]).collect();
+            // (and those where a path of another job of the net ends on this one, in a net with legs)
+            let mut joints: Vec<super::Node> = paths.iter().flat_map(|p| [p.0[0], p.0[p.0.len() - 1]]).collect();
+            if self.jobs[j].pad.is_some() || !self.deps[j].is_empty() {
+                let net = self.jobs[j].net;
+                if !self.pours.contains_key(&net) && self.sc.nets[net as usize].plane.is_none() && self.sc.nets[net as usize].pads.iter().any(|p| self.drop_of.contains_key(p)) {
+                    for &v in &self.deps[j] {
+                        joints.extend(self.jobs[v].paths.iter().flat_map(|p| [p.0[0], p.0[p.0.len() - 1]]));
+                    }
+                    self.kin_at = self.kin(j).feet;
+                }
+            }
             for (path, from, to) in &paths {
                 // pulled tight against the board as it stands (a path kept as it was found through
                 // another net's copper has its wiggles taken out once that copper has gone), stretch by
@@ -112,6 +122,7 @@ impl Router {
                 let objs = self.jobs[j].objs.clone();
                 self.f.set_locked(&objs, true);
             }
+            self.kin_at.clear();
         }
     }
 }

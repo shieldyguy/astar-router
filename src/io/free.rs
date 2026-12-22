@@ -234,6 +234,11 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     // (copper from one pad down to its net's plane or pour stands as that pad's own job: `plane_drops`)
     let named_pads: Vec<usize> = cfg.taps.iter().flat_map(|(a, b)| [a, b]).filter_map(|n| pad_of(&sc, n)).chain(sc.taps.iter().map(|t| t.0)).collect();
     let drops = plane_drops(&sc, &named_pads);
+    // (and of a free net that stands, each pad's own leg: `net_legs`)
+    let legs: Vec<(u16, usize, Vec<usize>, Vec<usize>)> = frees.iter().filter(|n| !first.contains(n)).filter_map(|n| sc.nets.iter().position(|m| m.name == *n)).filter(|&k| !stated.contains(&(k as u16))).flat_map(|k| net_legs(&sc, k)).collect();
+    let legged: Vec<u16> = legs.iter().map(|d| d.0).collect();
+    let n_drops = drops.len();
+    let drops: Vec<(u16, usize, Vec<usize>, Vec<usize>)> = drops.into_iter().chain(legs).collect();
     let (gone_t, gone_v): (Vec<usize>, Vec<usize>) = (drops.iter().flat_map(|d| d.2.iter().copied()).collect(), drops.iter().flat_map(|d| d.3.iter().copied()).collect());
     let mut warm_ids: Vec<(u16, Option<usize>)> = Vec::new();
     for (k, p, ts, vs) in &drops {
@@ -246,16 +251,25 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     warm_sc.copper.vias.retain(|_| { i += 1; !gone_v.contains(&(i - 1)) });
     if cfg.verbose {
         let mut per: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for d in &drops {
+        for d in &drops[..n_drops] {
             per.entry(sc.nets[d.0 as usize].name.clone()).or_default().push(pad_name(&sc, d.1));
         }
         for (n, pads) in &per {
             eprintln!("astar: move: {}: the way down of {} pad(s) stands as each pad's own job: {}", n, pads.len(), pads.join(" "));
         }
+        let mut per: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for d in &drops[n_drops..] {
+            per.entry(sc.nets[d.0 as usize].name.clone()).or_default().push(pad_name(&sc, d.1));
+        }
+        for (n, pads) in &per {
+            eprintln!("astar: move: {}: the leg of {} pad(s) stands as each pad's own job: {}", n, pads.len(), pads.join(" "));
+        }
     }
-    let mut drop_nets: Vec<String> = drops.iter().map(|d| sc.nets[d.0 as usize].name.clone()).collect();
+    let mut drop_nets: Vec<String> = drops[..n_drops].iter().map(|d| sc.nets[d.0 as usize].name.clone()).collect();
     drop_nets.sort();
     drop_nets.dedup();
+    // (the rest of a net with legs, as it stands: lifted by its pieces, the legs that stand kept)
+    let mut trunks: BTreeMap<u16, (Vec<crate::scene::OldTrack>, Vec<(f64, f64)>)> = BTreeMap::new();
     let free_ids: Vec<u16> = frees.iter().filter_map(|n| sc.nets.iter().position(|m| m.name == *n)).map(|k| k as u16).collect();
     for &k in &free_ids {
         let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut warm_sc.copper.tracks).into_iter().partition(|t| t.net == k && !t.drawn);
@@ -269,6 +283,9 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
             warm_sc.copper.tracks.extend(mine);
             warm_sc.copper.vias.extend(vias);
         } else if !(mine.is_empty() && vias.is_empty()) {
+            if legged.contains(&k) {
+                trunks.insert(k, (mine.clone(), vias.iter().map(|v| (v.x, v.y)).collect()));
+            }
             warm_sc.warm.push((k, None, mine, vias));
             warm_ids.push((k, None));
         }
@@ -321,9 +338,13 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
             crate::scene::PathPiece::Arc(v) => ((v[0], v[1]), (v[4], v[5])),
         }).collect()
     };
-    let named: Vec<super::scoot::Named> = pressed_drops.iter().map(|d| (sc.nets[d.0 as usize].name.clone(), d.2.iter().flat_map(|&i| ends(&sc.copper.tracks[i])).collect(), d.3.iter().map(|&i| (sc.copper.vias[i].x, sc.copper.vias[i].y)).collect())).collect();
-    let drops_said: Vec<String> = pressed_drops.iter().map(|d| format!("{} {}", sc.nets[d.0 as usize].name, pad_name(&sc, d.1))).collect();
-    let mut relaid: Vec<String> = first.iter().cloned().chain(pressed.iter().cloned()).collect();
+    let mut named: Vec<super::scoot::Named> = pressed_drops.iter().map(|d| (sc.nets[d.0 as usize].name.clone(), d.2.iter().flat_map(|&i| ends(&sc.copper.tracks[i])).collect(), d.3.iter().map(|&i| (sc.copper.vias[i].x, sc.copper.vias[i].y)).collect())).collect();
+    // (a net with legs is lifted by its pieces: the rest of it where that was lifted, each leg that was)
+    named.extend(lifted.iter().filter(|x| x.1.is_none()).filter_map(|x| trunks.get(&x.0).map(|(ts, vs)| (sc.nets[x.0 as usize].name.clone(), ts.iter().flat_map(|t| ends(t)).collect(), vs.clone()))));
+    let is_leg = |d: &(u16, usize, Vec<usize>, Vec<usize>)| legged.contains(&d.0);
+    let drops_said: Vec<String> = pressed_drops.iter().filter(|d| !is_leg(d)).map(|d| format!("{} {}", sc.nets[d.0 as usize].name, pad_name(&sc, d.1))).collect();
+    let legs_said: Vec<String> = pressed_drops.iter().filter(|d| is_leg(d) && !pressed.contains(&sc.nets[d.0 as usize].name)).map(|d| format!("{} {}", sc.nets[d.0 as usize].name, pad_name(&sc, d.1))).collect();
+    let mut relaid: Vec<String> = first.iter().cloned().chain(pressed.iter().filter(|n| !legged.iter().any(|&k| sc.nets[k as usize].name == **n)).cloned()).collect();
     relaid.sort();
     let keep: Vec<String> = all_names.iter().filter(|n| !relaid.contains(n)).cloned().collect();
     let mut nets: Vec<String> = relaid.iter().cloned().chain(fixed_cut.iter().cloned()).chain(named.iter().map(|n| n.0.clone())).collect();
@@ -355,8 +376,8 @@ pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoo
     let (tracks, vias) = (cut_old.tracks + cut_new.tracks + off_tracks, cut_old.vias + cut_new.vias + off_vias);
     let st = &routed.router.stats;
     let what = format!(
-        "{} moved: {} pieces of track and {} vias of {} nets lifted and laid again in {} round(s), {} routing(s). Routed first: the moved pads' own ({}), those the pads now stand on ({}), those that went the long way round them ({}); lifted by the rounds ({}), and the way down to its plane or pour of ({}); fixed copper cut at the pads ({})",
-        names, tracks, vias, nets.len(), st.rounds, st.routings, own.join(" "), stood_on.join(" "), went_round.join(" "), pressed.join(" "), drops_said.join(", "), fixed_cut.join(" ")
+        "{} moved: {} pieces of track and {} vias of {} nets lifted and laid again in {} round(s), {} routing(s). Routed first: the moved pads' own ({}), those the pads now stand on ({}), those that went the long way round them ({}); lifted by the rounds ({}), one pad's leg alone of ({}), and the way down to its plane or pour of ({}); fixed copper cut at the pads ({})",
+        names, tracks, vias, nets.len(), st.rounds, st.routings, own.join(" "), stood_on.join(" "), went_round.join(" "), pressed.join(" "), legs_said.join(", "), drops_said.join(", "), fixed_cut.join(" ")
     );
     if !open.is_empty() || !near.is_empty() || faults > 0 {
         lines.extend(near.iter().cloned());
@@ -856,6 +877,148 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
     }
 }
 
+/// The legs of a net with no pour and no plane, three pads or more, whose copper stands: for a pad, the
+/// copper the rest of the net does without. A piece is the pad's when lifting it parts no two other pads
+/// of the net; the leg is such pieces reached from the pad through such pieces (to the first branch, or
+/// to the next pad), and with the whole leg gone every other pad is still joined to every other. Each:
+/// (net, pad, its tracks, its vias), as indices into the scene's copper. A leg stands as its pad's own
+/// job (`route::warm`), so a net laid through it lifts that one connection and not the net. A via in a
+/// pad and copper in a tap's keep-out are never lifted off the board, so they are in no leg. A net of
+/// two pads is one connection and has none.
+fn net_legs(sc: &Scene, k: usize) -> Vec<(u16, usize, Vec<usize>, Vec<usize>)> {
+    use crate::geom::{arc_points, seg_seg_dist2};
+    use crate::scene::PathPiece;
+    const TOUCH: f64 = 1e-6;
+    let pads = &sc.nets[k].pads;
+    let np = pads.len();
+    if np < 3 {
+        return Vec::new();
+    }
+    let nl = sc.layers.len();
+    let taps = super::scoot::tap_boxes(sc);
+    let name = &sc.nets[k].name;
+    let ts: Vec<usize> = (0..sc.copper.tracks.len()).filter(|&i| sc.copper.tracks[i].net as usize == k && !sc.copper.tracks[i].drawn).collect();
+    let vs: Vec<usize> = (0..sc.copper.vias.len()).filter(|&i| sc.copper.vias[i].net as usize == k).collect();
+    // every piece: its layers, its straight stretches, its half width; and whether it stays on the board
+    // whatever is lifted
+    let mut pcs: Vec<(u32, Vec<((f64, f64), (f64, f64))>, f64)> = Vec::new();
+    let mut stays: Vec<bool> = Vec::new();
+    for &i in &ts {
+        let t = &sc.copper.tracks[i];
+        let mut segs = Vec::new();
+        for p in &t.path {
+            let pts = match p {
+                PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
+                PathPiece::Arc(v) => arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.005),
+            };
+            segs.extend(pts.windows(2).map(|w| (w[0], w[1])));
+        }
+        stays.push(t.locked || segs.iter().any(|s| super::scoot::in_tap(&taps, s.0, name) || super::scoot::in_tap(&taps, s.1, name)));
+        pcs.push((1 << t.layer, segs, t.width / 2.0));
+    }
+    for &i in &vs {
+        let v = &sc.copper.vias[i];
+        let mask = v.span.map_or((1u32 << nl) - 1, |(a, z)| (a.min(z)..=a.max(z)).fold(0, |m, l| m | 1 << l));
+        stays.push(v.locked || v.span.is_some() || pads.iter().any(|&q| sc.pads[q].shape.dist(v.x, v.y) <= 0.0) || super::scoot::in_tap(&taps, (v.x, v.y), name));
+        pcs.push((mask, vec![((v.x, v.y), (v.x, v.y))], v.size / 2.0));
+    }
+    let n = pcs.len();
+    // the graph: pieces 0..n, pads n..n+np. Two pieces that touch are joined, unless they meet on a pad:
+    // then the pad joins them
+    let on: Vec<Vec<usize>> = (0..n).map(|a| (0..np).filter(|&qi| {
+        let pad = &sc.pads[pads[qi]];
+        let mask = if pad.tht { (1u32 << nl) - 1 } else if pad.back { 1 << (nl - 1) } else { 1 };
+        pcs[a].0 & mask != 0 && pcs[a].1.iter().any(|s| pad.shape.dist_seg(s.0, s.1) <= pcs[a].2 - TOUCH)
+    }).collect()).collect();
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n + np];
+    for a in 0..n {
+        for &qi in &on[a] {
+            adj[a].push(n + qi);
+            adj[n + qi].push(a);
+        }
+        for b in a + 1..n {
+            if pcs[a].0 & pcs[b].0 == 0 || on[a].iter().any(|q| on[b].contains(q)) {
+                continue;
+            }
+            let reach = pcs[a].2 + pcs[b].2 - TOUCH;
+            if pcs[a].1.iter().any(|s| pcs[b].1.iter().any(|t| seg_seg_dist2(s.0, s.1, t.0, t.1).sqrt() <= reach)) {
+                adj[a].push(b);
+                adj[b].push(a);
+            }
+        }
+    }
+    // the pads' pieces of the graph with some vertices out: per pad, which piece of it the pad is in
+    let parts = |out: &dyn Fn(usize) -> bool| -> Vec<usize> {
+        let mut comp = vec![usize::MAX; n + np];
+        let mut c = 0;
+        for s in n..n + np {
+            if comp[s] != usize::MAX || out(s) {
+                continue;
+            }
+            let mut todo = vec![s];
+            comp[s] = c;
+            while let Some(u) = todo.pop() {
+                for &v in &adj[u] {
+                    if comp[v] == usize::MAX && !out(v) {
+                        comp[v] = c;
+                        todo.push(v);
+                    }
+                }
+            }
+            c += 1;
+        }
+        comp[n..].to_vec()
+    };
+    // (a net that is not one piece as it stands has no legs: it is not joined, and the route says so)
+    if parts(&|_| false).iter().any(|&c| c != 0) {
+        return Vec::new();
+    }
+    // per piece: the pad that alone is parted from the rest when the piece is lifted (Some), no pad
+    // (None, and `spare`: the net does without it), or more than that (it is the net's)
+    let mut only_of: Vec<Option<usize>> = vec![None; n];
+    let mut spare = vec![false; n];
+    for x in 0..n {
+        if stays[x] {
+            continue;
+        }
+        let comp = parts(&|v| v == x);
+        let sizes: Vec<usize> = (0..=*comp.iter().max().unwrap()).map(|c| comp.iter().filter(|&&d| d == c).count()).collect();
+        match sizes[..] {
+            [_] => spare[x] = true,
+            [a, b] if a == 1 || b == 1 => only_of[x] = comp.iter().position(|&c| sizes[c] == 1),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    let mut used = vec![false; n];
+    for qi in 0..np {
+        // from the pad through the pieces that are its own or spare, through no other pad
+        let mut leg: Vec<usize> = Vec::new();
+        let mut todo: Vec<usize> = adj[n + qi].clone();
+        while let Some(x) = todo.pop() {
+            if x >= n || leg.contains(&x) || !(spare[x] || only_of[x] == Some(qi)) {
+                continue;
+            }
+            leg.push(x);
+            todo.extend(adj[x].iter().copied());
+        }
+        if !leg.iter().any(|&x| x < ts.len()) || leg.iter().any(|&x| used[x]) {
+            continue;
+        }
+        // (with the whole leg gone the other pads are one still)
+        let comp = parts(&|v| v == n + qi || leg.contains(&v));
+        if comp.iter().enumerate().any(|(i, &c)| i != qi && c != 0) {
+            continue;
+        }
+        for &x in &leg {
+            used[x] = true;
+        }
+        leg.sort();
+        out.push((k as u16, pads[qi], leg.iter().filter(|&&x| x < ts.len()).map(|&x| ts[x]).collect(), leg.iter().filter(|&&x| x >= ts.len()).map(|&x| vs[x - ts.len()]).collect()));
+    }
+    out
+}
+
 /// The copper of the nets with a plane or a pour that is one pad's way down and nothing else: tracks
 /// and vias that touch each other and that one pad, a surface pad off its plane's layer, with a through
 /// via outside the pad. Each: (net, pad, its tracks, its vias), as indices into the scene's copper. Such
@@ -963,7 +1126,7 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::plane_drops;
+    use super::{net_legs, plane_drops};
     use crate::scene::{Keepout, OldTrack, OldVia, PathPiece, Scene, FORBID_COPPER};
 
     /// A pad of a poured net with a track to a through via beside it: its way down to the pour.
@@ -986,5 +1149,29 @@ mod tests {
         // on the board, so the route may not take it for copper it can lift
         sc.keepouts.push(Keepout { layers: vec![0], poly: vec![(2.6, 1.6), (3.4, 1.6), (3.4, 2.4), (2.6, 2.4)], forbid: FORBID_COPPER, name: "tap G.2 run".into(), net: 0 });
         assert!(plane_drops(&sc, &[]).is_empty(), "copper in a tap's keep-out stays fixed");
+    }
+
+    /// Four pads on an H of track: each pad's two pieces to the bar are its leg, the bar is the net's.
+    /// A net of two pads has no leg.
+    #[test]
+    fn a_pads_leg_is_the_copper_the_rest_of_its_net_does_without() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/pour_bottom.json")).unwrap();
+        let mut sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+        let net = |sc: &Scene, n: &str| sc.nets.iter().position(|m| m.name == n).unwrap();
+        let (gnd, sig) = (net(&sc, "GND"), net(&sc, "SIG"));
+        let line = |sc: &mut Scene, k: usize, a: (f64, f64), b: (f64, f64)| sc.copper.tracks.push(OldTrack { net: k as u16, layer: 0, width: 0.2, path: vec![PathPiece::Line([a.0, a.1, b.0, b.1])], locked: false, drawn: false });
+        // G.1 and G.3 on the left upright, G.4 and G.2 on the right, the bar between
+        for (a, b) in [((2.0, 2.0), (5.0, 2.0)), ((5.0, 2.0), (5.0, 5.0)), ((2.0, 8.0), (5.0, 8.0)), ((5.0, 8.0), (5.0, 5.0)), ((5.0, 5.0), (15.0, 5.0)), ((15.0, 5.0), (15.0, 2.0)), ((15.0, 2.0), (18.0, 2.0)), ((15.0, 5.0), (15.0, 8.0)), ((15.0, 8.0), (18.0, 8.0))] {
+            line(&mut sc, gnd, a, b);
+        }
+        let bar = sc.copper.tracks.len() - 5;
+        line(&mut sc, sig, (3.0, 5.0), (17.0, 5.0));
+        let legs = net_legs(&sc, gnd);
+        assert_eq!(legs.len(), 4, "each pad has its leg");
+        for l in &legs {
+            assert_eq!((l.2.len(), l.3.len()), (2, 0), "{}.{}: its two pieces", sc.pads[l.1].ref_, sc.pads[l.1].num);
+            assert!(!l.2.contains(&bar), "the bar joins the two sides: it is the net's");
+        }
+        assert!(net_legs(&sc, sig).is_empty(), "two pads are one connection");
     }
 }

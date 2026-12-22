@@ -66,7 +66,13 @@ impl Router {
                 let pm = self.pour(net);
                 fills.insert(net, pm);
             }
-            let Some(pm) = &fills[&net] else { continue };
+            // (a leg of a net with no pour ends on the rest of the net: lifted with the net's own job)
+            let Some(pm) = &fills[&net] else {
+                if let Some(nj) = self.net_job(net) {
+                    self.deps[nj].push(j);
+                }
+                continue;
+            };
             for (x, y) in at {
                 for l in 0..self.f.nl {
                     let cell = self.f.idx(l, y, x);

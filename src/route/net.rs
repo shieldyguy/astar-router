@@ -57,9 +57,14 @@ struct Grown {
 
 pub const NET: JobKind = JobKind { name: "net", pass: "route", route: Router::route_net };
 
-/// One pad of a net with a pour, down into the pour by itself: the job of a pad whose own way down the
-/// board came with (`route::warm`). Routed, it is the net's tree with every other pad taken as joined.
+/// One pad of a net with no plane, by itself: the job of a pad whose own copper the board came with
+/// (`route::warm`). In a net with a pour that is the pad's way down into the pour; in one with none, the
+/// pad's leg, the copper the rest of the net does without. Routed, it is the net's tree with every other
+/// pad taken as joined, and in a net with no pour with the copper of the net's other jobs to end on.
 pub const POUR_DROP: JobKind = JobKind { name: "pour drop", pass: "route", route: Router::route_tree };
+
+/// The same in a net with no pour: the pad's leg.
+pub const LEG: JobKind = JobKind { name: "leg", pass: "route", route: Router::route_tree };
 
 impl Router {
     /// One job a net that has no plane: wide nets first (they need the room), then the short before
@@ -99,11 +104,12 @@ impl Router {
         for (ni, _, _) in first.into_iter().chain(rest) {
             self.add_job(Job::new(NET, ni as u16, None));
         }
-        // (a pad of a poured net whose own way down stands on the board has a job of its own: `warm`)
+        // (a pad whose own way down into its net's pour, or whose own leg of a net with none, stands on
+        // the board has a job of its own: `warm`)
         let own: Vec<(u16, usize)> = self.sc.warm.iter().filter(|w| self.sc.nets[w.0 as usize].plane.is_none()).filter_map(|w| w.1.map(|p| (w.0, p))).collect();
         for (net, p) in own {
             if self.net_job(net).is_some() && !self.drop_of.contains_key(&p) {
-                self.add_job(Job::new(POUR_DROP, net, Some(p)));
+                self.add_job(Job::new(if self.pours.contains_key(&net) { POUR_DROP } else { LEG }, net, Some(p)));
             }
         }
     }
@@ -245,8 +251,44 @@ impl Router {
         // the pads this job does not route: in a pad's own job every pad but that one and those old
         // copper joins to it; in the net's job the pads that have a job of their own
         let with_only: Vec<usize> = only.map_or(Vec::new(), |p| self.old.of_pad.get(&p).map_or(vec![p], |&k| self.old.isles[k].pads.clone()));
+        // A net with no pour whose pads have jobs of their own (legs: `warm`). Each job's copper ends on
+        // another's, so what a job takes as joined is what stands: a pad's leg that stands is its pad's
+        // job, and a pad whose leg was lifted is the net's own job's again when that job is routed
+        // (the leg's job is then done, with no copper). A leg is routed against a net job that stands;
+        // where that is not done, or nothing of the net stands to end on, the net's job is routed, whole.
+        // And a leg is one connection only while that connection has a free way: in the rounds a leg
+        // that finds none gives way as its net does, the net's job lifted and the net laid whole (below).
+        let legged = !self.pours.contains_key(&net) && self.sc.nets[net as usize].plane.is_none() && pads.iter().any(|p| self.drop_of.contains_key(p));
+        let stands = |r: &Router, q: usize| r.jobs[q].done && !r.jobs[q].objs.is_empty();
+        if legged {
+            let nj = self.net_job(net);
+            match (only, nj) {
+                (Some(_), Some(nj)) => {
+                    let any = self.jobs[nj].done && (stands(self, nj) || pads.iter().any(|p| self.drop_of.get(p).map_or(true, |&q| q != j && stands(self, q))));
+                    if !any {
+                        self.route_job(nj);
+                        if self.jobs[j].done {
+                            return;
+                        }
+                    }
+                }
+                (None, _) => {
+                    for &p in &pads {
+                        if let Some(&q) = self.drop_of.get(&p) {
+                            if !stands(self, q) {
+                                self.jobs[q].done = true;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // (the pads of legs that are lifted and not yet laid again: nothing ends on them, and they are not this job's)
+        let lifted: Vec<usize> = (0..n).filter(|&i| legged && only.is_some() && self.drop_of.get(&pads[i]).map_or(false, |&q| q != j && !self.jobs[q].done)).collect();
         let others: Vec<usize> = (0..n).filter(|&i| match only {
-            Some(_) => !with_only.contains(&pads[i]),
+            Some(_) => !with_only.contains(&pads[i]) && !lifted.contains(&i),
+            None if legged => self.drop_of.get(&pads[i]).map_or(false, |&q| q != j && stands(self, q)),
             None => self.drop_of.get(&pads[i]).map_or(false, |&q| q != j),
         }).collect();
         // node -> pad, for telling which pad a path ended on
@@ -574,6 +616,8 @@ impl Router {
             }
             // (a pad's own job: the tree is the rest of the net, taken below)
             _ if only.is_some() => {}
+            // (a net whose legs stand: the tree is what stands)
+            _ if legged && !others.is_empty() => {}
             (Some(_), Some(grp), None) if size.contains_key(&grp) => take(Come::Fill(grp), self, &mut g),
             _ => take(Come::Pad(seed), self, &mut g),
         }
@@ -608,6 +652,25 @@ impl Router {
         loop {
             let Some(i) = others.iter().copied().find(|&i| !g.joined[i] && leans[i].iter().any(|x| g.taken.contains(&x.1))) else { break };
             lean_in(i, self, &mut g, &mut leant);
+        }
+        // (the copper of the net's other jobs, in a net with legs: a track may end anywhere on it, and a
+        // pad it lies on is joined by it)
+        let mut kin_owner: HashMap<Node, usize> = HashMap::new();
+        if legged {
+            for i in lifted.iter().copied() {
+                g.joined[i] = true;
+            }
+            let kin = self.kin(j);
+            for &(node, q) in &kin.nodes {
+                g.tree.push(node);
+                kin_owner.insert(node, q);
+            }
+            for p in kin.pads {
+                if let Some(i) = pads.iter().position(|&q| q == p) {
+                    take(Come::Pad(i), self, &mut g);
+                }
+            }
+            self.kin_at = kin.feet;
         }
         let ends_before = g.ends.len();
         // the pads the board itself leaves no way to (`Job::walled`): one with no node to stand on, and
@@ -870,6 +933,12 @@ impl Router {
             };
             let found = self.solve(&ask);
             self.search.clear_targets();
+            // (a leg with no free way, in the rounds: the net whole)
+            let whole = legged && only.is_some() && self.in_rounds;
+            if whole && found.is_none() {
+                self.as_net(j);
+                return;
+            }
             let Some((path, may_clash)) = found else {
                 match (next, isle) {
                     (Some(u), _) => {
@@ -893,6 +962,12 @@ impl Router {
             // (a net laid first, `Router::laid_first`: what stands where it runs is lifted, and routed again
             // round it in the rounds)
             let clashed = self.jobs[j].clash_cells.len() > before && !self.press(j, net, None, pairs_before, before);
+            if whole && clashed {
+                self.jobs[j].clash_cells.truncate(before);
+                self.pairs.truncate(pairs_before);
+                self.as_net(j);
+                return;
+            }
             let path = if clashed { path } else { self.shape(net, path) };
             // the far end: on a joined pad's access node the track runs on to that pad's centre (once)
             let last = *path.last().unwrap();
@@ -918,6 +993,15 @@ impl Router {
                 stubbed.push((p, first.2, first.1));
             }
             self.commit(j, &path, from, to);
+            // (in a net with legs: this job stands or falls with the job whose copper or pad its track ends on)
+            if legged {
+                let on_pad = || at.get(&last).and_then(|v| v.iter().copied().find(|&i| Some(i) != next && g.joined[i])).map(|i| self.drop_of.get(&pads[i]).copied().filter(|&q| stands(self, q)).or(self.net_job(net)));
+                if let Some(q) = kin_owner.get(&last).copied().or_else(|| on_pad().flatten()) {
+                    if q != j && !self.deps[q].contains(&j) {
+                        self.deps[q].push(j);
+                    }
+                }
+            }
             // (a path laid through other copper is kept as found, wiggles and all: once that copper has
             // gone it is pulled tight and drawn again, `redraw`)
             self.jobs[j].rough |= clashed;
@@ -965,5 +1049,97 @@ impl Router {
         }
         self.jobs[j].walled = walled;
         self.jobs[j].done = true;
+        self.kin_at.clear();
     }
+
+    /// Leg j gives way as its net: what it has laid is lifted, the net's own job is lifted with every
+    /// leg that ends on it, and the net is laid whole by that job, this pad with it.
+    fn as_net(&mut self, j: usize) {
+        self.kin_at.clear();
+        self.lift(j);
+        if let Some(nj) = self.net_job(self.jobs[j].net) {
+            self.lift(nj);
+            self.route_job(nj);
+        }
+    }
+
+    /// The copper of the other jobs of job j's net that stand, as a track of j may end on it: its nodes
+    /// (each with the job whose it is), where the copper lies when that is off its node, and the pads
+    /// of the net it lies on. A job the route laid gives the nodes of its paths; one that stands as the
+    /// board came (`warm`) the nodes along its tracks' middle lines, as old copper does (`old`).
+    pub(crate) fn kin(&self, j: usize) -> Kin {
+        let net = self.jobs[j].net;
+        let mut kin = Kin { nodes: Vec::new(), feet: HashMap::new(), pads: Vec::new() };
+        let (pitch, t) = (self.f.pitch, self.t_min(net));
+        let mut seen: std::collections::HashSet<Node> = std::collections::HashSet::new();
+        for q in (0..self.jobs.len()).filter(|&q| q != j && self.jobs[q].net == net && self.jobs[q].done && !self.jobs[q].objs.is_empty()) {
+            let job = &self.jobs[q];
+            for &p in &self.sc.nets[net as usize].pads {
+                let (pad, ls) = (&self.sc.pads[p], self.pad_layers(p));
+                if !kin.pads.contains(&p) && job.tracks.iter().any(|t| ls.contains(&(t.layer as usize)) && t.pts.windows(2).any(|s| pad.shape.dist_seg(s[0], s[1]) <= t.width / 2.0 - 1e-6)) {
+                    kin.pads.push(p);
+                }
+            }
+            if !job.paths.is_empty() {
+                for (path, _, _) in &job.paths {
+                    for &node in path {
+                        if self.routable.contains(&(node.0 as usize)) && seen.insert(node) {
+                            kin.nodes.push((node, q));
+                            if let Some(m) = job.moved.iter().rev().find(|m| m.0 == node) {
+                                kin.feet.insert(node, m.1);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            for tr in &job.tracks {
+                if !self.routable.contains(&(tr.layer as usize)) {
+                    continue;
+                }
+                for s in tr.pts.windows(2) {
+                    let (a, b) = (s[0], s[1]);
+                    let len = hypot(b.0 - a.0, b.1 - a.1);
+                    let steps = (len / (pitch / 4.0)).ceil() as usize;
+                    for k in 0..=steps {
+                        let u = if steps == 0 { 0.0 } else { k as f64 / steps as f64 };
+                        let (x, y) = self.f.node_near(a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u);
+                        let node = (tr.layer, y as u16, x as u16);
+                        if seen.contains(&node) {
+                            continue;
+                        }
+                        let (wx, wy) = (self.f.wx(x), self.f.wy(y));
+                        let foot = if len < 1e-9 {
+                            a
+                        } else {
+                            let v = (((wx - a.0) * (b.0 - a.0) + (wy - a.1) * (b.1 - a.1)) / (len * len)).clamp(0.0, 1.0);
+                            (a.0 + (b.0 - a.0) * v, a.1 + (b.1 - a.1) * v)
+                        };
+                        if hypot(wx - foot.0, wy - foot.1) > pitch / 2.0 || crate::field::sdist(&self.f.cells[self.f.idx(tr.layer as usize, y, x)], net) < t {
+                            continue;
+                        }
+                        seen.insert(node);
+                        kin.nodes.push((node, q));
+                        kin.feet.insert(node, foot);
+                    }
+                }
+            }
+            for &(x, y) in &job.vias {
+                for &l in &self.routable {
+                    let node = (l as u8, y, x);
+                    if seen.insert(node) {
+                        kin.nodes.push((node, q));
+                    }
+                }
+            }
+        }
+        kin
+    }
+}
+
+/// The copper of a net's other jobs, for a job of it to end on (`Router::kin`).
+pub(crate) struct Kin {
+    pub nodes: Vec<(Node, usize)>,
+    pub feet: HashMap<Node, (f64, f64)>,
+    pub pads: Vec<usize>,
 }

@@ -95,6 +95,11 @@ pub struct Router {
     pub(crate) pair_first: bool,
     /// The jobs whose copper the path last noted ran through (`note_clashes_as`).
     pub(crate) hit_jobs: Vec<usize>,
+    /// While a job of a net with legs is routed or drawn: where the copper of the net's other jobs lies,
+    /// at the nodes it lies off (`Router::kin`, `Router::copper_at`).
+    pub(crate) kin_at: HashMap<Node, (f64, f64)>,
+    /// the rounds are running (`negotiate::run`): not the first laying, the strict pass or the mending
+    pub(crate) in_rounds: bool,
     /// the last pass: no clash may be made
     pub(crate) strict: bool,
     /// per net: every via it has, as nodes (x, y)
@@ -832,6 +837,8 @@ impl Router {
             pressure: 1.0,
             pair_first: false,
             hit_jobs: Vec::new(),
+            kin_at: HashMap::new(),
+            in_rounds: false,
             strict: false,
             net_vias: vec![Vec::new(); nn],
             net_tht: vec![Vec::new(); nn],

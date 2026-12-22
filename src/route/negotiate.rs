@@ -93,6 +93,9 @@ impl Router {
             self.route_job(j);
         }
         self.pair_first = false;
+        self.in_rounds = true;
+        // (a leg is routed again where its net is in the order of a round, not after every net)
+        let place: Vec<usize> = (0..n).map(|j| if self.jobs[j].kind.name == super::net::LEG.name { self.net_job(self.jobs[j].net).unwrap_or(j) } else { j }).collect();
         let mut round = 0;
         // (how many rounds have had each set of jobs to route again)
         let mut seen: HashMap<Vec<usize>, u32> = HashMap::new();
@@ -120,6 +123,7 @@ impl Router {
                     self.jobs[j].refills += 1;
                 }
             }
+            bad.sort_by_key(|&j| (place[j], j));
             if self.cfg.verbose {
                 let open = (0..n).filter(|&j| !self.jobs[j].open.is_empty()).count();
                 eprintln!("round {}: {} jobs to route again ({} with a pad open), {:.2} s, {} expanded", round, bad.len(), open, t.elapsed().as_secs_f64(), self.search.pops);
@@ -174,6 +178,7 @@ impl Router {
             }
         }
         self.stats.rounds = round;
+        self.in_rounds = false;
         // no clash may stay: of what still clashes, the smaller nets first, each routed again touching
         // nothing; a net that then finds no way is left open and said so
         self.strict = true;

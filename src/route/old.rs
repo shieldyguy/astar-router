@@ -362,6 +362,6 @@ impl Router {
     /// Where the copper is that a path's end node stands for: a track of the job's own that was drawn off
     /// its node, or old copper of the net.
     pub(crate) fn copper_at(&self, j: usize, node: Node) -> Option<(f64, f64)> {
-        self.jobs[j].moved.iter().rev().find(|m| m.0 == node).map(|m| m.1).or_else(|| self.old.at.get(&node).copied())
+        self.jobs[j].moved.iter().rev().find(|m| m.0 == node).map(|m| m.1).or_else(|| self.old.at.get(&node).copied()).or_else(|| self.kin_at.get(&node).copied())
     }
 }
