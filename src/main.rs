@@ -48,7 +48,9 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                                                copper within --reach mm (2) of their pads, where they were and where
                                                                they are, is lifted and those nets laid again; the rest is not
                                                                touched. A pad left open or standing too near: OUT is not written,
-                                                               exit 1
+                                                               exit 1. Said, and OUT written all the same: a net with more loops
+                                                               than it came with, track laid on track of its own net, a via with
+                                                               no track and no pad of its net on it
        astar free IN.kicad_pcb -o OUT.kicad_pcb [--pin REF.NUM[,...]] [--move REF --by DX,DY] [--reach MM] [astar route's flags]
                                                                the pads the route leaves shut in, freed: the copper within 2 mm of
                                                                each (then 3) lifted, whichever net's, and that patch routed

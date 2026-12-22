@@ -126,12 +126,14 @@ fn came_of(rd: &Read, sc: &Scene, r: &crate::Routed) -> Came {
 /// (`once`). The lines of what it has that the board did not come with (a net in pieces, a net a
 /// route of it lays copper to join, a finding of its own check): with any, nothing is written. And the
 /// gains to be had: a stated pair that had no room for its track and has it now, looked for among the
-/// pairs that reach into the bounds of the copper that differs from the board as it came (`sc_in`).
+/// pairs that reach into the bounds of the copper that differs from the board as it came (`sc_in`);
+/// with them, said the same way, what that copper has that a tree has not (`extras`).
 fn read_back(verb: &str, rd3: &Read, sc3: &Scene, once: &Cfg, came: &Came, sc_in: &Scene) -> Result<(Vec<String>, Vec<String>), String> {
     // (a read looks for no pair's way, but within the bounds of the copper that changed: there a pair
     // may have gained room)
     let mut once = once.clone();
-    once.pairs_at = Some(bounds(&changed(sc_in, sc3)).into_iter().collect());
+    let differs = changed_of(sc_in, sc3);
+    once.pairs_at = Some(bounds(&differs.iter().map(|c| c.1).collect::<Vec<_>>()).into_iter().collect());
     let r = crate::route(sc3.clone(), &once).map_err(|e| e.to_string())?;
     let (mut laid, mut gains) = (lays(&r, false), lays(&r, true));
     laid.retain(|n| !came.laid.0.contains(n));
@@ -150,13 +152,18 @@ fn read_back(verb: &str, rd3: &Read, sc3: &Scene, once: &Cfg, came: &Came, sc_in
     // (and how it is had: no move lays a pair's track away from where it is, so the net is named to
     // be laid again, where it can be laid again whole)
     let again = whole_again(sc3, &once);
-    let gains = gains
+    let mut gains: Vec<String> = gains
         .into_iter()
         .map(|n| {
             let how = if sc3.nets.iter().position(|m| m.name == n).map_or(false, |k| again[k]) { format!(": astar move --again {} on that board does, the net laid again", n) } else { String::new() };
             format!("astar: {}: a gain to be had: a stated pair of {} has room for its track on the board as written, which it had not before; the {} does not lay it{}", verb, n, verb, how)
         })
         .collect();
+    // (and what the copper that changed has that a tree has not, where the board came without it)
+    let mut nets: Vec<String> = differs.into_iter().map(|c| c.0).collect();
+    nets.sort();
+    nets.dedup();
+    gains.extend(extras(verb, sc_in, sc3, &nets, &again));
     Ok((parted, gains))
 }
 
@@ -183,6 +190,11 @@ fn whole_again(sc: &Scene, cfg: &Cfg) -> Vec<bool> {
 /// The copper that differs between two reads of a board (lifted or laid), a box (x0, y0, x1, y1) each
 /// piece of track and each via: the bounds of its points.
 fn changed(a: &Scene, b: &Scene) -> Vec<(f64, f64, f64, f64)> {
+    changed_of(a, b).into_iter().map(|c| c.1).collect()
+}
+
+/// `changed`, each box with its net's name.
+fn changed_of(a: &Scene, b: &Scene) -> Vec<(String, (f64, f64, f64, f64))> {
     use crate::scene::PathPiece;
     use std::collections::HashSet;
     let q = |v: f64| (v * 1e4).round() as i64;
@@ -196,7 +208,47 @@ fn changed(a: &Scene, b: &Scene) -> Vec<(f64, f64, f64, f64)> {
         sc.copper.tracks.iter().filter(|t| !t.drawn).flat_map(|t| tkey(sc, t)).chain(sc.copper.vias.iter().map(|v| (sc.nets[v.net as usize].name.clone(), usize::MAX, vec![q(v.x), q(v.y)]))).collect()
     };
     let (sa, sb) = (set(a), set(b));
-    sa.symmetric_difference(&sb).map(|k| k.2.chunks(2).map(|c| (c[0] as f64 / 1e4, c[1] as f64 / 1e4)).fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |r, (x, y)| (r.0.min(x), r.1.min(y), r.2.max(x), r.3.max(y)))).collect()
+    sa.symmetric_difference(&sb).map(|k| (k.0.clone(), k.2.chunks(2).map(|c| (c[0] as f64 / 1e4, c[1] as f64 / 1e4)).fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |r, (x, y)| (r.0.min(x), r.1.min(y), r.2.max(x), r.3.max(y))))).collect()
+}
+
+/// What the copper that changed has that a tree has not and the board came without (`loops`): more
+/// loops than it came with, track laid on track of its own net, a via with no track and no pad of its
+/// net on it. A line each, said and nothing refused for it; a net that can be laid again whole
+/// (`again`) is named as that.
+fn extras(verb: &str, sc_in: &Scene, sc3: &Scene, nets: &[String], again: &[bool]) -> Vec<String> {
+    let none = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for n in nets {
+        let Some(k) = sc3.nets.iter().position(|m| m.name == *n) else { continue };
+        let was = sc_in.nets.iter().position(|m| m.name == *n).map(|k0| super::loops::of_net(sc_in, k0 as u16, &none));
+        let is = super::loops::of_net(sc3, k as u16, was.as_ref().map_or(&none, |w| &w.keys));
+        let how = if again[k] { format!(": astar move --again {} on that board lays the net again", n) } else { String::new() };
+        let same = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) <= 1e-3;
+        // (a loop more than the board came with is closed by track it came without: those are named)
+        let had = was.as_ref().map_or(0, |w| w.loops.len());
+        if is.loops.len() > had {
+            let list: Vec<String> = is.loops.iter().filter(|l| l.fresh).map(|l| format!("{:.1} mm round within {:.2},{:.2} and {:.2},{:.2}, closed at {:.2},{:.2}@{}", l.len, l.bbox.0, l.bbox.1, l.bbox.2, l.bbox.3, l.at.0, l.at.1, sc3.layers[l.layer])).collect();
+            out.push(format!("astar: {}: {} has {} loop(s) where the board came with {}; closed by track the board came without: {}{}", verb, n, is.loops.len(), had, list.join("; "), how));
+        }
+        // (a stretch of a piece the board came with was there; one of a piece it came without is said,
+        // but where the board came with track on track at that place)
+        let came = |t: &super::loops::On| was.as_ref().map_or(false, |w| w.twice.iter().any(|o| o.layer == t.layer && same((o.place.0, o.place.1), (t.place.0, t.place.1)) && same((o.place.2, o.place.3), (t.place.2, t.place.3))));
+        let on: Vec<&super::loops::On> = is.twice.iter().filter(|t| t.fresh && !came(t)).collect();
+        if let Some(most) = on.iter().max_by(|a, b| a.len.partial_cmp(&b.len).unwrap()) {
+            let stretch = format!("from {:.2},{:.2} to {:.2},{:.2}@{}", most.a.0, most.a.1, most.b.0, most.b.1, sc3.layers[most.layer]);
+            let r#where = if on.len() == 1 {
+                stretch
+            } else {
+                let b = bounds(&on.iter().map(|t| t.place).collect::<Vec<_>>()).unwrap_or(most.place);
+                format!("in {} stretches within {:.2},{:.2} and {:.2},{:.2}; the longest {:.2} mm {}", on.len(), b.0, b.1, b.2, b.3, most.len, stretch)
+            };
+            out.push(format!("astar: {}: {} has {:.2} mm of track laid on track of its own that the board came without, {}{}", verb, n, on.iter().map(|t| t.len).sum::<f64>(), r#where, how));
+        }
+        for v in is.bare.iter().filter(|v| !was.as_ref().map_or(false, |w| w.bare.iter().any(|o| same(*o, **v)))) {
+            out.push(format!("astar: {}: {} has a via with no track and no pad of its net on it, which the board came without, at {:.2},{:.2}{}", verb, n, v.0, v.1, how));
+        }
+    }
+    out
 }
 
 /// The bounds of boxes taken together: none of none.
@@ -1455,7 +1507,7 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::{net_legs, plane_drops, runs_from};
+    use super::{extras, net_legs, plane_drops, runs_from};
     use crate::scene::{Keepout, OldTrack, OldVia, PathPiece, Scene, FORBID_COPPER};
 
     /// A pad of a poured net with a track to a through via beside it: its way down to the pour.
@@ -1478,6 +1530,42 @@ mod tests {
         // on the board, so the route may not take it for copper it can lift
         sc.keepouts.push(Keepout { layers: vec![0], poly: vec![(2.6, 1.6), (3.4, 1.6), (3.4, 2.4), (2.6, 2.4)], forbid: FORBID_COPPER, name: "tap G.2 run".into(), net: 0 });
         assert!(plane_drops(&sc, &[]).is_empty(), "copper in a tap's keep-out stays fixed");
+    }
+
+    /// What a tree has not is said of the copper a board came without, and not of what it came with.
+    #[test]
+    fn a_loop_track_on_track_and_a_bare_via_are_said_where_the_board_came_without_them() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/pour_bottom.json")).unwrap();
+        let mut came = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+        let sig = came.nets.iter().position(|m| m.name == "SIG").unwrap() as u16;
+        let line = |sc: &mut Scene, pts: &[(f64, f64)]| {
+            for w in pts.windows(2) {
+                sc.copper.tracks.push(OldTrack { net: sig, layer: 0, width: 0.2, path: vec![PathPiece::Line([w[0].0, w[0].1, w[1].0, w[1].1])], locked: false, drawn: false });
+            }
+        };
+        // A.1 to B.1 on one track
+        line(&mut came, &[(3.0, 5.0), (17.0, 5.0)]);
+        let nets = ["SIG".to_string()];
+        let said = |a: &Scene, b: &Scene, again: bool| extras("move", a, b, &nets, &vec![again; b.nets.len()]);
+        assert!(said(&came, &came, false).is_empty());
+        // a second way round off the track and back to it
+        let mut sc = came.clone();
+        line(&mut sc, &[(5.0, 5.0), (5.0, 6.5), (9.0, 6.5), (9.0, 5.0)]);
+        assert_eq!(said(&came, &sc, false), ["astar: move: SIG has 1 loop(s) where the board came with 0; closed by track the board came without: 11.0 mm round within 5.00,5.00 and 9.00,6.50, closed at 9.00,5.75@F.Cu"]);
+        assert!(said(&sc, &sc, false).is_empty(), "the board came with its loop");
+        // track on the track, at one place and at two; the net named where it can be laid again
+        let mut sc = came.clone();
+        line(&mut sc, &[(11.0, 5.0), (13.0, 5.0)]);
+        assert_eq!(said(&came, &sc, true), ["astar: move: SIG has 2.00 mm of track laid on track of its own that the board came without, from 11.00,5.00 to 13.00,5.00@F.Cu: astar move --again SIG on that board lays the net again"]);
+        let once = sc.clone();
+        line(&mut sc, &[(14.0, 5.0), (14.5, 5.0)]);
+        assert_eq!(said(&came, &sc, false), ["astar: move: SIG has 2.50 mm of track laid on track of its own that the board came without, in 2 stretches within 11.00,5.00 and 14.50,5.00; the longest 2.00 mm from 11.00,5.00 to 13.00,5.00@F.Cu"]);
+        assert_eq!(said(&once, &sc, false), ["astar: move: SIG has 0.50 mm of track laid on track of its own that the board came without, from 14.00,5.00 to 14.50,5.00@F.Cu"]);
+        // a via on nothing of its net
+        let mut sc = came.clone();
+        sc.copper.vias.push(OldVia { net: sig, x: 14.0, y: 7.0, size: 0.45, drill: 0.2, span: None, locked: false });
+        assert_eq!(said(&came, &sc, false), ["astar: move: SIG has a via with no track and no pad of its net on it, which the board came without, at 14.00,7.00"]);
+        assert!(said(&sc, &sc, false).is_empty(), "the board came with its via");
     }
 
     /// Four pads on an H of track: each pad's two pieces to the bar are its leg, the bar is the net's.

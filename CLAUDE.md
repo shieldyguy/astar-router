@@ -153,6 +153,15 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   is lifted before the first round. One whose pads stand joined is laid none there either. A pair the
   move gives room is said, not laid (`a gain to be had`):
   `astar move --again NET` on the board written lays that net again, the pair's track with it.
+  What the copper that changed has that a tree has not, and the board came without, is said the same
+  way, a line a net, and the board is written all the same (`io/loops.rs`, read off tracks, vias and
+  pads; a pour or a plane joins nothing there): more loops than the net came with (a second way between
+  two places of it, through a via to another layer or with board inside it that the net's copper does
+  not cover, where a circle as wide as the fab's floor of clearance fits, the board's clearance where
+  it states no floor: a narrower hole is none on the board as made); track laid on track of its own
+  (two tracks along each other with their copper overlapping, or a way round with no such board inside
+  it); a via with no track and no pad of its net on it. A way round no longer than pi times its
+  track's width is how tracks meet, and nothing is said of it. `astar free` says the same of its board.
   Fixed, and only cut where a moved pad stood or now stands: the rest of such a net's copper (what
   joins two pads: a bypass pair's track, a tie), the copper of a net with a tap, and of a pair or a
   net with no pour that the run states a near or bypass pair on unless the move unsettles it (then it
