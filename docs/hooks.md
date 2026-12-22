@@ -73,9 +73,11 @@ A job is what the negotiation routes, lifts and routes again. Its kind says how.
 (`src/route/net.rs`: a net's pads joined one at a time into a tree), `DROP` (`src/passes/drops.rs`:
 one surface pad into its net's plane) and `RELIEF` (`src/route/fill.rs`: the short tracks a plane's pin
 gets where its relief has too few spokes) and `PAIR` (`src/route/bypass.rs`: a stated bypass pair's
-track from capacitor to pin, routed before every other job, the nearest pairs first; locked where it
-is no longer than a few lengths of the capacitor's pad, else lifted and laid again as any job is, and
-the net's `NET` job, tied to it by `deps`, starts with the track in its tree). A tap is a new `const JobKind` in its own file and a plan
+track from pin to capacitor, routed before every other job, the nearest pairs first; laid and locked
+where a way is found that touches nothing and is no longer than the length at which the track's
+inductance is that of the way through the board (`pair_reach`), and lifted for good when a net is laid
+through it (`yield_pairs`); the net's `NET` job, tied to it by `deps`, starts with the track in its
+tree). A tap is a new `const JobKind` in its own file and a plan
 pass that adds jobs of it. A differential pair is no kind of its own: it is its two nets' `NET` jobs,
 tied (`deps`), with a track each laid first that the net's tree starts from (`Job::trunk`,
 `src/route/duo.rs`).

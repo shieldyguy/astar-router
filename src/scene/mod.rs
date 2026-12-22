@@ -396,7 +396,8 @@ impl Scene {
         let f = &self.rules.floors;
         // (the floors of track, via, drill and annular ring are used: a stub, the small via)
         say([f.clearance, f.hole_to_hole, f.edge].iter().filter(|v| v.is_some()).count(), "fab floors (of clearance, hole to hole and edge)");
-        // (the stackup's thicknesses are used: the estimate of a track's width and a via, `route::stack_of`)
+        // (the stackup's thicknesses are used: what a bypass pair's track and the vias through the board
+        // come to in nH, `route::stack_of`, `route::bypass`)
         say(self.nets.iter().filter(|n| n.impedance.is_some()).count() + self.classes.iter().filter(|c| c.impedance.is_some()).count() + self.pairs.iter().filter(|p| p.impedance.is_some()).count(), "impedance targets");
         say(self.pairs.iter().filter(|p| p.max_skew.is_some() || p.max_uncoupled.is_some()).count(), "limits of a pair (its skew, its length apart)");
         say(self.matches.len(), "match groups");

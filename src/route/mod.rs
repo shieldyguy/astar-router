@@ -171,8 +171,8 @@ pub struct Router {
     pub(crate) shut_on: bool,
     /// the rounds and the mending are over: the nets have their ways, and what is drawn now is drawn for good
     pub(crate) settled: bool,
-    /// the stackup as the estimate reads it, and per layer the solid copper next to it (`stack_of`)
-    pub(crate) stack: Option<(Stackup, Vec<Option<usize>>)>,
+    /// the stackup as the estimate reads it (`stack_of`)
+    pub(crate) stack: Stackup,
     /// the last connection asked and not found (`solve`): the board itself leaves it no way
     pub(crate) no_way: bool,
     /// the search under way may lay a stub in a pin's front (`solve`)
@@ -293,10 +293,10 @@ pub fn like(pattern: &str, name: &str) -> bool {
     p[i..].iter().all(|&c| c == '*')
 }
 
-/// The scene's stackup as the estimate reads it (`estimate`): each copper layer's thickness and what lies
-/// between each two, and per layer the solid copper next to it (a layer that is some net's plane), which
-/// is what a track on it runs over. None where the scene carries no stackup of its own layers.
-pub(crate) fn stack_of(sc: &Scene) -> Option<(Stackup, Vec<Option<usize>>)> {
+/// The scene's stackup as the estimate reads it (`estimate`): each copper layer's thickness and what
+/// lies between each two. A scene that carries no stackup of its own layers is taken as the plain
+/// board of that many layers (`Stackup::plain`).
+pub(crate) fn stack_of(sc: &Scene) -> Stackup {
     use crate::scene::StackKind;
     let mut copper = Vec::new();
     let mut dielectric: Vec<f64> = Vec::new();
@@ -315,14 +315,11 @@ pub(crate) fn stack_of(sc: &Scene) -> Option<(Stackup, Vec<Option<usize>>)> {
         }
     }
     dielectric.pop();
+    let plain = Stackup::plain(sc.layers.len());
     if copper.len() < 2 || copper.len() != sc.layers.len() || copper.iter().chain(dielectric.iter()).any(|&t| !(t > 0.0)) {
-        return None;
+        return plain;
     }
-    let solid = |l: usize| sc.nets.iter().any(|n| n.plane == Some(l));
-    let k = copper.len();
-    let under = (0..k).map(|l| [l.checked_sub(1), Some(l + 1).filter(|&b| b < k)].into_iter().flatten().filter(|&b| solid(b)).min_by(|&a, &b| dielectric[a.min(l)].total_cmp(&dielectric[b.min(l)]))).collect();
-    let d = Stackup::four_layer_1v6();
-    Some((Stackup { copper, dielectric, via_plating: d.via_plating, temp: d.temp, rise: d.rise }, under))
+    Stackup { copper, dielectric, ..plain }
 }
 
 /// What the settings ask of the nets: which are routed (`--nets`, `--except`, within what the scene asks

@@ -67,7 +67,7 @@ impl Router {
     /// they come out on, the net's pour where it
     /// has one under both pads (the loop of the two barrels, as far apart as the pads), else a
     /// track straight across the `d` mm between them. A board that
-    /// gives no stackup is taken as the estimate's own four layers. A track's inductance is its loop
+    /// gives no stackup is taken as the plain board of its layers (`Stackup::plain`). A track's inductance is its loop
     /// over the nearest solid copper under both pads, of any net.
     fn pair_reach(&self, net: u16, b: usize, mates: &[usize], l: usize, d: f64) -> (f64, String) {
         let n = &self.sc.nets[net as usize];
@@ -77,19 +77,16 @@ impl Router {
         let neck = |p: usize| Some(self.pad_width(p)).filter(|&pw| !self.sc.pads[p].tht && pw < w - 1e-9);
         let necks: Vec<f64> = neck(b).into_iter().chain(mates.iter().filter(|&&q| self.pad_layers(q).contains(&l)).filter_map(|&q| neck(q)).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.min(x))))).collect();
         let (pad, drill) = self.sc.via_of(net as usize);
-        let own = Stackup::four_layer_1v6();
         let k = self.sc.layers.len();
-        let st: &Stackup = self.stack.as_ref().map_or(&own, |x| &x.0);
-        // (a layer of the board among the estimate's: its own where the board gave a stackup)
-        let at = |m: usize| if self.stack.is_some() { m } else { (m * (own.copper.len() - 1)) / (k - 1).max(1) };
+        let st: &Stackup = &self.stack;
         // (copper of net `of`, or of any net, on layer `m` under both pads: a plane, or a zone both stand in)
         let both = |m: usize, of: Option<u16>| {
             let on = |p: usize| self.sc.copper.zones.iter().any(|z| of.map_or(z.net != 0, |n| z.net == n) && z.layer == m && z.outline.len() >= 3 && crate::io::num::inside(&z.outline, (self.sc.pads[p].x, self.sc.pads[p].y)));
             (of.is_none() && self.sc.nets.iter().any(|n| n.plane == Some(m))) || (on(b) && mates.iter().any(|&q| on(q)))
         };
         // (the solid copper a track on `m` runs over: the nearest layer that has some under both pads)
-        let h = |m: usize| (0..k).filter(|&p| p != m && both(p, None)).map(|p| st.span(at(m), at(p))).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.min(x))));
-        let wide = |len: f64, w: f64, m: usize| strip(len, w, st.copper[at(m)], h(m), st.temp, st.rise, st.inner(at(m))).l;
+        let h = |m: usize| (0..k).filter(|&p| p != m && both(p, None)).map(|p| st.span(m, p)).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.min(x))));
+        let wide = |len: f64, w: f64, m: usize| strip(len, w, st.copper[m], h(m), st.temp, st.rise, st.inner(m)).l;
         // (the whole length at the net's width, and what each neck's stretch has more at the pad's width)
         let track = |len: f64, m: usize| {
             let a = (w / 2.0).min(len / necks.len().max(1) as f64);
@@ -105,7 +102,7 @@ impl Router {
             if !pour && !self.routable.contains(&m) {
                 continue;
             }
-            let span = st.span(at(l), at(m));
+            let span = st.span(l, m);
             // (through a pour: the loop of the two barrels `d` apart, which is the pour's spreading between
             // them too; else each barrel by itself and the track across)
             let nh = stubs + if pour { 2.0 * via(drill, span, st.via_plating, st.temp, st.rise, Some(d.max(drill / 2.0))).l } else { 2.0 * via(drill, span, st.via_plating, st.temp, st.rise, None).l + track(d, m) };
