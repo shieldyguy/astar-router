@@ -133,9 +133,9 @@ pub struct Query<'a> {
     /// and two vias of one path keep this many steps apart
     pub via_steps: u8,
     pub max_pops: u64,
-    /// Some((box, length)): the way may be no longer than `length` (in `Costs::h_orth` a node), so no
-    /// node is stood on that is further than that from the box and the target's box together: the
-    /// ellipse every such way lies in
+    /// Some((box, length)): the way from the box to the target's box may be no longer than `length` (in
+    /// `Costs::h_orth` a node), so no node outside the two is stood on that is further than that from
+    /// them together: the ellipse every such way lies in
     pub reach: Option<((i32, i32, i32, i32), u64)>,
     /// a stub may stand in a pin's front (`cost::Front`) where it is no wider than the pin: asked only
     /// when the board leaves the net no way without it (`Router::solve`)
@@ -503,7 +503,9 @@ impl Search {
                     let nx = (x as i32 + DX[nd]) as usize;
                     let ny = (y as i32 + DY[nd]) as usize;
                     if let Some((sb, lim)) = q.reach {
-                        if away(sb, nx as i32, ny as i32) + away(q.tbox, nx as i32, ny as i32) > lim {
+                        // (the length is between the two boxes: a node in either is on no part of it)
+                        let (a, b) = (away(sb, nx as i32, ny as i32), away(q.tbox, nx as i32, ny as i32));
+                        if a != 0 && b != 0 && a + b > lim {
                             continue;
                         }
                     }
