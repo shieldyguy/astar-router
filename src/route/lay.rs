@@ -108,7 +108,8 @@ impl Router {
         let tc = Instant::now();
         let net = self.jobs[j].net;
         let n = &self.sc.nets[net as usize];
-        let (w_nom, w_min) = (n.width, self.w_min(net));
+        let w_min = self.w_min(net);
+        let w_nom = self.jobs[j].width.map_or(n.width, |w| w.max(w_min).min(n.width));
         let (t_min, t_nom) = (self.t_min(net), self.t_nom(net));
         let wide = self.wide(net);
         let mut tracks: Vec<Track> = Vec::new();
