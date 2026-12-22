@@ -315,6 +315,10 @@ impl Router {
             if self.sc.pads[b].net != net || self.old.tapped.contains(&b) {
                 continue;
             }
+            // (two pads the net's half of a pair's run joins already, `Job::trunk`: no second track between them)
+            if self.jobs[j].trunk.as_ref().map_or(false, |t| t.pads.contains(&b) && mates.iter().any(|q| t.pads.contains(q))) {
+                continue;
+            }
             // a stated bypass pair has a job of its own, routed before everything (`bypass`): its track
             // is in the tree from the start, and the pin goes on from the capacitor; where it has none,
             // there is no way on the layer to look for again
