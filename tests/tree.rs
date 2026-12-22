@@ -58,7 +58,7 @@ fn via(net: u16, at: (f64, f64)) -> OldVia {
 #[test]
 fn a_pad_an_earlier_pairs_track_lies_on_gets_no_second_track_to_its_mate() {
     // U, D and T in a column, C beside it between D and T. U stands by T, C by T, D by C. U's track
-    // to T runs down the column over D's pad, and C's goes to T: D is joined to C by those two, and
+    // to T runs down the column through D's pad, and C's goes to T: D is joined to C by those two, and
     // its own track to C would close a loop of the three.
     let pads = [pad("U", "N", 5.0, 2.0), pad("D", "N", 5.0, 4.0), pad("T", "N", 5.0, 7.0), pad("C", "N", 6.3, 5.6)];
     let cfg = Cfg { near: near(&[("U.1", "T.1"), ("C.1", "T.1"), ("D.1", "C.1")]), radius_mm: 0.0, ..Cfg::default() };
@@ -66,9 +66,11 @@ fn a_pad_an_earlier_pairs_track_lies_on_gets_no_second_track_to_its_mate() {
     assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
     let (pieces, vias) = copper(&r);
     assert_eq!(vias, 0);
-    // (the column's track once, and C's to T: nothing from D, and nothing laid along the column again)
-    let column: Vec<&[f64; 4]> = pieces.iter().filter(|s| (s[0] - 5.0).abs() < 1e-6 && (s[2] - 5.0).abs() < 1e-6).collect();
-    assert!(column.len() == 1 && (column[0][1] - column[0][3]).abs() > 5.0 - 1e-6, "{:?}", pieces);
+    // (the column once, as the two tracks it is, one from U and one to T that end in D, and C's to T:
+    // nothing from D to C, and nothing laid along the column again)
+    let mut column: Vec<(f64, f64)> = pieces.iter().filter(|s| (s[0] - 5.0).abs() < 1e-6 && (s[2] - 5.0).abs() < 1e-6).map(|s| (s[1].min(s[3]), s[1].max(s[3]))).collect();
+    column.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert!(column.len() == 2 && (column[0].0 - 2.0).abs() < 1e-6 && (column[0].1 - 4.0).abs() < 1e-6 && (column[1].0 - 4.0).abs() < 1e-6 && (column[1].1 - 7.0).abs() < 1e-6, "{:?}", pieces);
     let mm: f64 = pieces.iter().map(|s| (s[2] - s[0]).hypot(s[3] - s[1])).sum();
     assert!(mm < 7.2, "{} mm: {:?}", mm, pieces);
 }

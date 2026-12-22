@@ -53,7 +53,8 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   the board came with stays where it is. A stated pair (`--near`, `--bypass`) is laid its track only
   where no copper that stands joins its two pads already: one island of the board's own copper, each
   pad's own way down that stands, or the tracks of the net's pairs laid before it. A net's copper is a
-  tree. On a
+  tree. A pair's track that runs through a pad of its net is laid as the tracks that end in that pad.
+  On a
   345-net board with 52 pairs stated: 44 with a track of their own, the via nearer the capacitor at 44
   of 47, in 15 s, no net lost.
 - Copper the board already has is joined as KiCad counts it: whatever copper of a net overlaps is one,

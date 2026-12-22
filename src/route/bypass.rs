@@ -218,6 +218,44 @@ impl Router {
         stands(b) && mates.iter().any(|&m| stands(m))
     }
 
+    /// A near track that runs through a pad of its net is the tracks that end in that pad: the pieces
+    /// the track from pad `b` to pad `t` is laid as, each with the pad it leaves, the pad it comes to
+    /// and its nodes, cut at its node in each such pad's copper that is nearest the pad's middle. An
+    /// end of a piece stays where it is when the copper is drawn again (`redraw`), so the pad the track
+    /// ran through stays on it; a pad the track only lay on would not. (Not a tapped pin whose run
+    /// stands: nothing ends on it.)
+    pub(crate) fn near_pieces(&self, net: u16, path: &[Node], b: usize, t: usize) -> Vec<(usize, usize, Vec<Node>)> {
+        let m = path.len();
+        let at: Vec<(f64, f64)> = path.iter().map(|n| (self.f.wx(n.2 as usize), self.f.wy(n.1 as usize))).collect();
+        let (x0, y0, x1, y1) = at.iter().fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |a, p| (a.0.min(p.0), a.1.min(p.1), a.2.max(p.0), a.3.max(p.1)));
+        // (the node a pad is cut at, the pad: one pad to a node)
+        let mut cuts: Vec<(usize, usize)> = Vec::new();
+        for &q in self.sc.nets[net as usize].pads.iter().filter(|&&q| q != b && q != t && !self.old.tapped.contains(&q)) {
+            let s = &self.sc.pads[q].shape;
+            let bb = s.bbox();
+            if m < 3 || bb.2 < x0 || bb.0 > x1 || bb.3 < y0 || bb.1 > y1 {
+                continue;
+            }
+            let ls = self.pad_layers(q);
+            let c = (self.sc.pads[q].x, self.sc.pads[q].y);
+            let mid = (1..m - 1).filter(|&k| ls.contains(&(path[k].0 as usize)) && s.dist(at[k].0, at[k].1) <= 0.0).map(|k| ((at[k].0 - c.0).hypot(at[k].1 - c.1), k)).min_by(|a, c| a.0.total_cmp(&c.0));
+            if let Some((_, k)) = mid {
+                if !cuts.iter().any(|c| c.0 == k) {
+                    cuts.push((k, q));
+                }
+            }
+        }
+        cuts.sort();
+        let mut pieces = Vec::with_capacity(cuts.len() + 1);
+        let (mut a, mut from) = (0, b);
+        for (k, q) in cuts {
+            pieces.push((from, q, path[a..=k].to_vec()));
+            (a, from) = (k, q);
+        }
+        pieces.push((from, t, path[a..].to_vec()));
+        pieces
+    }
+
     /// A pair's track: found touching nothing and no longer than the way through the board, laid, and
     /// locked. A pair whose pads copper that stands joins already (`joined`) is laid none; where the
     /// caller says where copper changed (`Cfg::pairs_at`) it is looked at there all the same, and
@@ -260,7 +298,11 @@ impl Router {
         let last = *path.last().unwrap();
         let Some(&t) = mates.iter().find(|&&q| self.pad_layers(q).contains(&l) && self.acc[q].iter().any(|a| (a.y, a.x) == (last.1, last.2))) else { return };
         let path = self.shape(net, path);
-        self.commit(j, &path, Some(b), Some(t));
+        // (laid as the tracks it is: where it runs through a pad of the net it ends in it, `near_pieces`)
+        let pieces = self.near_pieces(net, &path, b, t);
+        for (q, (_, _, nodes)) in pieces.iter().enumerate() {
+            self.commit(j, nodes, (q == 0).then_some(b), (q + 1 == pieces.len()).then_some(t));
+        }
         self.lock_job(j);
         self.bypass_job.insert(k, (j, Some((t, path))));
         let mm: f64 = self.jobs[j].tracks.iter().map(|t| t.length()).sum();

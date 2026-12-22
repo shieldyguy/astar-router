@@ -164,6 +164,58 @@ mod tests {
         assert!(!r.jobs[j].rough);
         assert_eq!(drawn(&r), before);
     }
+    /// A near track that runs through a pad of its net is the tracks that end in that pad
+    /// (`Router::near_pieces`). Drawn again once what bent it that way has gone, each is pulled tight
+    /// between its own ends, and the pad is still on them. (As one track it was pulled straight from
+    /// end to end, off a pad it had only lain on, while the plan called the net joined.)
+    #[test]
+    fn a_near_track_through_a_pad_of_its_net_keeps_the_pad_when_it_is_drawn_again() {
+        let pad = |r: &str, net: &str, x: f64, y: f64| {
+            let h = 0.3;
+            format!(
+                r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+                x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h
+            )
+        };
+        // One layer. M's track runs down x = 5 across the straight way from A to T (y = 5), so A's track
+        // to T goes over the top of M's upper pad, and there through Q, a pad of N that stands above it.
+        let pads = [pad("M1", "M", 5.0, 3.55), pad("M2", "M", 5.0, 7.5), pad("A", "N", 2.0, 5.0), pad("T", "N", 10.0, 5.0), pad("Q", "N", 5.0, 2.65)];
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 12, 0]}}, {{"line": [12, 0, 12, 10]}}, {{"line": [12, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "M"}}, {{"name": "N"}}],
+ "pads": [{}],
+ "keepouts": [{{"layers": ["B.Cu"], "poly": [[0, 0], [12, 0], [12, 10], [0, 10]], "forbid": ["tracks", "vias"]}}],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+            pads.join(", ")
+        );
+        let json = crate::json::parse(&text).unwrap();
+        let sc = Scene::from_json(&json).unwrap();
+        let cfg = Cfg { near: vec![("A.1".to_string(), "T.1".to_string())], radius_mm: 0.0, ..Cfg::default() };
+        let mut r = route(sc, &cfg).unwrap().router;
+        assert!(r.open_nets().is_empty());
+        let job = |r: &crate::route::Router, name: &str| (0..r.jobs.len()).find(|&j| r.sc.nets[r.jobs[j].net as usize].name == name).unwrap();
+        let (jm, jn) = (job(&r, "M"), job(&r, "N"));
+        let q = r.sc.pads.iter().position(|p| p.ref_ == "Q").unwrap();
+        // (the track went through Q, and is laid as two that end in it: no third piece of copper to Q)
+        let in_q = |r: &crate::route::Router, n: crate::route::Node| r.sc.pads[q].shape.dist(r.f.wx(n.2 as usize), r.f.wy(n.1 as usize)) <= 0.0;
+        let ends: Vec<crate::route::Node> = r.jobs[jn].paths.iter().flat_map(|p| [p.0[0], p.0[p.0.len() - 1]]).collect();
+        assert_eq!(r.jobs[jn].paths.len(), 2, "{:?}", r.jobs[jn].paths);
+        assert_eq!(ends.iter().filter(|&&n| in_q(&r, n)).count(), 2, "{:?}", ends);
+        // M's copper is taken away, and everything is drawn again: the straight way from A to T is free
+        let objs = std::mem::take(&mut r.jobs[jm].objs);
+        r.f.set_locked(&objs, false);
+        r.f.remove_objs(&objs);
+        r.jobs[jm].tracks.clear();
+        r.jobs[jm].paths.clear();
+        r.redraw(true);
+        let plan = crate::check::plan::Plan::from_json(&crate::json::parse(&crate::report::plan::plan_json(&r, "", 0.0, 0.0)).unwrap()).unwrap();
+        let report = crate::check::check(&r.sc, &plan, &crate::check::scene_planes(&json, &r.sc));
+        let of_n: Vec<String> = report.findings.iter().filter(|f| f.net == "N").map(|f| f.to_string()).collect();
+        assert!(of_n.is_empty(), "{:?}", of_n);
+    }
+
     /// An end drawn on its pad's own line stands a little off the nodes its path was found on. Copper
     /// laid since may be at its clearance from that line and nearer than that to the nodes. Drawn again,
     /// the end would go back on its nodes (its own line is no longer clear by the margin a new drawing
