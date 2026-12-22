@@ -351,8 +351,10 @@ impl Router {
                 clear(p, [cp, turn[0], ends[0]]) && clear(n, [cn, turn[1], ends[1]])
             });
             let Some((q, turn)) = fit else { continue };
-            // (the first clear node out from the port, none behind it: the line leaves the port forward)
-            let node = (0..=(far / pitch) as usize).map(|k| self.f.node_near(q.0 + a.0 * k as f64 * pitch, q.1 + a.1 * k as f64 * pitch)).find(|&(x, y)| x > 0 && y > 0 && x + 1 < self.f.w && y + 1 < self.f.h && crate::field::sdist(&self.f.cells[self.f.idx(layer, y, x)], net) >= t_min && (self.f.wx(x) - q.0) * a.0 + (self.f.wy(y) - q.1) * a.1 >= -1e-9);
+            // (the first clear node out from the port and no nearer it than the pair's half pitch: the line
+            // leaves the port forward, and two tracks `d` either side of it have no room to turn sooner, the
+            // inner one's corner standing d * tan(turn / 2) before the line's)
+            let node = (0..=(far / pitch) as usize).map(|k| self.f.node_near(q.0 + a.0 * k as f64 * pitch, q.1 + a.1 * k as f64 * pitch)).find(|&(x, y)| x > 0 && y > 0 && x + 1 < self.f.w && y + 1 < self.f.h && crate::field::sdist(&self.f.cells[self.f.idx(layer, y, x)], net) >= t_min && (self.f.wx(x) - q.0) * a.0 + (self.f.wy(y) - q.1) * a.1 >= d - 1e-9);
             if let Some(node) = node {
                 out.push(Port { q, out: a, node, turn });
             }
