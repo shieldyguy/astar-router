@@ -287,6 +287,21 @@ fn a_move_lifts_the_copper_round_the_part_and_lays_it_again() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// `astar move --again NET` with no part: nothing moves, the named net is lifted and laid again, the
+/// rest stands, every net joined.
+#[test]
+fn a_named_net_is_laid_again_with_nothing_moved() {
+    let (dir, board) = routed("again");
+    let before = scene(&board);
+    let net = before.nets.iter().find(|n| n.pads.len() == 2 && n.plane.is_none() && !before.copper.zones.iter().any(|z| before.nets[z.net as usize].name == n.name) && before.copper.tracks.iter().any(|t| before.nets[t.net as usize].name == n.name)).unwrap().name.clone();
+    let out = dir.join("again.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--again", &net]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: nothing moved") && said.contains(&format!("for {}:", net)), "{}", said);
+    whole(&dir, &out);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// `astar move` by nothing: no pad has moved, so nothing is unsettled, no net is routed and the board
 /// is written back as it was read, to the byte (`route::warm`).
 #[test]

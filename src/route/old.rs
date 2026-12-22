@@ -103,6 +103,11 @@ impl Old {
 }
 
 impl Router {
+    /// The piece of the board's own copper a pad is on, where it is on any.
+    pub fn old_isle(&self, pad: usize) -> Option<usize> {
+        self.old.of_pad.get(&pad).copied()
+    }
+
     /// The islands of old copper (`Router::old`). Called once, when the field and the pads' nodes stand.
     pub(crate) fn find_old(&mut self) {
         let sc = &self.sc;

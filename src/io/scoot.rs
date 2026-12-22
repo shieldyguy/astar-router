@@ -513,7 +513,10 @@ impl<'a> Work<'a> {
                     continue;
                 }
                 let on_pad = (0..sc.pads.len()).any(|q| sc.pads[q].net != 0 && self.pad_net(q) == v.net && (v.lo..=v.hi).any(|l| self.pad_on(q, l)) && sc.pads[q].shape.dist(v.at.0, v.at.1) < v.size / 2.0 - EPS);
-                let on_pour = (v.lo..=v.hi).any(|l| self.in_pour(v.at, &v.net, l));
+                // (by the pour's outline: its fill is as the board came, with a hole wherever other copper
+                // stood then, and a via the route laid down into the pour may stand in such a hole until
+                // the board is refilled)
+                let on_pour = (v.lo..=v.hi).any(|l| sc.copper.zones.iter().any(|z| z.layer == l && sc.nets[z.net as usize].name == v.net && super::num::inside(&z.outline, v.at) && !z.holes.iter().any(|h| super::num::inside(h, v.at))));
                 // (KiCad: a via is dangling when all that is on it is on one layer. It goes only where the
                 // tracks on it all end at its middle, so they stay joined without it)
                 let on: Vec<(usize, (Pt, Pt))> = mine.iter().filter_map(|&j| now[j].filter(|f| self.pcs[j].net == v.net && v.lo <= self.pcs[j].layer && self.pcs[j].layer <= v.hi && dist_line(v.at, &pts(j, *f)) < v.size / 2.0 + self.pcs[j].w / 2.0 - EPS).map(|f| (j, f))).collect();

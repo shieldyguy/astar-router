@@ -124,6 +124,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   again to whatever of its net stands, in its net's place in the round, and the rest of the net is
   written back to the byte. A leg that finds no free way gives way as its net: the net's own job is
   lifted and the net laid whole. Lifting the rest of a net lifts the legs that end on it.
+  A move that does not close with legs is routed again with every net whole, and a line says so: a
+  move that closes with whole nets closes. `tests/moves.py BOARD MOVES.txt OUTDIR` runs a set of
+  moves on one routed board (`tests/moves/4x4.txt`), one line a move, and reads each board written
+  back by a move by nothing: run it after a change to the move's engine.
   A pair laid again is laid first, as in a route from nothing: what stands in its line is lifted at
   once and routed again round it. With `--laid-first` so are the nets the move is for (the moved pads' own, and those
   that went the long way round them): each is searched through standing copper at no price, and what
