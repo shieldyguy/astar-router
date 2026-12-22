@@ -331,6 +331,27 @@ impl Router {
                         q.1 = false;
                     }
                 }
+                // (a full-width piece between two narrow ones that is shorter than it is wide is narrow too: a
+                // path that runs back beside its own narrow pads is one narrow run, not narrow and wide
+                // by turns)
+                let mut q = 0;
+                while q < pts.len() {
+                    if !pts[q].1 {
+                        q += 1;
+                        continue;
+                    }
+                    let mut e = q;
+                    while e + 1 < pts.len() && pts[e + 1].1 {
+                        e += 1;
+                    }
+                    let len: f64 = (q.saturating_sub(1)..(e + 1).min(pts.len() - 1)).map(|s| hypot(pts[s].0 .0 - pts[s + 1].0 .0, pts[s].0 .1 - pts[s + 1].0 .1)).sum();
+                    if wide && q > 0 && e + 1 < pts.len() && len < 2.0 * super::neck(w_nom) {
+                        for p in pts[q..=e].iter_mut() {
+                            p.1 = false;
+                        }
+                    }
+                    q = e + 1;
+                }
                 // steps of one width into one polyline, straight runs merged
                 let mut cur: Option<Track> = None;
                 for s in 0..pts.len().saturating_sub(1) {
