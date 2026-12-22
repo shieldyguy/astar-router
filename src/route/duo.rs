@@ -297,6 +297,35 @@ fn beside(pts: &[Pt], d: f64) -> Option<Vec<Pt>> {
     Some(out)
 }
 
+/// A line with each step too short for a track `d` beside it made one corner. Between two turns the same
+/// way the inner track loses `d tan(turn / 2)` at each end of the step; a step no longer than that has no
+/// inner side, and the line that goes in and the line that comes out meet at one point instead.
+fn tidy(mut pts: Vec<Pt>, d: f64) -> Vec<Pt> {
+    let unit = |a: Pt, b: Pt| {
+        let l = hypot(b.0 - a.0, b.1 - a.1);
+        ((b.0 - a.0) / l, (b.1 - a.1) / l)
+    };
+    let mut j = 1;
+    while j + 2 < pts.len() {
+        let (p, a, b, q) = (pts[j - 1], pts[j], pts[j + 1], pts[j + 2]);
+        let (u, v, w) = (unit(p, a), unit(a, b), unit(b, q));
+        let (t0, t1) = (u.0 * v.1 - u.1 * v.0, v.0 * w.1 - v.1 * w.0);
+        let half_tan = |s: f64, c: f64| s.abs() / (1.0 + c);
+        let lost = d * (half_tan(t0, u.0 * v.0 + u.1 * v.1) + half_tan(t1, v.0 * w.0 + v.1 * w.1));
+        let across = u.0 * w.1 - u.1 * w.0;
+        if t0 * t1 > 0.0 && hypot(b.0 - a.0, b.1 - a.1) <= lost && across.abs() > 1e-9 {
+            // where the line through p and a meets the line through b and q
+            let t = ((b.0 - a.0) * w.1 - (b.1 - a.1) * w.0) / across;
+            pts[j] = (a.0 + u.0 * t, a.1 + u.1 * t);
+            pts.remove(j + 1);
+            j = j.saturating_sub(1).max(1);
+        } else {
+            j += 1;
+        }
+    }
+    pts
+}
+
 fn length(pts: &[Pt]) -> f64 {
     pts.windows(2).map(|w| hypot(w[1].0 - w[0].0, w[1].1 - w[0].1)).sum()
 }
@@ -552,6 +581,7 @@ impl Router {
         // the pads is clear of both always, and the two tracks of each other
         let half = w / 2.0;
         let strict = self.strict || !clashed;
+        let centre = tidy(centre, d);
         let (Some(l), Some(rt)) = (beside(&centre, d), beside(&centre, -d)) else {
             return give_up(self, two("its centre line turns too sharply for two tracks beside it".into()));
         };
