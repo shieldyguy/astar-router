@@ -128,15 +128,55 @@ fn came_of(rd: &Read, sc: &Scene, r: &crate::Routed) -> Came {
 /// What is written is what is checked: the board as it will be written, read once more by the route
 /// (`once`). The lines of what it has that the board did not come with (a net in pieces, a net a
 /// route of it lays copper to join, a finding of its own check): with any, nothing is written. And the
-/// gains to be had: a stated pair that had no room for its track and has it now.
-fn read_back(verb: &str, rd3: &Read, sc3: &Scene, once: &Cfg, came: &Came) -> Result<(Vec<String>, Vec<String>), String> {
-    let r = crate::route(sc3.clone(), once).map_err(|e| e.to_string())?;
+/// gains to be had: a stated pair that had no room for its track and has it now, looked for among the
+/// pairs that reach into the bounds of the copper that differs from the board as it came (`sc_in`).
+fn read_back(verb: &str, rd3: &Read, sc3: &Scene, once: &Cfg, came: &Came, sc_in: &Scene) -> Result<(Vec<String>, Vec<String>), String> {
+    // (a read looks for no pair's way, but where copper changed: there a pair may have gained room)
+    let mut once = once.clone();
+    once.read_pairs = changed_box(sc_in, sc3).into_iter().collect();
+    let r = crate::route(sc3.clone(), &once).map_err(|e| e.to_string())?;
+    let (mut laid, mut gains) = (lays(&r, false), lays(&r, true));
+    laid.retain(|n| !came.laid.0.contains(n));
+    if !laid.is_empty() || !gains.is_empty() {
+        // (was it so as the board came? That board read with the same pairs looked for says: what it
+        // lays there too is nothing the change brought)
+        let before = crate::route(sc_in.clone(), &once).map_err(|e| e.to_string())?;
+        let (b0, b1) = (lays(&before, false), lays(&before, true));
+        laid.retain(|n| !b0.contains(n));
+        gains.retain(|n| !b1.contains(n));
+    }
     let parted = r.open_nets().iter().filter(|n| !came.open.iter().any(|c| c == n.0)).map(|n| format!("astar: {}: the board as it would be written has {} in pieces: {} of its {} pads joined", verb, n.0, n.1, n.2))
-        .chain(lays(&r, false).into_iter().filter(|n| !came.laid.0.contains(n)).map(|n| format!("astar: {}: the board as it would be written is not whole at {}: a route of it lays copper there", verb, n)))
+        .chain(laid.into_iter().map(|n| format!("astar: {}: the board as it would be written is not whole at {}: a route of it lays copper there", verb, n)))
         .chain(crate::check::of_run(&rd3.scene, sc3, &r.plan()).0.into_iter().filter(|l| l.starts_with("astar:   ") && !came.faults.contains(l)).map(|l| format!("astar: {}: the board as it would be written: {}", verb, l.trim_start_matches("astar:").trim())))
         .collect();
-    let gains = lays(&r, true).into_iter().filter(|n| !came.laid.1.contains(n)).map(|n| format!("astar: {}: a gain to be had: a stated pair of {} has room for its track on the board as written, which it had not before; the {} does not lay it", verb, n, verb)).collect();
+    let gains = gains.into_iter().map(|n| format!("astar: {}: a gain to be had: a stated pair of {} has room for its track on the board as written, which it had not before; the {} does not lay it", verb, n, verb)).collect();
     Ok((parted, gains))
+}
+
+/// The bounds of the copper that differs between two reads of a board (lifted or laid): none when
+/// nothing does.
+fn changed_box(a: &Scene, b: &Scene) -> Option<(f64, f64, f64, f64)> {
+    use crate::scene::PathPiece;
+    use std::collections::HashSet;
+    let q = |v: f64| (v * 1e4).round() as i64;
+    let tkey = |sc: &Scene, t: &crate::scene::OldTrack| -> Vec<(String, usize, Vec<i64>)> {
+        t.path.iter().map(|p| (sc.nets[t.net as usize].name.clone(), t.layer, match p {
+            PathPiece::Line(v) => v.iter().map(|&x| q(x)).collect(),
+            PathPiece::Arc(v) => v.iter().map(|&x| q(x)).collect(),
+        })).collect()
+    };
+    let set = |sc: &Scene| -> HashSet<(String, usize, Vec<i64>)> {
+        sc.copper.tracks.iter().filter(|t| !t.drawn).flat_map(|t| tkey(sc, t)).chain(sc.copper.vias.iter().map(|v| (sc.nets[v.net as usize].name.clone(), usize::MAX, vec![q(v.x), q(v.y)]))).collect()
+    };
+    let (sa, sb) = (set(a), set(b));
+    let mut bx: Option<(f64, f64, f64, f64)> = None;
+    for k in sa.symmetric_difference(&sb) {
+        for c in k.2.chunks(2) {
+            let (x, y) = (c[0] as f64 / 1e4, c[1] as f64 / 1e4);
+            bx = Some(bx.map_or((x, y, x, y), |r| (r.0.min(x), r.1.min(y), r.2.max(x), r.3.max(y))));
+        }
+    }
+    bx
 }
 
 /// `astar move`: parts moved as one body, and the route begun again from the board as it lies.
@@ -208,6 +248,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shif
     // were open.
     let mut whole_board = cfg.clone();
     whole_board.once = true;
+    whole_board.read = true;
     let (had, detours, came) = match crate::route(sc_in.clone(), &whole_board) {
         Ok(r) => (pair_tracks(&r.plan()), crate::report::inway::rows(&r.router), came_of(&rd_in, &sc_in, &r)),
         Err(e) => return fail(&format!("move: the board as it came: {}", e)),
@@ -513,7 +554,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shif
     let (parted, gains): (Vec<String>, Vec<String>) = if text == rd_in.board.doc.text() {
         (Vec::new(), Vec::new())
     } else {
-        match read_back("move", &rd3, &sc3, &whole_board, &came) {
+        match read_back("move", &rd3, &sc3, &whole_board, &came, &sc_in) {
             Ok(x) => x,
             Err(e) => return Err(fail(&format!("move: the board as it would be written: {}", e))),
         }
@@ -1002,6 +1043,7 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
     if best.is_some() {
         let mut once = cfg.clone();
         once.once = true;
+        once.read = true;
         let back = read(run.board).map_err(|e| e.to_string()).and_then(|rd_c| {
             let r = crate::route(sc_came.clone(), &once).map_err(|e| e.to_string())?;
             let mut came = came_of(&rd_c, &sc_came, &r);
@@ -1011,7 +1053,7 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
                 came.laid.0.push(n);
             }
             let (rd3, sc3) = reread(text.clone(), run.board)?;
-            read_back("free", &rd3, &sc3, &once, &came)
+            read_back("free", &rd3, &sc3, &once, &came, &sc_came)
         });
         match back {
             Ok((parted, gains)) => {
