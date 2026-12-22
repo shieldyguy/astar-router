@@ -1108,6 +1108,80 @@ pub fn move_part(rd: &Read, sc: &Scene, name: &str, by: Pt) -> Result<Moved, Str
     Ok(Moved { text: edits.apply(d)?, pads: pads.iter().map(|&p| (w.pad_name(p), (sc.pads[p].x, sc.pads[p].y), (sc.pads[p].x + by.0, sc.pads[p].y + by.1))).collect(), vias })
 }
 
+/// How a group of parts is moved as one.
+#[derive(Clone, Debug)]
+pub enum Shift {
+    /// slid by (dx, dy) mm, and turned by `turn` degrees (KiCad's sense, as a footprint's own angle
+    /// counts) about `about`, or about the middle of the parts' places when none is given
+    By { by: Pt, turn: f64, about: Option<Pt> },
+    /// the first part named goes to this place and, when an angle is given, to this angle; the others
+    /// keep their places against it
+    To { at: Pt, rot: Option<f64> },
+}
+
+/// The parts moved as one body in the board's text, with the vias that stand in their pads. No track
+/// is touched. A turn turns each footprint about the one point: its place, its own angle, and the
+/// angles its pads and texts carry (a footprint's children state their angle with the footprint's in it).
+pub fn move_parts(rd: &Read, sc: &Scene, names: &[String], how: &Shift) -> Result<Moved, String> {
+    let w = Work::new(rd, sc);
+    let d = &rd.board.doc;
+    let mut fps: Vec<(Id, Id, Pt, f64)> = Vec::new();
+    for name in names {
+        let fp = d.lists(rd.board.root).filter(|k| matches!(d.head(*k), "footprint" | "module")).find(|&fp| {
+            let r = d.all(fp, "property").find(|p| d.arg_str(*p, 0).as_deref() == Some("Reference")).and_then(|p| d.arg_str(p, 1)).or_else(|| d.all(fp, "fp_text").find(|t| d.arg_str(*t, 0).as_deref() == Some("reference")).and_then(|t| d.arg_str(t, 1)));
+            r.as_deref() == Some(name.as_str())
+        });
+        let Some(fp) = fp else { return Err(format!("the board has no part {}", name)) };
+        if rd.board.locked(fp) {
+            return Err(format!("{} is locked", name));
+        }
+        let Some(at) = d.find(fp, "at") else { return Err(format!("{} has no place on the board to move from", name)) };
+        let (Some(x), Some(y)) = (d.arg_num(at, 0), d.arg_num(at, 1)) else { return Err(format!("{} has no place on the board to move from", name)) };
+        fps.push((fp, at, (x, y), d.arg_num(at, 2).unwrap_or(0.0)));
+    }
+    let Some(first) = fps.first() else { return Err("no part is named".to_string()) };
+    let (pivot, turn, by) = match how {
+        Shift::By { by, turn, about } => (about.unwrap_or_else(|| (fps.iter().map(|f| f.2 .0).sum::<f64>() / fps.len() as f64, fps.iter().map(|f| f.2 .1).sum::<f64>() / fps.len() as f64)), *turn, *by),
+        Shift::To { at, rot } => (first.2, rot.map_or(0.0, |r| r - first.3), (at.0 - first.2 .0, at.1 - first.2 .1)),
+    };
+    // (a footprint at angle a has its pad (px, py) at (x + px cos a + py sin a, y - px sin a + py cos a))
+    let (sn, cs) = turn.to_radians().sin_cos();
+    let xf = |p: Pt| -> Pt {
+        let (dx, dy) = (p.0 - pivot.0, p.1 - pivot.1);
+        (pivot.0 + dx * cs + dy * sn + by.0, pivot.1 - dx * sn + dy * cs + by.1)
+    };
+    let angle = |a: f64| {
+        let a = (a + turn).rem_euclid(360.0);
+        if a > 180.0 { a - 360.0 } else { a }
+    };
+    let mut edits = Edits::new();
+    for &(fp, at, was, rot) in &fps {
+        let to = xf(was);
+        let more: String = d.kids(at).skip(4).map(|k| format!(" {}", d.raw(k))).collect();
+        let a = angle(rot);
+        edits.replace(d, at, if a == 0.0 && more.is_empty() { format!("(at {} {})", num(to.0), num(to.1)) } else { format!("(at {} {} {}{})", num(to.0), num(to.1), num(a), more) });
+        if turn != 0.0 {
+            for k in d.lists(fp).filter(|k| matches!(d.head(*k), "pad" | "property" | "fp_text")) {
+                let Some(kat) = d.find(k, "at") else { continue };
+                let (Some(x), Some(y)) = (d.arg_num(kat, 0), d.arg_num(kat, 1)) else { continue };
+                let more: String = d.kids(kat).skip(4).map(|k| format!(" {}", d.raw(k))).collect();
+                edits.replace(d, kat, format!("(at {} {} {}{})", num(x), num(y), num(angle(d.arg_num(kat, 2).unwrap_or(0.0))), more));
+            }
+        }
+    }
+    let pads: Vec<usize> = (0..sc.pads.len()).filter(|&p| names.iter().any(|n| *n == sc.pads[p].ref_)).collect();
+    let mut vias = 0;
+    for v in w.vias.iter().filter(|v| pads.iter().any(|&p| sc.pads[p].net != 0 && w.pad_net(p) == v.net && (v.lo..=v.hi).any(|l| w.pad_on(p, l)) && sc.pads[p].shape.dist(v.at.0, v.at.1) <= 0.0)) {
+        if let Some(at) = d.find(v.id, "at") {
+            let to = xf(v.at);
+            let more: String = d.kids(at).skip(3).map(|k| format!(" {}", d.raw(k))).collect();
+            edits.replace(d, at, format!("(at {} {}{})", num(to.0), num(to.1), more));
+            vias += 1;
+        }
+    }
+    Ok(Moved { text: edits.apply(d)?, pads: pads.iter().map(|&p| (w.pad_name(p), (sc.pads[p].x, sc.pads[p].y), xf((sc.pads[p].x, sc.pads[p].y)))).collect(), vias })
+}
+
 /// What a window lift took off the board.
 pub struct Lifted {
     /// the board's text with the copper lifted

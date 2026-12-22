@@ -100,6 +100,21 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   not written and the exit is 1: scoot that neighbour first (a line names its net and the place as
   `X,Y@LAYER`, which is what `--net` and `--at` take). Taps and near runs are not known to it: one
   it cuts comes back as a plain track. Refill and judge the board it writes, as after a route.
+- Parts moved on a routed board, the copper round them laid again (a prototype, on its branch):
+
+      astar move IN.kicad_pcb -o OUT.kicad_pcb --part REF[,REF ...] --to X,Y[,ROT]
+      astar move IN.kicad_pcb -o OUT.kicad_pcb --part REF[,REF ...] [--by DX,DY] [--turn DEG] [--about X,Y]
+
+  Several parts are one move. `--to` puts the first part at X,Y (at ROT degrees, KiCad's angle) and the
+  others keep their places against it; `--by` slides them and `--turn` turns them together about
+  `--about` (the middle of their places). A via in a pad goes with its pad. The copper within `--reach`
+  mm (2) of each of their pads, where it was and where it is, is lifted, any net's, and those nets and
+  the parts' own are laid again in one patch; nothing else on the board changes. The route's flags are
+  `astar route`'s, and `--plan` writes the patch's plan, its `bypass` rows for the pairs of the nets it
+  laid. A pad left open, a part on another part's pads, or one too near what stays: the lines say
+  which, OUT is not written, exit 1. A locked part is refused. `astar: move: ...` says what was lifted
+  and the time; `-v` says where it went. 2.1 to 2.4 s on a 345-net board. Refill and judge as after a
+  route.
 - Pads the route left shut in, freed (a prototype, on its branch):
 
       astar free IN.kicad_pcb -o OUT.kicad_pcb [--pin REF.NUM[,REF.NUM ...]] [--reach MM]

@@ -239,3 +239,50 @@ fn a_part_is_moved_in_the_text_and_no_track_is_touched() {
     assert!(astar::io::scoot::move_part(&rd, &sc, "Q99", (0.5, 0.0)).is_err());
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Several parts as one (`move_parts`): turned a quarter about the middle of their places, each pad is where
+/// the turn puts it and the board read again agrees.
+#[test]
+fn parts_turned_together_about_one_point_keep_their_places_against_each_other() {
+    let (dir, board) = routed("turn");
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    let mut refs: Vec<String> = sc.pads.iter().filter(|p| p.ref_.starts_with('C')).map(|p| p.ref_.clone()).collect();
+    refs.dedup();
+    refs.truncate(2);
+    assert_eq!(refs.len(), 2);
+    let how = astar::io::scoot::Shift::By { by: (0.0, 0.0), turn: 90.0, about: None };
+    let m = astar::io::scoot::move_parts(&rd, &sc, &refs, &how).unwrap();
+    let out = dir.join("turned.kicad_pcb");
+    std::fs::write(&out, &m.text).unwrap();
+    std::fs::copy(dir.join("dock.kicad_pro"), dir.join("turned.kicad_pro")).unwrap();
+    let after = scene(out.to_str().unwrap());
+    let d = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+    for (name, _, is) in &m.pads {
+        assert!(d(pad(&after, name), *is) < 1e-6, "{} is at {:?}, said {:?}", name, pad(&after, name), is);
+    }
+    // a turn keeps every distance between the pads that moved
+    for (a, wa, ia) in &m.pads {
+        for (b, wb, ib) in &m.pads {
+            assert!((d(*wa, *wb) - d(*ia, *ib)).abs() < 1e-6, "{} and {}", a, b);
+        }
+    }
+    assert!(m.pads.iter().any(|(_, was, is)| d(*was, *is) > 0.1));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `astar move`: the part moved, the copper round its pads lifted and laid again, every net joined.
+#[test]
+fn a_move_lifts_the_copper_round_the_part_and_lays_it_again() {
+    let (dir, board) = routed("verb");
+    let before = scene(&board);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "C1", "--by", "0.5,-0.25"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: C1 moved"), "{}", said);
+    let after = scene(&out);
+    let (was, is) = (pad(&before, "C1.1"), pad(&after, "C1.1"));
+    assert!((is.0 - was.0 - 0.5).abs() < 1e-6 && (is.1 - was.1 + 0.25).abs() < 1e-6);
+    whole(&dir, &out);
+    std::fs::remove_dir_all(&dir).ok();
+}

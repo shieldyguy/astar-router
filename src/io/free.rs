@@ -41,6 +41,8 @@ pub struct Ask {
     pub moved: Option<(String, (f64, f64))>,
     /// nothing is written where a pad is left open (a scoot's way: the board whole, or as it was)
     pub whole_or_nothing: bool,
+    /// `astar move`: these parts moved as one, and the copper round their pads laid again, the once
+    pub shift: Option<(Vec<String>, super::scoot::Shift)>,
 }
 
 fn pad_name(sc: &Scene, p: usize) -> String {
@@ -91,9 +93,121 @@ fn laid(rd: &Read, routed: &Routed, seed: u64) -> Result<String, String> {
     super::lay(rd, &plan, seed).map(|(text, _)| text)
 }
 
+/// `astar move`: parts moved as one body, and the copper round their pads laid again, in one pass.
+///
+/// The parts go where they are told (`scoot::move_parts`), with the vias in their pads. The copper
+/// within `reach` mm of each of their pads, where it was and where it is, is lifted (`scoot::lift_window`),
+/// and the nets that lost copper and the pads' own nets are routed, the rest of the board as it lies.
+/// One read of the board, one lift, one route: no second reach, no route of the whole board after.
+/// Nothing is written where a moved pad stands on another part's pad, a pad is left open, what moved
+/// stands too near what stayed, or astar's check finds fault: exit 1 (4 for the check), and the lines
+/// say which. `--plan` gets the patch's plan, the stated pairs' rows in it.
+pub fn move_board(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shift, reach: Option<f64>) -> i32 {
+    let reach = reach.unwrap_or(2.0);
+    let t0 = std::time::Instant::now();
+    let tick = |what: &str| {
+        if cfg.verbose {
+            eprintln!("astar: move: {:7.2} s: {}", t0.elapsed().as_secs_f64(), what);
+        }
+    };
+    let names = parts.join(" ");
+    let rd_in = match read(run.board) {
+        Ok(rd) => rd,
+        Err(e) => return fail(&e.to_string()),
+    };
+    let sc_in = match rd_in.to_scene() {
+        Ok(sc) => sc,
+        Err(e) => return fail(&format!("{}: {}", run.board, e)),
+    };
+    tick("the board read");
+    let moved = match super::scoot::move_parts(&rd_in, &sc_in, parts, how) {
+        Ok(m) => m,
+        Err(e) => return fail(&format!("move: {}", e)),
+    };
+    let (rd0, sc0) = match reread(moved.text, run.board) {
+        Ok(x) => x,
+        Err(e) => return fail(&format!("move: the board with {} moved: {}", names, e)),
+    };
+    let on_pads: Vec<String> = parts.iter().flat_map(|n| super::scoot::pads_stand(&sc0, n)).filter(|l| l.contains(" mm of pad ")).collect();
+    if !on_pads.is_empty() {
+        for l in &on_pads {
+            eprintln!("{}", l);
+        }
+        eprintln!("astar: move: {} would stand on another part's pads there: {} is not written", names, run.out);
+        return exit::OPEN;
+    }
+    tick("the parts moved and the board read again");
+    let windows: Vec<((f64, f64), f64)> = moved.pads.iter().flat_map(|(_, old, new)| [(*old, reach), (*new, reach)]).collect();
+    let lifted = match super::scoot::lift_window(&rd0, &sc0, &windows) {
+        Ok(l) => l,
+        Err(e) => return fail(&format!("move: {}", e)),
+    };
+    let mut nets: Vec<String> = lifted.nets.iter().cloned().chain(sc0.pads.iter().filter(|p| p.net != 0 && parts.iter().any(|n| *n == p.ref_)).map(|p| sc0.nets[p.net as usize].name.clone())).collect();
+    nets.sort();
+    nets.dedup();
+    tick("lifted");
+    // (what hung loose on these nets as the board came is the board's own, and no trim takes it)
+    let spare = super::scoot::loose_ends(&rd_in, &sc_in, &nets);
+    tick("loose ends");
+    let (rd, sc) = match reread(lifted.text, run.board) {
+        Ok(x) => x,
+        Err(e) => return fail(&format!("move: the board as lifted: {}", e)),
+    };
+    tick("the lifted board read");
+    let mut patch = cfg.clone();
+    patch.nets = nets.clone();
+    patch.except = Vec::new();
+    let routed = match crate::route(sc.clone(), &patch) {
+        Ok(r) => r,
+        Err(e) => return fail(&format!("move: the board as lifted: {}", e)),
+    };
+    tick("the patch routed");
+    let open = open_pads(&routed);
+    let plan = routed.plan();
+    let (said, faults) = crate::check::of_run(&rd.scene, &sc, &plan);
+    tick("checked");
+    let done = laid(&rd, &routed, run.seed).and_then(|t| { tick("laid"); reread(t, run.board) }).and_then(|(rd2, sc2)| { tick("read"); super::scoot::trim_tails(&rd2, &sc2, &nets, &spare) }).and_then(|t| { tick("trimmed"); reread(t.text.clone(), run.board).map(|(_, sc3)| (t.text, sc3)) });
+    let (text, sc3) = match done {
+        Ok(x) => x,
+        Err(e) => return fail(&format!("move: {}", e)),
+    };
+    tick("checked, laid, trimmed");
+    for l in routed.lines(cfg.verbose).iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:") || l.starts_with("astar: bypass:")).chain(said.iter()) {
+        eprintln!("{}", l);
+    }
+    let near: Vec<String> = parts.iter().flat_map(|n| super::scoot::pads_stand(&sc3, n)).collect();
+    let what = format!("{} moved: {} pieces of track and {} vias of {} nets within {} mm of its pads lifted and laid again ({})", names, lifted.tracks, lifted.vias, nets.len(), reach, nets.join(" "));
+    if !open.is_empty() || !near.is_empty() || faults > 0 {
+        for l in &near {
+            eprintln!("{}", l);
+        }
+        for &p in &open {
+            eprintln!("astar: move: {} at {:.2},{:.2} is left open", pad_name(&sc, p), sc.pads[p].x, sc.pads[p].y);
+        }
+        eprintln!("astar: move: {}; {} pad(s) open{}: {} is not written; {:.2} s", what, open.len(), if near.is_empty() { "" } else { ", and what moved stands too near what stayed" }, run.out, t0.elapsed().as_secs_f64());
+        return if faults > 0 { exit::FAULT } else { exit::OPEN };
+    }
+    if let Some(p) = run.plan {
+        if let Err(e) = std::fs::write(p, &plan) {
+            return fail(&format!("cannot write {}: {}", p, e));
+        }
+    }
+    if let Err(e) = std::fs::write(run.out, text).map_err(|e| format!("cannot write {}: {}", run.out, e)).and_then(|_| copy_siblings(run.board, run.out).map(|_| ())) {
+        return fail(&e);
+    }
+    if sc.copper.zones.iter().any(|z| z.net != 0 && z.outline.len() >= 3) {
+        eprintln!("astar: REFILL: {} has pours, and astar fills none: their fill is as the board came. Refill before the board is judged or made", run.out);
+    }
+    eprintln!("astar: move: {}; {:.2} s", what, t0.elapsed().as_secs_f64());
+    exit::WHOLE
+}
+
 /// `astar free`: see the module's words. Exit 0 every pad joined, 1 pads still open, 2 the input could
 /// not be taken, 4 astar's own check found fault with what it wrote.
 pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
+    if let Some((parts, how)) = &ask.shift {
+        return move_board(run, cfg, parts, how, ask.reach);
+    }
     let far = ask.reach.unwrap_or(3.0).max(1.0);
     // (the first lift is 2 mm: on the audio board 1 mm freed no pad, and a round that frees none is the dear one)
     let near = far.min(2.0);

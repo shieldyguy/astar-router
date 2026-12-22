@@ -39,6 +39,15 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                                                where that leaves no way) and laid again from what moved to the
                                                                cut. Nothing else changes. No way, or what moved stands too near
                                                                what stays: the lines say what, and OUT is not written: exit 1
+       astar move IN.kicad_pcb -o OUT.kicad_pcb --part REF[,REF ...] (--to X,Y[,ROT] | [--by DX,DY] [--turn DEG] [--about X,Y])
+             [--reach MM] [--plan PLAN.json] [astar route's flags]
+                                                               parts moved on a routed board, several as one: the first to X,Y at
+                                                               ROT with the others keeping their places against it, or all slid by
+                                                               DX,DY and turned DEG about X,Y (the middle of their places). The
+                                                               copper within --reach mm (2) of their pads, where they were and where
+                                                               they are, is lifted and those nets laid again; the rest is not
+                                                               touched. A pad left open or standing too near: OUT is not written,
+                                                               exit 1
        astar free IN.kicad_pcb -o OUT.kicad_pcb [--pin REF.NUM[,...]] [--move REF --by DX,DY] [--reach MM] [astar route's flags]
                                                                the pads the route leaves shut in, freed: the copper within 2 mm of
                                                                each (then 3) lifted, whichever net's, and that patch routed
@@ -130,6 +139,11 @@ fn main() {
         Some("free") => {
             args.remove(0);
             let (ask, rest) = free_flags(&args);
+            route_command(&rest, false, Cfg::default(), Some(ask))
+        }
+        Some("move") => {
+            args.remove(0);
+            let (ask, rest) = move_flags(&args);
             route_command(&rest, false, Cfg::default(), Some(ask))
         }
         Some("scoot") => std::process::exit(astar::io::cli::scoot_command(&args[1..])),
@@ -245,6 +259,62 @@ fn free_flags(args: &[String]) -> (astar::io::free::Ask, Vec<String>) {
     if ask.moved.as_ref().is_some_and(|(name, by)| name.is_empty() || *by == (0.0, 0.0)) {
         refuse(HOW);
     }
+    (ask, rest)
+}
+
+/// `astar move`: its own flags; what is left is `astar route`'s.
+fn move_flags(args: &[String]) -> (astar::io::free::Ask, Vec<String>) {
+    const HOW: &str = "astar move takes --part REF[,REF ...] and --to X,Y[,ROT] (the first part there, at that angle; the others keep their places against it) or --by DX,DY and --turn DEG [--about X,Y] (slid, and turned about that point or the middle of the parts), and --reach MM (how far round the moved pads copper is lifted, 2); mm and degrees as the board file has them";
+    let nums = |v: Option<&String>| -> Vec<f64> { v.map_or(Vec::new(), |s| s.split(',').map(|t| t.parse::<f64>().unwrap_or(f64::NAN)).collect()) };
+    let mut ask = astar::io::free::Ask::default();
+    let mut rest: Vec<String> = Vec::new();
+    let (mut parts, mut to, mut by, mut turn, mut about): (Vec<String>, Option<((f64, f64), Option<f64>)>, Option<(f64, f64)>, f64, Option<(f64, f64)>) = (Vec::new(), None, None, 0.0, None);
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--part" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) if !v.starts_with("--") => parts.extend(v.split(',').filter(|s| !s.is_empty()).map(str::to_string)),
+                    _ => refuse(HOW),
+                }
+            }
+            "--to" => {
+                i += 1;
+                match nums(args.get(i))[..] {
+                    [x, y] if x.is_finite() && y.is_finite() => to = Some(((x, y), None)),
+                    [x, y, r] if x.is_finite() && y.is_finite() && r.is_finite() => to = Some(((x, y), Some(r))),
+                    _ => refuse(HOW),
+                }
+            }
+            a @ ("--by" | "--about") => {
+                i += 1;
+                match nums(args.get(i))[..] {
+                    [x, y] if x.is_finite() && y.is_finite() => *(if a == "--by" { &mut by } else { &mut about }) = Some((x, y)),
+                    _ => refuse(HOW),
+                }
+            }
+            a @ ("--turn" | "--reach") => {
+                i += 1;
+                match args.get(i).and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite()) {
+                    Some(v) if a == "--turn" => turn = v,
+                    Some(v) if v > 0.0 => ask.reach = Some(v),
+                    _ => refuse(HOW),
+                }
+            }
+            _ => rest.push(args[i].clone()),
+        }
+        i += 1;
+    }
+    let how = match (to, by) {
+        (Some((at, rot)), None) if turn == 0.0 && about.is_none() => astar::io::scoot::Shift::To { at, rot },
+        (None, by) if by.is_some() || turn != 0.0 => astar::io::scoot::Shift::By { by: by.unwrap_or((0.0, 0.0)), turn, about },
+        _ => refuse(HOW),
+    };
+    if parts.is_empty() {
+        refuse(HOW);
+    }
+    ask.shift = Some((parts, how));
     (ask, rest)
 }
 
