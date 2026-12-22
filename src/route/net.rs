@@ -476,6 +476,13 @@ impl Router {
                         for (a, b, path) in links.iter().filter(|x| x.0 == Link::Pad(i) || x.1 == Link::Pad(i)) {
                             g.tree.extend(path.iter().copied());
                             todo.push((if *a == Link::Pad(i) { *b } else { *a }).come());
+                            // (a pad of the net that the track lies on is joined by it: no second track to it)
+                            for k in (0..n).filter(|&k| !g.joined[k]) {
+                                let (q, ls) = (&r.sc.pads[pads[k]], r.pad_layers(pads[k]));
+                                if path.iter().any(|nd| ls.contains(&(nd.0 as usize)) && q.shape.dist(r.f.wx(nd.2 as usize), r.f.wy(nd.1 as usize)) <= 0.0) {
+                                    todo.push(Come::Pad(k));
+                                }
+                            }
                         }
                     }
                     Come::Fill(grp) => {
