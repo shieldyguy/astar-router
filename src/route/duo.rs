@@ -62,11 +62,16 @@ pub struct Trunk {
 /// from one pad to the other): each pad's track runs straight out as far as `t0` from the pads' line,
 /// then at 45 degrees toward the middle (or away from it, where the pads are nearer each other than
 /// the pair's tracks) until the two are `2 * d` apart, middle to middle. The port is the point midway
-/// between them there. Returns it, and where each track turns: p's, n's.
-pub(crate) fn port(cp: Pt, cn: Pt, out: Pt, t0: f64, d: f64) -> (Pt, [Pt; 2]) {
+/// between them there. `lean` 0: both tracks turn, and the port is in front of the middle between the
+/// pads. `lean` -1: p's track runs straight on and n's alone turns, over to it, so the port is in front
+/// of p's pad, the pair's half pitch to n's side; 1: the same with n's straight. Returns the port, and
+/// where each track turns: p's, n's.
+pub(crate) fn port(cp: Pt, cn: Pt, out: Pt, t0: f64, d: f64, lean: f64) -> (Pt, [Pt; 2]) {
     let m = ((cp.0 + cn.0) / 2.0, (cp.1 + cn.1) / 2.0);
-    let conv = (hypot(cn.0 - cp.0, cn.1 - cp.1) / 2.0 - d).abs();
-    let q = (m.0 + out.0 * (t0 + conv), m.1 + out.1 * (t0 + conv));
+    let sep = hypot(cn.0 - cp.0, cn.1 - cp.1);
+    let (row, half) = (((cn.0 - cp.0) / sep, (cn.1 - cp.1) / sep), sep / 2.0 - d);
+    let (conv, side) = (half.abs() * (1.0 + lean.abs()), half * lean);
+    let q = (m.0 + out.0 * (t0 + conv) + row.0 * side, m.1 + out.1 * (t0 + conv) + row.1 * side);
     (q, [(cp.0 + out.0 * t0, cp.1 + out.1 * t0), (cn.0 + out.0 * t0, cn.1 + out.1 * t0)])
 }
 
@@ -318,7 +323,7 @@ impl Router {
     /// The ports of a pair's two pads at one part (`port`): on the side of the line between the pads
     /// that is out of their part (either side, for pads level with the part's middle), where the board leaves the two tracks room to come out of the pads so: each no wider than
     /// its pad, and clear of everything fixed.
-    fn ports(&self, di: usize, e: (usize, usize)) -> Vec<Port> {
+    fn ports(&self, di: usize, e: (usize, usize), leans: bool) -> Vec<Port> {
         let (net, layer, w, gap) = { let d = &self.duos[di]; (d.centre, d.layer, d.width, d.gap) };
         let (p, n) = (self.duos[di].p, self.duos[di].n);
         let (d, half, pitch) = ((w + gap) / 2.0, w / 2.0, self.f.pitch);
@@ -346,7 +351,28 @@ impl Router {
             // (the turn begins at the pads' ends where that is clear, else the first step further out that is)
             let t_edge = edge(e.0, cp).max(edge(e.1, cn));
             let clear = |own: u16, pts: [Pt; 3]| pts.windows(2).all(|x| hypot(x[1].0 - x[0].0, x[1].1 - x[0].1) < 1e-7 || self.statics.track_clear(x[0], x[1], half, self.net_clr(own), 1 << layer, own));
-            let fit = (0..=(far / pitch) as usize).map(|k| port(cp, cn, a, t_edge + k as f64 * pitch, d)).find(|(q, turn)| {
+            // (a port in front of the middle, and one in front of each pad where the pads are not at the
+            // pair's own pitch: the line comes to whichever it reaches the sooner)
+            for lean in [0.0, -1.0, 1.0] {
+            if lean != 0.0 && (!leans || (sep / 2.0 - d).abs() < pitch) {
+                continue;
+            }
+            // (the straight track comes into its pad anywhere across it that it lies wholly on the pad:
+            // by a grid step either way from the pad's middle to its sides)
+            let across: Vec<f64> = if lean == 0.0 {
+                vec![0.0]
+            } else {
+                let (q, c) = if lean < 0.0 { (e.0, cp) } else { (e.1, cn) };
+                let reach = |dir: f64| (1..).map(|k| k as f64 * 0.01).find(|t| self.sc.pads[q].shape.dist(c.0 + row.0 * dir * t, c.1 + row.1 * dir * t) > 0.0 || *t > 100.0).unwrap() - half;
+                let steps = |dir: f64| (1..=(reach(dir).max(0.0) / pitch) as usize).map(move |k| dir * k as f64 * pitch);
+                std::iter::once(0.0).chain(steps(1.0)).chain(steps(-1.0)).collect()
+            };
+            for by in across {
+            let (sp, sn) = (if lean < 0.0 { (cp.0 + row.0 * by, cp.1 + row.1 * by) } else { cp }, if lean > 0.0 { (cn.0 + row.0 * by, cn.1 + row.1 * by) } else { cn });
+            if hypot(sn.0 - sp.0, sn.1 - sp.1) < 1e-6 {
+                continue;
+            }
+            let fit = (0..=(far / pitch) as usize).map(|k| port(sp, sn, a, t_edge + k as f64 * pitch, d, lean)).find(|(q, turn)| {
                 let ends = [(q.0 - row.0 * d, q.1 - row.1 * d), (q.0 + row.0 * d, q.1 + row.1 * d)];
                 clear(p, [cp, turn[0], ends[0]]) && clear(n, [cn, turn[1], ends[1]])
             });
@@ -355,8 +381,10 @@ impl Router {
             // leaves the port forward, and two tracks `d` either side of it have no room to turn sooner, the
             // inner one's corner standing d * tan(turn / 2) before the line's)
             let node = (0..=(far / pitch) as usize).map(|k| self.f.node_near(q.0 + a.0 * k as f64 * pitch, q.1 + a.1 * k as f64 * pitch)).find(|&(x, y)| x > 0 && y > 0 && x + 1 < self.f.w && y + 1 < self.f.h && crate::field::sdist(&self.f.cells[self.f.idx(layer, y, x)], net) >= t_min && (self.f.wx(x) - q.0) * a.0 + (self.f.wy(y) - q.1) * a.1 >= d - 1e-9);
-            if let Some(node) = node {
+            if let Some(node) = node.filter(|k| out.iter().all(|o: &Port| o.node != *k)) {
                 out.push(Port { q, out: a, node, turn });
+            }
+            }
             }
         }
         out
@@ -391,16 +419,29 @@ impl Router {
     /// the board, one in each net's job (`Job::trunk`). False when the pair has no such run here; what
     /// the plan says of it is in `Duo::said` either way.
     fn lay_duo(&mut self, di: usize, pj: usize, nj: usize) -> bool {
+        // (a line found from a port in front of one pad whose two tracks cannot be drawn beside it is looked
+        // for again from the ports in front of the middle alone)
+        let (laid, undrawn) = self.lay_duo_from(di, pj, nj, true);
+        let e = self.duos[di].ends;
+        if laid || !undrawn || e.iter().all(|&e| self.ports(di, e, true).len() == self.ports(di, e, false).len()) {
+            return laid;
+        }
+        self.lay_duo_from(di, pj, nj, false).0
+    }
+
+    /// `lay_duo` with the ports in front of each pad (`leans`) or without them: (laid, a line was found
+    /// and its two tracks could not be drawn).
+    fn lay_duo_from(&mut self, di: usize, pj: usize, nj: usize, leans: bool) -> (bool, bool) {
         let (net, layer, w, gap, e) = { let d = &self.duos[di]; (d.centre, d.layer, d.width, d.gap, d.ends) };
         let (p, n) = (self.duos[di].p, self.duos[di].n);
         let d = (w + gap) / 2.0;
         let two = |why: String| format!("routed as two nets, not as a pair: {}", why);
         // the ports at each end: the centre line runs from one of the first part's to one of the second's
-        let (from, to) = (self.ports(di, e[0]), self.ports(di, e[1]));
+        let (from, to) = (self.ports(di, e[0], leans), self.ports(di, e[1], leans));
         if from.is_empty() || to.is_empty() {
             self.duos[di].said = two("there is no room for the two tracks side by side out of its pads".into());
             self.duos[di].off = true;
-            return false;
+            return (false, false);
         }
         // A port has a hand: which of the two nets is on the left of a line that leaves it. The line ends
         // on a port of the same hand as it began on (seen the way the line runs), or its two tracks would
@@ -437,12 +478,12 @@ impl Router {
         if !matched {
             self.duos[di].said = two("it is crossed: its pads lie the other way round at one part than at the other, seen from where the tracks can leave them, and the two tracks may not cross".into());
             self.duos[di].off = true;
-            return false;
+            return (false, false);
         }
         let on = self.sc.layers[layer].clone();
         let Some((path, may_clash)) = found else {
             self.duos[di].said = two(format!("the two tracks side by side find no way on {} from its pads to its pads", on));
-            return false;
+            return (false, false);
         };
         // what the line runs through is the pair's clash, noted on the lead
         let (cells_before, pairs_before) = (self.jobs[pj].clash_cells.len(), self.pairs.len());
@@ -469,7 +510,7 @@ impl Router {
             r.jobs[pj].clash_cells.truncate(cells_before);
             r.pairs.truncate(pairs_before);
             r.duos[di].said = why;
-            false
+            (false, true)
         };
         // the line begins and ends on its ports, straight out of each (`lead`)
         let at = |n: &Node| (n.2 as usize, n.1 as usize);
@@ -570,7 +611,7 @@ impl Router {
             if lp >= ln { &self.sc.nets[p as usize].name } else { &self.sc.nets[n as usize].name },
             (lp - ln).abs()
         );
-        true
+        (true, false)
     }
 }
 
@@ -605,7 +646,7 @@ mod tests {
     #[test]
     fn a_port_takes_two_tracks_from_their_pads_to_the_pairs_gap_each_on_its_pads_side() {
         let (cp, cn, d) = ((1.0, 0.0), (1.5, 0.0), 0.2);
-        let (q, turn) = port(cp, cn, (0.0, -1.0), 0.6, d);
+        let (q, turn) = port(cp, cn, (0.0, -1.0), 0.6, d, 0.0);
         assert!((q.0 - 1.25).abs() < 1e-9 && (q.1 + 0.65).abs() < 1e-9, "{:?}", q);
         assert_eq!(turn, [(1.0, -0.6), (1.5, -0.6)]);
         let ends = [(q.0 - d, q.1), (q.0 + d, q.1)];
@@ -622,7 +663,12 @@ mod tests {
         assert_eq!(c.len(), 4, "{:?}", c);
         assert!(c[0] == q && (c[1].0 - 1.25).abs() < 1e-9 && (c[1].1 + 1.4).abs() < 1e-9 && c[2] == (2.15, -2.3), "{:?}", c);
         // pads nearer each other than the pair's tracks: the tracks turn away from each other
-        let (q, _) = port((1.0, 0.0), (1.2, 0.0), (0.0, -1.0), 0.6, d);
+        let (q, _) = port((1.0, 0.0), (1.2, 0.0), (0.0, -1.0), 0.6, d, 0.0);
         assert!((q.1 + 0.7).abs() < 1e-9, "{:?}", q);
+        // a port in front of p's pad: p's track straight out, n's over to it at 45 degrees
+        let (q, turn) = port(cp, cn, (0.0, -1.0), 0.6, d, -1.0);
+        assert!((q.0 - 1.2).abs() < 1e-9 && (q.1 + 0.7).abs() < 1e-9, "{:?}", q);
+        let (ep, en) = ((q.0 - d, q.1), (q.0 + d, q.1));
+        assert!((ep.0 - turn[0].0).abs() < 1e-9 && ((en.0 - turn[1].0).abs() - (en.1 - turn[1].1).abs()).abs() < 1e-9, "{:?} {:?}", ep, en);
     }
 }
