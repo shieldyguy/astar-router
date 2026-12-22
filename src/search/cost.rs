@@ -306,6 +306,7 @@ mod tests {
             half: r.w_min(1) / 2.0,
             tight: &tight,
             shun: &[],
+            shut: &[],
             t_nom: r.t_nom(1),
             held: r.wide(1),
             t_low_nom: r.t_low_nom(1),

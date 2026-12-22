@@ -76,6 +76,9 @@ pub struct Query<'a> {
     pub tight: &'a crate::route::exact::Tight<'a>,
     /// nets whose routed copper this search may not go through (`Router::mend`)
     pub shun: &'a [u16],
+    /// when not empty: at every cell, how far copper is that this search may not go through (the one
+    /// locked track a way was found through, `Router::solve`), in ticks
+    pub shut: &'a [Dist],
     pub t_nom: Dist,
     /// the net keeps its width (`route::stub`): a step is taken at the net's own width, measured like
     /// the narrowest (`t_low_nom`, `half_nom`), and narrower only in a stub: onto a node of `stub` (the
@@ -686,6 +689,9 @@ impl Search {
                         if cell.dn1 != net && q.shun.contains(&cell.dn1) {
                             continue;
                         }
+                        if !q.shut.is_empty() && q.shut[ci] < if narrow || !wide || !q.held { q.t_min } else { q.t_nom } {
+                            continue;
+                        }
                         // through another net's copper: the price, more where nets have clashed before
                         ng = ng.saturating_add(q.rip_cell.saturating_mul(1 + wear[ci] as u32));
                         if !soft {
@@ -784,6 +790,9 @@ impl Search {
                     let ci = (ll * f.h + y) * f.w + x;
                     if ddist(&f.cells[ci], net) < t_via {
                         if f.cells[ci].dn1 != net && q.shun.contains(&f.cells[ci].dn1) {
+                            ok = false;
+                        }
+                        if !q.shut.is_empty() && q.shut[ci] < t_via {
                             ok = false;
                         }
                         crosses = true;

@@ -266,6 +266,23 @@ impl Field {
         }
     }
 
+    /// One object's distance at every cell it reaches: `mark(cell, ticks)`, as the dynamic field holds it.
+    pub fn obj_cells(&self, id: u32, mut mark: impl FnMut(usize, Dist)) {
+        let o = &self.objs[id as usize];
+        let Some((x0, y0, x1, y1)) = self.obj_range(o) else { return };
+        let lim = o.r + self.rmax;
+        for l in self.layers_of(o.layer) {
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let d2 = seg_dist2(self.wx(x), self.wy(y), o.ax, o.ay, o.bx, o.by);
+                    if d2 < lim * lim {
+                        mark(self.idx(l, y, x), quant(d2.sqrt() - o.r));
+                    }
+                }
+            }
+        }
+    }
+
     fn layers_of(&self, layer: u8) -> std::ops::Range<usize> {
         if layer == ALL_LAYERS {
             0..self.nl

@@ -45,14 +45,31 @@ impl Router {
         self.search.front_shut = false;
         let got = self.solve_once(ask);
         // A way that runs through copper that stays (a bypass pair's track, `bypass`) is taken only
-        // where there is none that does not: it is looked for again with that copper's nets shut
+        // where there is none that does not: it is looked for again with that copper shut, and only it
+        // (the rest of its net's copper moves like any)
         if let Some((path, true)) = &got {
             let kept = self.kept_in(ask.net, path);
             if !kept.is_empty() {
-                let n = self.shun.len();
-                self.shun.extend(kept);
+                if self.shut.is_empty() {
+                    self.shut = vec![crate::field::FAR; self.f.cells.len()];
+                }
+                for &j in &kept {
+                    for &o in &self.jobs[j].objs {
+                        let (shut, cells) = (&mut self.shut, &mut self.shut_cells);
+                        self.f.obj_cells(o, |ci, d| {
+                            if shut[ci] == crate::field::FAR {
+                                cells.push(ci as u32);
+                            }
+                            shut[ci] = shut[ci].min(d);
+                        });
+                    }
+                }
+                self.shut_on = true;
                 let round = self.solve_once(ask);
-                self.shun.truncate(n);
+                self.shut_on = false;
+                for ci in self.shut_cells.drain(..) {
+                    self.shut[ci as usize] = crate::field::FAR;
+                }
                 if round.is_some() {
                     return round;
                 }
@@ -71,17 +88,17 @@ impl Router {
         got
     }
 
-    /// The nets whose locked copper of this run a path of `net` runs through.
-    fn kept_in(&self, net: u16, path: &[(u8, u16, u16)]) -> Vec<u16> {
+    /// The jobs whose locked copper of this run a path of `net` runs through.
+    fn kept_in(&self, net: u16, path: &[(u8, u16, u16)]) -> Vec<usize> {
         let reach = self.t_min(net) as f64 * crate::field::TICK + 1e-6;
-        let mut who: Vec<u16> = Vec::new();
+        let mut who: Vec<usize> = Vec::new();
         let mut hit: Vec<(u32, u16)> = Vec::new();
         for &(l, y, x) in path {
             hit.clear();
             self.f.foreign_near(l as usize, y as usize, x as usize, net, reach, &mut hit);
-            for &(job, n) in &hit {
-                if self.jobs.get(job as usize).map_or(false, |j| j.locked) && !who.contains(&n) && !self.shun.contains(&n) {
-                    who.push(n);
+            for &(job, _) in &hit {
+                if self.jobs.get(job as usize).map_or(false, |j| j.locked) && !who.contains(&(job as usize)) {
+                    who.push(job as usize);
                 }
             }
         }
@@ -126,6 +143,7 @@ impl Router {
             half: self.w_min(net) / 2.0,
             tight: &tight,
             shun: &self.shun,
+            shut: if self.shut_on { &self.shut } else { &[] },
             t_nom: self.t_nom(net),
             held: self.wide(net),
             t_low_nom: self.t_low_nom(net),

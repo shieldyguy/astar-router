@@ -164,6 +164,11 @@ pub struct Router {
     pub(crate) keeps: HashMap<u16, crate::search::Keep>,
     pub(crate) tried: Vec<u16>,
     pub(crate) shun: Vec<u16>,
+    /// while a way is looked for again round a locked track (`solve`): how far that track is at every
+    /// cell, and the cells written; empty otherwise
+    pub(crate) shut: Vec<crate::field::Dist>,
+    pub(crate) shut_cells: Vec<u32>,
+    pub(crate) shut_on: bool,
     /// the rounds and the mending are over: the nets have their ways, and what is drawn now is drawn for good
     pub(crate) settled: bool,
     /// the stackup as the estimate reads it, and per layer the solid copper next to it (`stack_of`)
@@ -836,6 +841,9 @@ impl Router {
             keeps: HashMap::new(),
             tried: Vec::new(),
             shun: Vec::new(),
+            shut: Vec::new(),
+            shut_cells: Vec::new(),
+            shut_on: false,
             settled: false,
             stack: est,
             no_way: false,
