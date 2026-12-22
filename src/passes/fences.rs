@@ -136,7 +136,7 @@ impl Router {
             }
             let Some(&k) = self.old.of_pad.get(&lane_pad[i]) else { continue };
             if let Some(pm) = fills.entry(net).or_insert_with(|| self.pour_now(net)) {
-                keep[i] = !self.old.isles[k].nodes.iter().any(|&(l, y, x)| pm.comp[self.f.idx(l as usize, y as usize, x as usize)] != 0);
+                keep[i] = !self.old.isles[k].nodes.iter().chain(self.old.isles[k].through.iter()).any(|&(l, y, x)| pm.comp[self.f.idx(l as usize, y as usize, x as usize)] != 0);
             }
         }
         let mut kept = keep.iter();

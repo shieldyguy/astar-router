@@ -435,7 +435,7 @@ impl Router {
         if let Some(pm) = &pour {
             for (k, isle) in self.old.isles.iter().enumerate().filter(|(_, i)| i.net == net) {
                 let mut seen: Vec<u32> = Vec::new();
-                for &(l, y, x) in &isle.nodes {
+                for &(l, y, x) in isle.nodes.iter().chain(isle.through.iter()) {
                     let cell = self.f.idx(l as usize, y as usize, x as usize);
                     let c = pm.comp[cell];
                     if c != 0 && !seen.contains(&c) {

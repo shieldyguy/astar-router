@@ -24,6 +24,9 @@ pub(crate) struct Isle {
     pub pads: Vec<usize>,
     /// the nodes that stand on its copper, where a track of the net may stand
     pub nodes: Vec<Node>,
+    /// where its vias pass through a layer no track is laid on (a plane's, a closed one): no track
+    /// starts there, and a pour of the net on that layer is one copper with the island all the same
+    pub through: Vec<Node>,
     /// the layers it reaches: its tracks' own, every layer of a via's span, every layer for a through pad
     pub layers: u32,
     /// whether it has copper of its own: false for pads that lie on each other with no track between
@@ -258,7 +261,7 @@ impl Router {
                 let next = old.isles.len();
                 let k = *isle_of.entry(root).or_insert(next);
                 if k == next {
-                    old.isles.push(Isle { net, pads: Vec::new(), nodes: Vec::new(), layers: 0, copper: true });
+                    old.isles.push(Isle { net, pads: Vec::new(), nodes: Vec::new(), through: Vec::new(), layers: 0, copper: true });
                 }
                 let q = &pieces[ks[i]];
                 old.isles[k].layers |= q.lmask;
@@ -282,6 +285,14 @@ impl Router {
                     let d = hypot(wx - foot.0, wy - foot.1);
                     if d > if q.via { pitch } else { reach } {
                         continue;
+                    }
+                    if q.via {
+                        for l in (0..nl).filter(|l| q.lmask & (1 << l) != 0 && !self.routable.contains(l)) {
+                            let node = (l as u8, y as u16, x as u16);
+                            if !old.isles[k].through.contains(&node) {
+                                old.isles[k].through.push(node);
+                            }
+                        }
                     }
                     for &l in self.routable.iter().filter(|&&l| q.lmask & (1 << l) != 0) {
                         if sdist(&self.f.cells[self.f.idx(l, y, x)], net) < t {
@@ -310,7 +321,7 @@ impl Router {
                 let root = find(&mut up, n + pi);
                 if !isle_of.contains_key(&root) && mates[&root] >= 2 {
                     isle_of.insert(root, old.isles.len());
-                    old.isles.push(Isle { net, pads: Vec::new(), nodes: Vec::new(), layers: 0, copper: false });
+                    old.isles.push(Isle { net, pads: Vec::new(), nodes: Vec::new(), through: Vec::new(), layers: 0, copper: false });
                     old.pad_isles += 1;
                 }
                 if let Some(&k) = isle_of.get(&root) {
