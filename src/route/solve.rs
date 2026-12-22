@@ -24,6 +24,9 @@ pub(crate) struct Ask {
     /// tracks): a via that lands in it costs what a plane drop's does, and ending on a node marked dear
     /// (`Search::mark_dear`), other copper the net has, costs what sharing does
     pub(crate) down: bool,
+    /// only the net's own via is laid, never the board's smaller one (a link between two pieces of a
+    /// rail's pour is the rail)
+    pub(crate) full: bool,
     pub(crate) what: String,
 }
 
@@ -130,7 +133,7 @@ impl Router {
             stub: if stubs { self.stubs.get(net as usize).map_or(&[][..], |z| &z[..]) } else { &[] },
             t_via: self.t_via_of(net),
             t_via_fixed: if self.t_via_of(net) > self.kinds[kind].t { self.t_via_of(net) } else { 0 },
-            t_via_s: if self.kinds[kind].small { self.t_via_s } else { 0 },
+            t_via_s: if self.kinds[kind].small && !ask.full { self.t_via_s } else { 0 },
             small_cost: (ask.via_mm * 500.0) as u32,
             sources: &ask.sources,
             tbox: ask.tbox,
@@ -207,7 +210,7 @@ impl Router {
         // net's own width, and for its narrowest where a stub may be)
         let (wide, t_low, t_low_nom) = (self.wide(net), self.t_low(net), self.t_low_nom(net));
         let (sites, small) = self.sites_of(ask);
-        let small_too = self.t_via_s != 0 && self.kind(net).small && self.t_via_of(net) == self.kind(net).t;
+        let small_too = !ask.full && self.t_via_s != 0 && self.kind(net).small && self.t_via_of(net) == self.kind(net).t;
         let site = |k: usize| sites[k >> 6] & (1 << (k & 63)) != 0 || (small_too && small.get(k >> 6).map_or(false, |m| m & (1 << (k & 63)) != 0));
         let plane = ask.plane_goal.map(|p| p as usize);
         let keep = self.keeps.get(&net);
@@ -273,7 +276,7 @@ mod tests {
                 r.search.mark_target(&r.f, l, a.y as usize, a.x as usize);
             }
         }
-        Ask { net: r.sc.pads[from].net, sources, tbox: (0, 0, 0, 0), tlayers: 1, plane_goal: None, own_vias: vec![], own_pads: vec![], via_mm: 1.0, rip_mm: 1.0, hard: 100, cap: 100, shut: false, down: false, what: String::new() }
+        Ask { net: r.sc.pads[from].net, sources, tbox: (0, 0, 0, 0), tlayers: 1, plane_goal: None, own_vias: vec![], own_pads: vec![], via_mm: 1.0, rip_mm: 1.0, hard: 100, cap: 100, shut: false, down: false, full: false, what: String::new() }
     }
 
     #[test]

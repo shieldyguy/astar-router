@@ -180,6 +180,7 @@ impl Router {
             cap: 20_000,
             shut: false,
             down: false,
+            full: false,
             what: if self.cfg.verbose { format!("near {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[b].ref_, self.sc.pads[b].num) } else { String::new() },
         };
         let found = self.solve(&ask);
@@ -217,6 +218,7 @@ impl Router {
     /// already (`Job::trunk`) starts its tree at the two pads that track joins.
     pub(crate) fn route_tree(&mut self, j: usize) {
         let net = self.jobs[j].net;
+        self.full_at.retain(|k| k.0 != net);
         let pads: Vec<usize> = self.sc.nets[net as usize].pads.clone();
         let n = pads.len();
         // node -> pad, for telling which pad a path ended on
@@ -633,6 +635,7 @@ impl Router {
                     cap: 400_000 + (self.f.w * self.f.h) as u64 / 4,
                     shut: false,
                     down: true,
+                    full: true,
                     what: if self.cfg.verbose { format!("net {} fill under {}.{}", self.sc.nets[net as usize].name, self.sc.pads[pads[u]].ref_, self.sc.pads[pads[u]].num) } else { String::new() },
                 };
                 let found = self.solve(&ask);
@@ -654,6 +657,12 @@ impl Router {
                         to = None;
                     } else {
                         stubbed.push((p, last.2, last.1));
+                    }
+                }
+                // (the link is the rail: where it changes layer it lays the rail's own via)
+                for k in 1..path.len() {
+                    if path[k].0 != path[k - 1].0 {
+                        self.full_at.insert((net, path[k].2 as usize, path[k].1 as usize));
                     }
                 }
                 self.commit(j, &path, None, to);
@@ -771,6 +780,7 @@ impl Router {
                 cap: 400_000 + (self.f.w * self.f.h) as u64 / 4,
                 shut: false,
                 down: priced,
+                full: false,
                 what: match next {
                     _ if !self.cfg.verbose => String::new(),
                     Some(u) => format!("net {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[pads[u]].ref_, self.sc.pads[pads[u]].num),

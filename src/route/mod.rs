@@ -89,6 +89,8 @@ pub struct Router {
     pub(crate) via_r_s: f64,
     pub(crate) t_via_s: Dist,
     pub(crate) via_ok_s: Vec<u64>,
+    /// the nodes where a net lays only its own via (`Ask::full`): (net, x, y)
+    pub(crate) full_at: std::collections::HashSet<(u16, usize, usize)>,
     pub(crate) plane_sites_s: HashMap<u16, Vec<u64>>,
     /// per net with a plane that a zone of the board draws: the sites of its via that stand inside that
     /// zone. A drop outside it would reach the plane's layer and no copper.
@@ -513,7 +515,7 @@ impl Router {
         let i = y * self.f.w + x;
         let bit = |m: &[u64]| m.get(i >> 6).map_or(false, |w| w & (1 << (i & 63)) != 0);
         let k = self.kind(net);
-        let sm = self.t_via_s != 0 && k.small && self.t_via_of(net) == k.t && bit(&self.via_ok_s);
+        let sm = self.t_via_s != 0 && k.small && self.t_via_of(net) == k.t && bit(&self.via_ok_s) && !self.full_at.contains(&(net, x, y));
         if !sm {
             return false;
         }
@@ -797,6 +799,7 @@ impl Router {
             via_r_s,
             t_via_s,
             via_ok_s: Vec::new(),
+            full_at: Default::default(),
             plane_sites_s: HashMap::new(),
             plane_sites: HashMap::new(),
             plane_areas: HashMap::new(),

@@ -235,7 +235,7 @@ impl Router {
             hard: u64::MAX,
             cap: u64::MAX,
             shut: false,
-            down: false,
+            down: false, full: false,
             what: if self.cfg.verbose { format!("bypass {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[b].ref_, self.sc.pads[b].num) } else { String::new() },
         };
         // (the ellipse a track of that length lies in: from the capacitor's pad to the pin's, each a

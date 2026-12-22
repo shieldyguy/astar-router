@@ -201,7 +201,7 @@ impl Router {
             hard: 20_000,
             cap: 200_000,
             shut: false,
-            down: false,
+            down: false, full: false,
             what: if self.cfg.verbose { format!("drop {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[p].ref_, self.sc.pads[p].num) } else { String::new() },
         };
         // copper of the net that is down already by what the board came with is the plane too: a drop
