@@ -71,7 +71,8 @@ impl Router {
     /// over the nearest solid copper under both pads, of any net.
     fn pair_reach(&self, net: u16, b: usize, mates: &[usize], l: usize, d: f64) -> (f64, String) {
         let n = &self.sc.nets[net as usize];
-        let w = self.pad_width(b).min(n.width);
+        // (the track is as wide as the narrowest of the net and the pads it joins: it leaves the pin at the pin's width)
+        let w = mates.iter().filter(|&&q| self.pad_layers(q).contains(&l)).map(|&q| self.pad_width(q)).fold(self.pad_width(b).min(n.width), f64::min);
         let (pad, drill) = self.sc.via_of(net as usize);
         let own = Stackup::four_layer_1v6();
         let k = self.sc.layers.len();
