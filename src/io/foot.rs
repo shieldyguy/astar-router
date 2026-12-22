@@ -2,7 +2,7 @@
 //! parts with their courtyards, and what a footprint draws on Edge.Cuts and in copper.
 
 use super::board::{len, n, obj, poly, pt, s, Board};
-use super::num::{hull, inside, mm, nm, rot, rotf, Frame, P};
+use super::num::{ground, hull, inside, mm, nm, rot, rotf, Frame, P};
 use super::shapes::{bbox, box_poly, drawn, Drawn, Geo};
 use super::sexpr::Id;
 use crate::json::J;
@@ -51,6 +51,10 @@ pub struct Feet {
     pub ties: Vec<J>,
     /// the footprints' own lists, for what else reads them (their zones)
     pub ids: Vec<Id>,
+    /// each part's courtyards as KiCad reads them: the ground inside the middle lines of what its
+    /// footprint draws on a courtyard layer (the part's name, whether it is the back's layer, the
+    /// ground as `num::ground` gives it)
+    pub yards: Vec<(String, bool, Vec<Vec<(f64, f64)>>)>,
 }
 
 /// A pad's copper: the scene's shape and the box round it, mm.
@@ -351,6 +355,8 @@ impl Board {
 
             // what the footprint draws: outline, copper, courtyard
             let (mut own, mut any): (Vec<(f64, f64)>, Vec<(f64, f64)>) = (Vec::new(), Vec::new());
+            // (the courtyard's lines on the front's layer and on the back's: the open ones, the closed ones)
+            let mut yard: [(Vec<Vec<(f64, f64)>>, Vec<Vec<(f64, f64)>>); 2] = Default::default();
             for g in d.lists(fp).filter(|k| d.head(*k).starts_with("fp_")) {
                 let Some(dr) = drawn(self, g, &frame) else { continue };
                 if dr.layer == "Edge.Cuts" {
@@ -389,13 +395,25 @@ impl Board {
                     dr.copper(touches.first().map_or("", |&i| out.pad_net[i].as_str()), true, &mut out.tracks, &mut out.zones);
                 } else if dr.layer == "F.CrtYd" || dr.layer == "B.CrtYd" {
                     let r = mm(dr.width) / 2.0;
-                    if let Some(bx) = bbox(&dr.points()) {
+                    let pts = dr.points();
+                    if let Some(bx) = bbox(&pts) {
                         let bx = grow(bx, r);
                         any.extend([(bx.0, bx.1), (bx.2, bx.3)]);
                         if (dr.layer == "B.CrtYd") == back {
                             own.extend([(bx.0, bx.1), (bx.2, bx.3)]);
                         }
                     }
+                    let on = &mut yard[(dr.layer == "B.CrtYd") as usize];
+                    if matches!(dr.geo, Geo::Poly(_) | Geo::Circle(..)) {
+                        on.1.push(pts);
+                    } else {
+                        on.0.push(pts);
+                    }
+                }
+            }
+            for (k, (open, closed)) in yard.iter().enumerate() {
+                if let Some(g) = ground(open, closed) {
+                    out.yards.push((name.clone(), k == 1, g));
                 }
             }
             let mut part = vec![("ref", s(&name))];

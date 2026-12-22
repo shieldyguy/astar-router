@@ -252,6 +252,34 @@ fn extras(verb: &str, sc_in: &Scene, sc3: &Scene, nets: &[String], again: &[bool
 }
 
 /// The bounds of boxes taken together: none of none.
+/// Where a move leaves a moved part's courtyard further into another's than the board came with, a
+/// line a pair, by KiCad's own reading: courtyards on the same side of the board, and one into
+/// another by no more than 0.01 mm passes (its check draws each in by 0.005 mm before it compares two).
+fn shared(verb: &str, was: &[(String, bool, Vec<Vec<(f64, f64)>>)], is: &[(String, bool, Vec<Vec<(f64, f64)>>)], moved: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (k, (name, back, g)) in is.iter().enumerate().filter(|(_, y)| moved.contains(&y.0)) {
+        for (j, (other, _, h)) in is.iter().enumerate().filter(|(_, y)| y.1 == *back && y.0 != *name) {
+            // (two moved parts are asked the once)
+            if moved.contains(other) && j < k {
+                continue;
+            }
+            // (a nanometre is KiCad's least: no more than that over what passes is not over it)
+            let d = super::num::into(g, h);
+            if d <= 0.01 + 1e-6 {
+                continue;
+            }
+            let of = |n: &String| was.iter().find(|y| y.0 == *n && y.1 == *back).map(|y| &y.2);
+            let before = of(name).zip(of(other)).map_or(0.0, |(g0, h0)| super::num::into(g0, h0));
+            if d <= before + 1e-6 {
+                continue;
+            }
+            let then = if before <= 0.01 + 1e-6 { "which it was not before the move".to_string() } else { format!("{:.3} mm before the move", before) };
+            out.push(format!("astar: {}: {}'s courtyard is {:.3} mm into {}'s, {}", verb, name, d, other, then));
+        }
+    }
+    out
+}
+
 fn bounds(v: &[(f64, f64, f64, f64)]) -> Option<(f64, f64, f64, f64)> {
     v.iter().copied().reduce(|r, c| (r.0.min(c.0), r.1.min(c.1), r.2.max(c.2), r.3.max(c.3)))
 }
@@ -311,9 +339,10 @@ fn move_as(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shif
         Ok(x) => x,
         Err(e) => return fail(&format!("move: the board with {} moved: {}", names, e)),
     };
+    let yards = shared("move", &rd_in.yards, &rd0.yards, parts);
     let on_pads: Vec<String> = parts.iter().flat_map(|n| super::scoot::pads_stand(&sc0, n)).filter(|l| l.contains(" mm of pad ")).collect();
     if !on_pads.is_empty() {
-        for l in &on_pads {
+        for l in on_pads.iter().chain(&yards) {
             eprintln!("{}", l);
         }
         eprintln!("astar: move: {} would stand on another part's pads there: {} is not written", names, run.out);
@@ -734,7 +763,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shif
         *shut = Some(if written.is_empty() { kept.what.rsplit("; ").next().unwrap_or("").split(": ").next().unwrap_or("").trim().to_string() } else { written.join("; ") });
         return kept.code;
     }
-    for l in &kept.lines {
+    for l in kept.lines.iter().chain(&yards) {
         eprintln!("{}", l);
     }
     if !kept.ok {
@@ -846,7 +875,12 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
                     eprintln!("astar: free: {} moved by {},{} stands on another part's pads: {} is not written", name, by.0, by.1, run.out);
                     return exit::OPEN;
                 }
-                Ok(x) => x,
+                Ok(x) => {
+                    for l in shared("free", &rd_in.yards, &x.0.yards, std::slice::from_ref(name)) {
+                        eprintln!("{}", l);
+                    }
+                    x
+                }
                 Err(e) => return fail(&format!("free: the board with {} moved: {}", name, e)),
             }
         }
@@ -1507,7 +1541,7 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::{extras, net_legs, plane_drops, runs_from};
+    use super::{extras, net_legs, plane_drops, runs_from, shared};
     use crate::scene::{Keepout, OldTrack, OldVia, PathPiece, Scene, FORBID_COPPER};
 
     /// A pad of a poured net with a track to a through via beside it: its way down to the pour.
@@ -1530,6 +1564,27 @@ mod tests {
         // on the board, so the route may not take it for copper it can lift
         sc.keepouts.push(Keepout { layers: vec![0], poly: vec![(2.6, 1.6), (3.4, 1.6), (3.4, 2.4), (2.6, 2.4)], forbid: FORBID_COPPER, name: "tap G.2 run".into(), net: 0 });
         assert!(plane_drops(&sc, &[]).is_empty(), "copper in a tap's keep-out stays fixed");
+    }
+
+    /// Courtyards left on each other are said of a moved part and a part on its side of the board, where
+    /// the move takes the one further into the other than it came, past what KiCad's check lets pass.
+    #[test]
+    fn a_moved_parts_courtyard_further_into_anothers_is_said() {
+        let yard = |n: &str, back: bool, x: f64| (n.to_string(), back, vec![vec![(x, 0.0), (x + 1.0, 0.0), (x + 1.0, 1.0), (x, 1.0)]]);
+        let a = ["A".to_string()];
+        // A and B side by side, C under A on the other side of the board; A slid 0.2 mm onto B
+        let was = [yard("A", false, 0.0), yard("B", false, 1.0), yard("C", true, 0.5)];
+        let is = [yard("A", false, 0.2), yard("B", false, 1.0), yard("C", true, 0.5)];
+        assert_eq!(shared("move", &was, &is, &a), vec!["astar: move: A's courtyard is 0.200 mm into B's, which it was not before the move"]);
+        // further in from there, and how far it was is said; no further in, or out again, and nothing is
+        let more = [yard("A", false, 0.5), yard("B", false, 1.0), yard("C", true, 0.5)];
+        assert_eq!(shared("move", &is, &more, &a), vec!["astar: move: A's courtyard is 0.500 mm into B's, 0.200 mm before the move"]);
+        assert!(shared("move", &more, &is, &a).is_empty() && shared("move", &is, &is, &a).is_empty() && shared("move", &is, &was, &a).is_empty());
+        // 0.01 mm in passes, as it passes KiCad's check
+        assert!(shared("move", &was, &[yard("A", false, 0.01), yard("B", false, 1.0)], &a).is_empty());
+        // a part that did not move says nothing; two that moved are said the once
+        assert!(shared("move", &was, &is, &["C".to_string()]).is_empty());
+        assert_eq!(shared("move", &was, &is, &["B".to_string(), "A".to_string()]).len(), 1);
     }
 
     /// What a tree has not is said of the copper a board came without, and not of what it came with.

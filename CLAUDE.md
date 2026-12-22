@@ -162,6 +162,12 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   (two tracks along each other with their copper overlapping, or a way round with no such board inside
   it); a via with no track and no pad of its net on it. A way round no longer than pi times its
   track's width is how tracks meet, and nothing is said of it. `astar free` says the same of its board.
+  A moved part's courtyard left further into another's than the board came with is said too, a line a
+  pair, with how far (the least move of one that parts them) and how far it was. Courtyards are read
+  as KiCad's check reads them (`num::ground`, `num::into`): the ground inside what a footprint draws
+  on a courtyard layer, by the lines' middles, a stepped outline as it is drawn and not its hull or
+  its box; front against front and back against back; 0.01 mm into each other passes, since the
+  check draws each in by 0.005 mm before it compares two. `astar free --move` says the same.
   Fixed, and only cut where a moved pad stood or now stands: the rest of such a net's copper (what
   joins two pads: a bypass pair's track, a tie), the copper of a net with a tap, and of a pair or a
   net with no pour that the run states a near or bypass pair on unless the move unsettles it (then it

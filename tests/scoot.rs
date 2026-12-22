@@ -287,6 +287,30 @@ fn a_move_lifts_the_copper_round_the_part_and_lays_it_again() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A move says where it leaves the moved part's courtyard further into another's than the board came
+/// with, and writes the board all the same. C1's courtyard is 0.44 mm under U1's.
+#[test]
+fn a_move_says_the_courtyards_it_leaves_on_each_other() {
+    let (dir, board) = routed("yards");
+    let at = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &at("in.kicad_pcb"), "--part", "C1", "--by", "0,-0.5"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: C1's courtyard is 0.060 mm into U1's, which it was not before the move"), "{}", said);
+    whole(&dir, &at("in.kicad_pcb"));
+    // further in from there: how far it was is said. Out again by less than it went in: nothing is
+    let (code, said) = astar(&["move", &at("in.kicad_pcb"), "-o", &at("further.kicad_pcb"), "--part", "C1", "--by", "0,-0.2"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: C1's courtyard is 0.260 mm into U1's, 0.060 mm before the move"), "{}", said);
+    let (code, said) = astar(&["move", &at("further.kicad_pcb"), "-o", &at("back.kicad_pcb"), "--part", "C1", "--by", "0,0.1"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(!said.contains("courtyard"), "{}", said);
+    // 0.005 mm in passes, as it passes KiCad's check
+    let (code, said) = astar(&["move", &board, "-o", &at("just.kicad_pcb"), "--part", "C1", "--by", "0,-0.445"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(!said.contains("courtyard"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A moved pad's own way down to its net's pour (a track from the pad to a via beside it) comes up whole
 /// with the pad. Cut at the reach round the pad, the via and a stub of its track stood on where the
 /// part had been, on nothing: here nearer R8's other pad, with the part 2 mm up, than the clearance,
