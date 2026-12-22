@@ -216,12 +216,8 @@ impl Router {
         for ni in 1..self.sc.nets.len() {
             let want = self.sc.nets[ni].width;
             let (mut k, mut mm, mut at, mut least) = (0, 0.0, None, want);
-            // (a track at the width of the pad it leaves, where the estimate says the net's width would
-            // not move its path by a tenth, is no stub: `lay`. It is no narrower than the net's
-            // narrowest pad.)
-            let pad = if self.stack.is_some() { self.sc.nets[ni].pads.iter().filter(|&&p| !self.sc.pads[p].tht).map(|&p| self.pad_width(p)).fold(want, f64::min) } else { want };
             for j in self.jobs.iter().filter(|j| j.net as usize == ni) {
-                for t in j.tracks.iter().filter(|t| t.width < pad - 1e-9) {
+                for t in j.tracks.iter().filter(|t| t.width < want - 1e-9) {
                     k += 1;
                     mm += t.length();
                     at = at.or(t.pts.first().copied());

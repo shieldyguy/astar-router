@@ -32,7 +32,7 @@ pub use net::NET;
 pub use exact::{StaticIndex, StaticObj};
 pub(crate) use solve::Ask;
 
-use crate::estimate::{self, Candidate, PathSpec, Stackup, ViaSpec};
+use crate::estimate::Stackup;
 use crate::field::{Dist, Field, Kind, TICK};
 use crate::geom::Shape;
 use crate::passes::Clock;
@@ -164,8 +164,6 @@ pub struct Router {
     pub(crate) shun: Vec<u16>,
     /// the rounds and the mending are over: the nets have their ways, and what is drawn now is drawn for good
     pub(crate) settled: bool,
-    /// the width the path about to be laid was given with its whole conductor (`decide`): its pad's, or (None) the net's
-    pub(crate) decided: Option<Option<f64>>,
     /// the stackup as the estimate reads it, and per layer the solid copper next to it (`stack_of`)
     pub(crate) stack: Option<(Stackup, Vec<Option<usize>>)>,
     /// the last connection asked and not found (`solve`): the board itself leaves it no way
@@ -330,25 +328,6 @@ pub fn ask(sc: &mut Scene, cfg: &Cfg) {
         }
         for (_, names) in cfg.route_on.iter().filter(|(p, _)| like(p, &n.name)) {
             n.keep = names.iter().filter_map(|l| layers.iter().position(|x| x == l)).fold(0, |m, l| m | (1 << l));
-        }
-    }
-    // a net's via is the board's own, unless the estimate says its class's via moves the whole path of a
-    // pin through that via by a tenth: the pin, the shortest stub a via can stand at the end of (one via
-    // across), the barrel, the spreading into the plane. (The scene carries no currents: none is judged
-    // to carry more than it may.)
-    if let Some((st, _)) = stack_of(sc) {
-        let board = (sc.rules.via, sc.rules.drill);
-        for i in 1..sc.nets.len() {
-            let v = sc.via_of(i);
-            if (v.0 - board.0).abs() < 1e-9 && (v.1 - board.1).abs() < 1e-9 {
-                continue;
-            }
-            let to = sc.nets[i].plane.unwrap_or(st.copper.len() - 1).max(1);
-            let path = PathSpec { pin: None, stub_length: board.0, stub_width: sc.rules.track.min(sc.nets[i].width), stub_layer: 0, plane_layer: Some(1), via: Some(ViaSpec { drill: board.1, pad: board.0, from: 0, to }), pour_far: Some(estimate::POUR_FAR), amps: 0.0 };
-            if !estimate::judge(&st, &path, &Candidate::Via { drill: v.1, pad: v.0 }).pays {
-                sc.nets[i].via = Some(board.0);
-                sc.nets[i].drill = Some(board.1);
-            }
         }
     }
     for (pad, to) in &cfg.near {
@@ -855,7 +834,6 @@ impl Router {
             tried: Vec::new(),
             shun: Vec::new(),
             settled: false,
-            decided: None,
             stack: est,
             no_way: false,
             front_neck: false,

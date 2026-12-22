@@ -705,51 +705,15 @@ pub fn check(sc: &Scene, plan: &Plan, planes: &[(u16, usize)]) -> Report {
     // a net keeps its width: a track narrower than its net asks is a stub, no further from a pad of
     // the net on its layer than the plan's stub reach (and a step of the grid, as above). A pair's run
     // is at the pair's own width.
-    // Or, where the scene carries its stackup, it is a track no narrower than the narrowest pad of its
-    // net, which the estimate says the net's width would not better by a tenth of its path (`estimate`):
-    // the pin, the track at its longest stretch between pads and vias of its net, a via of the board's and the
-    // spreading into a plane.
     if let Some(stub) = plan.stub {
         let slack = plan.pitch.unwrap_or(0.1) + EPS;
-        let est = crate::route::stack_of(sc);
         for n in &plan.nets {
             let Some(ni) = sc.nets.iter().position(|x| x.name == n.name) else { continue };
             let pair = sc.pairs.iter().filter(|p| p.p as usize == ni || p.n as usize == ni).filter_map(|p| p.width).fold(f64::MAX, f64::min);
             let asks = sc.nets[ni].width.min(pair);
-            let least = sc.nets[ni].pads.iter().map(|&p| &sc.pads[p]).filter(|p| !p.tht).map(|p| pad_width(&p.shape)).fold(f64::MAX, f64::min);
             for t in n.tracks.iter().filter(|t| t.width < asks - EPS) {
                 let Some(l) = sc.layers.iter().position(|x| *x == t.layer) else { continue };
                 let own: Vec<&crate::scene::Pad> = sc.nets[ni].pads.iter().map(|&p| &sc.pads[p]).filter(|p| p.tht || (if p.back { nl - 1 } else { 0 }) == l).collect();
-                if let (Some((st, under)), true) = (est.as_ref(), t.width >= least - EPS) {
-                    use crate::estimate::{judge, Candidate, PathSpec, ViaSpec, POUR_FAR};
-                    // (its longest stretch off the pads and the vias of its net: where one conductor ends and
-                    // the next begins)
-                    let stops: Vec<(f64, f64, f64)> = n.vias.iter().map(|v| (v.x, v.y, v.size.unwrap_or(sc.rules.via) / 2.0)).chain(sc.copper.vias.iter().filter(|v| v.net as usize == ni).map(|v| (v.x, v.y, v.size / 2.0))).collect();
-                    let (mut run, mut most, mut last): (f64, f64, Option<Pt>) = (0.0, 0.0, None);
-                    for piece in &t.path {
-                        let pts: Vec<Pt> = match piece {
-                            Piece::Line(v) => {
-                                let n = ((v[2] - v[0]).hypot(v[3] - v[1]) / 0.05).ceil().max(1.0) as usize;
-                                (0..=n).map(|k| (v[0] + (v[2] - v[0]) * k as f64 / n as f64, v[1] + (v[3] - v[1]) * k as f64 / n as f64)).collect()
-                            }
-                            Piece::Arc(v) => arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), CHORD),
-                        };
-                        for p in pts {
-                            if own.iter().any(|q| q.shape.dist(p.0, p.1) <= 0.0) || stops.iter().any(|v| (p.0 - v.0).hypot(p.1 - v.1) <= v.2) {
-                                run = 0.0;
-                            } else if let Some(a) = last {
-                                run += (p.0 - a.0).hypot(p.1 - a.1);
-                                most = most.max(run);
-                            }
-                            last = Some(p);
-                        }
-                    }
-                    let to = if l == 0 { nl - 1 } else { 0 };
-                    let spec = PathSpec { pin: None, stub_length: most.max(EPS), stub_width: t.width, stub_layer: l, plane_layer: under[l], via: Some(ViaSpec { drill: sc.rules.drill, pad: sc.rules.via, from: l, to }), pour_far: Some(POUR_FAR), amps: 0.0 };
-                    if !judge(st, &spec, &Candidate::Wider(asks)).pays {
-                        continue;
-                    }
-                }
                 let mut worst: (f64, Pt) = (0.0, (0.0, 0.0));
                 for piece in &t.path {
                     let pts: Vec<Pt> = match piece {
