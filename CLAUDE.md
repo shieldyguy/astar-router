@@ -111,7 +111,9 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
 
   Several parts are one move. `--to` puts the first part at X,Y (at ROT degrees, KiCad's angle) and the
   others keep their places against it; `--by` slides them and `--turn` turns them together about
-  `--about` (the middle of their places). A via in a pad goes with its pad. The route then starts from
+  `--about` (the middle of their places). A via in a pad goes with its pad, and a moved pad's own way
+  down to its net's plane or pour (a track and a via beside the pad, below) comes up whole, via and
+  all, and is laid again where the pad now is. The route then starts from
   the board as it lies (`route/warm.rs`): every net with no pour, plane, tap or pair keeps its copper as
   its own job's, laid. Routed in the first round are the nets the move unsettles: the moved pads' own,
   those whose copper the pads now stand on or nearer than the clearance, those that went the long way

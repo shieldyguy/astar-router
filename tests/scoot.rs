@@ -287,6 +287,36 @@ fn a_move_lifts_the_copper_round_the_part_and_lays_it_again() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A moved pad's own way down to its net's pour (a track from the pad to a via beside it) comes up whole
+/// with the pad. Cut at the reach round the pad, the via and a stub of its track stood on where the
+/// part had been, on nothing: here nearer R8's other pad, with the part 2 mm up, than the clearance,
+/// and the move did not close.
+#[test]
+fn a_moved_pads_old_way_down_comes_up_with_the_pad() {
+    let (dir, board) = routed("drop");
+    let before = scene(&board);
+    let gnd = before.nets.iter().position(|n| n.name == "GND").unwrap() as u16;
+    let ends = |sc: &Scene| -> Vec<(f64, f64)> {
+        let of = |q: &PathPiece| match q {
+            PathPiece::Line(v) => [(v[0], v[1]), (v[2], v[3])],
+            PathPiece::Arc(v) => [(v[0], v[1]), (v[4], v[5])],
+        };
+        sc.copper.tracks.iter().filter(|t| t.net == gnd).flat_map(|t| t.path.iter().flat_map(of).collect::<Vec<_>>()).collect()
+    };
+    // (the via beside R8's ground pad that a track of ground ends on: the pad's way down)
+    let p = before.pads.iter().find(|p| p.ref_ == "R8" && p.num == "2").unwrap();
+    let on = |e: &(f64, f64), v: &astar::scene::OldVia| (e.0 - v.x).hypot(e.1 - v.y) < v.size / 2.0;
+    let via = before.copper.vias.iter().find(|v| v.net == gnd && p.shape.dist(v.x, v.y) > 0.0 && (v.x - p.x).hypot(v.y - p.y) < 1.5 && ends(&before).iter().any(|e| on(e, v))).expect("R8.2 goes down to GND by a via beside it").clone();
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "R8", "--by", "0,-2"]);
+    assert_eq!(code, Some(0), "{}", said);
+    let after = scene(&out);
+    assert!(!after.copper.vias.iter().any(|v| v.net == gnd && (v.x - via.x).hypot(v.y - via.y) < 1e-6), "the via of the old way down stands yet at {}, {}\n{}", via.x, via.y, said);
+    assert!(!ends(&after).iter().any(|e| on(e, &via)), "track of the old way down is left at {}, {}\n{}", via.x, via.y, said);
+    whole(&dir, &out);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// The trim after a route (`trim_tails`) and a pour whose fill is as the board came: a pad's way down
 /// ends in a via that stands in a hole of the old fill (other copper stood there when the board was last
 /// filled). The via is on its pour by the pour's outline, and it and its track stay: taken off, the pad

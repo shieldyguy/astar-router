@@ -326,9 +326,19 @@ fn move_as(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shif
     };
     let mut at_old = at_old;
     at_old.extend(again_fixed.iter().map(|&p| ((sc0.pads[p].x, sc0.pads[p].y), reach.unwrap_or(corner(&sc0.pads[p])))));
-    // (and each track on such a pad comes up whole, as far as its next joint: a via, a pad, a branch.
-    // Cut at the pad's edge it would be left as a stub the net's new copper has to come back to)
-    let again_runs: Vec<super::scoot::Named> = again_fixed.iter().map(|&p| (sc0.nets[sc0.pads[p].net as usize].name.clone(), runs_from(&sc0, p).iter().flat_map(|&i| track_ends(&sc0.copper.tracks[i])).collect(), Vec::new())).filter(|n: &super::scoot::Named| !n.1.is_empty()).collect();
+    // A moved pad's own way down to its net's plane or pour, as the board came (`plane_drops`), comes up
+    // whole with the pad, via and all: cut at the reach, its via would be left standing in the plane
+    // with nothing on it.
+    let old_drops: Vec<super::scoot::Named> = if went.is_empty() {
+        Vec::new()
+    } else {
+        let named_in: Vec<usize> = cfg.taps.iter().flat_map(|(a, b)| [a, b]).filter_map(|n| pad_of(&sc_in, n)).chain(sc_in.taps.iter().map(|t| t.0)).collect();
+        plane_drops(&sc_in, &named_in).into_iter().filter(|d| is_moved(&pad_name(&sc_in, d.1))).map(|d| (sc_in.nets[d.0 as usize].name.clone(), d.2.iter().flat_map(|&i| track_ends(&sc_in.copper.tracks[i])).collect(), d.3.iter().map(|&i| (sc_in.copper.vias[i].x, sc_in.copper.vias[i].y)).collect())).collect()
+    };
+    // (and each track on a pad named to be laid again comes up whole, as far as its next joint: a via, a
+    // pad, a branch. Cut at the pad's edge it would be left as a stub the net's new copper has to come
+    // back to)
+    let again_runs: Vec<super::scoot::Named> = again_fixed.iter().map(|&p| (sc0.nets[sc0.pads[p].net as usize].name.clone(), runs_from(&sc0, p).iter().flat_map(|&i| track_ends(&sc0.copper.tracks[i])).collect(), Vec::new())).filter(|n: &super::scoot::Named| !n.1.is_empty()).chain(old_drops).collect();
     let run_cut = if again_runs.is_empty() {
         None
     } else {
@@ -590,7 +600,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shif
     tick("the board as written read by the route");
     lines.extend(routed.lines(cfg.verbose).iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:") || l.starts_with("astar: bypass:")).chain(said.iter()).chain(gains.iter()).cloned());
     let near: Vec<String> = parts.iter().flat_map(|n| super::scoot::pads_stand(&sc3, n)).collect();
-    let (tracks, vias) = (cut_old.tracks + cut_new.tracks + off_tracks + again_runs.iter().map(|n| n.1.len()).sum::<usize>(), cut_old.vias + cut_new.vias + off_vias);
+    let (tracks, vias) = (cut_old.tracks + cut_new.tracks + off_tracks + again_runs.iter().map(|n| n.1.len()).sum::<usize>(), cut_old.vias + cut_new.vias + off_vias + again_runs.iter().map(|n| n.2.len()).sum::<usize>());
     let st = &routed.router.stats;
     let what = format!(
         "{} moved: {} pieces of track and {} vias of {} nets lifted and laid again in {} round(s), {} routing(s). Routed first: the moved pads' own ({}), those the pads now stand on ({}), those that went the long way round them ({}); lifted by the rounds ({}), one pad's leg alone of ({}), and the way down to its plane or pour of ({}); fixed copper cut at the pads ({})",
