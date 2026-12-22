@@ -82,6 +82,9 @@ pub struct Job {
     pub vias: Vec<(u16, u16)>,
     /// those of its vias that are the small one
     pub small: Vec<(u16, u16)>,
+    /// the pads over a piece of the net's pour whose link to the rest found no way with the net's own
+    /// via and was laid as any track is (`Ask::full`)
+    pub small_links: Vec<usize>,
     /// how many nodes its copper runs through
     pub nodes: usize,
     /// the nodes (field indices) where its copper was laid through another net's
@@ -129,7 +132,7 @@ pub struct Job {
 
 impl Job {
     pub fn new(kind: JobKind, net: u16, pad: Option<usize>) -> Job {
-        Job { kind, net, pad, width: None, objs: vec![], tracks: vec![], vias: vec![], small: vec![], nodes: 0, clash_cells: vec![], done: false, open: vec![], tries: 0, walled: vec![], walled_loose: 0, blockers: vec![], locked: false, loose: vec![], pour_pads: vec![], pour_ends: vec![], refills: 0, moved: vec![], paths: vec![], rough: false, ends: (0, 0), trunk: None }
+        Job { kind, net, pad, width: None, objs: vec![], tracks: vec![], vias: vec![], small: vec![], small_links: vec![], nodes: 0, clash_cells: vec![], done: false, open: vec![], tries: 0, walled: vec![], walled_loose: 0, blockers: vec![], locked: false, loose: vec![], pour_pads: vec![], pour_ends: vec![], refills: 0, moved: vec![], paths: vec![], rough: false, ends: (0, 0), trunk: None }
     }
 }
 

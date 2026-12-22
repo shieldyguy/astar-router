@@ -219,6 +219,7 @@ impl Router {
     pub(crate) fn route_tree(&mut self, j: usize) {
         let net = self.jobs[j].net;
         self.full_at.retain(|k| k.0 != net);
+        self.jobs[j].small_links.clear();
         let pads: Vec<usize> = self.sc.nets[net as usize].pads.clone();
         let n = pads.len();
         // node -> pad, for telling which pad a path ended on
@@ -638,8 +639,18 @@ impl Router {
                     full: true,
                     what: if self.cfg.verbose { format!("net {} fill under {}.{}", self.sc.nets[net as usize].name, self.sc.pads[pads[u]].ref_, self.sc.pads[pads[u]].num) } else { String::new() },
                 };
-                let found = self.solve(&ask);
+                // (where the rail's own via finds no way, the link is laid as any track of the net is, with
+                // the board's smaller via where only that fits, and the plan says so: a piece left out
+                // may leave its pads no way at all)
+                let mut found = self.solve(&ask);
+                let small_link = found.is_none() && {
+                    found = self.solve(&Ask { full: false, ..ask });
+                    found.is_some()
+                };
                 self.search.clear_targets();
+                if small_link {
+                    self.jobs[j].small_links.push(pads[u]);
+                }
                 let Some((path, may_clash)) = found else {
                     no_link.push(grp);
                     continue;
@@ -661,7 +672,7 @@ impl Router {
                 }
                 // (the link is the rail: where it changes layer it lays the rail's own via)
                 for k in 1..path.len() {
-                    if path[k].0 != path[k - 1].0 {
+                    if !small_link && path[k].0 != path[k - 1].0 {
                         self.full_at.insert((net, path[k].2 as usize, path[k].1 as usize));
                     }
                 }
