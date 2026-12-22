@@ -142,6 +142,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   copper cut at the pad as under a moved pad. The per-net lines say what each cost.
   In a poured net's own job a pad with a way down of its own is joined by the piece of fill that way
   ends in: a pour cut in two between such pads is linked again.
+  A stated pair the board came without a track for is looked for a way only where the move is: at the
+  moved pads, where they stood and where they stand, at a pad named to be laid again, and where copper
+  is lifted before the first round. One the rounds give room is said, not laid (`a gain to be had`):
+  `astar move --again NET` on the board written lays that net again, the pair's track with it.
   Fixed, and only cut where a moved pad stood or now stands: the rest of such a net's copper (what
   joins two pads: a bypass pair's track, a tie), the copper of a net with a tap, and of a pair or a
   net with no pour that the run states a near or bypass pair on unless the move unsettles it (then it

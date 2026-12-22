@@ -131,9 +131,10 @@ fn came_of(rd: &Read, sc: &Scene, r: &crate::Routed) -> Came {
 /// gains to be had: a stated pair that had no room for its track and has it now, looked for among the
 /// pairs that reach into the bounds of the copper that differs from the board as it came (`sc_in`).
 fn read_back(verb: &str, rd3: &Read, sc3: &Scene, once: &Cfg, came: &Came, sc_in: &Scene) -> Result<(Vec<String>, Vec<String>), String> {
-    // (a read looks for no pair's way, but where copper changed: there a pair may have gained room)
+    // (a read looks for no pair's way, but within the bounds of the copper that changed: there a pair
+    // may have gained room)
     let mut once = once.clone();
-    once.read_pairs = changed_box(sc_in, sc3).into_iter().collect();
+    once.pairs_at = Some(bounds(&changed(sc_in, sc3)).into_iter().collect());
     let r = crate::route(sc3.clone(), &once).map_err(|e| e.to_string())?;
     let (mut laid, mut gains) = (lays(&r, false), lays(&r, true));
     laid.retain(|n| !came.laid.0.contains(n));
@@ -149,13 +150,42 @@ fn read_back(verb: &str, rd3: &Read, sc3: &Scene, once: &Cfg, came: &Came, sc_in
         .chain(laid.into_iter().map(|n| format!("astar: {}: the board as it would be written is not whole at {}: a route of it lays copper there", verb, n)))
         .chain(crate::check::of_run(&rd3.scene, sc3, &r.plan()).0.into_iter().filter(|l| l.starts_with("astar:   ") && !came.faults.contains(l)).map(|l| format!("astar: {}: the board as it would be written: {}", verb, l.trim_start_matches("astar:").trim())))
         .collect();
-    let gains = gains.into_iter().map(|n| format!("astar: {}: a gain to be had: a stated pair of {} has room for its track on the board as written, which it had not before; the {} does not lay it", verb, n, verb)).collect();
+    // (and how it is had: no move lays a pair's track away from where it is, so the net is named to
+    // be laid again, where it can be laid again whole)
+    let again = whole_again(sc3, &once);
+    let gains = gains
+        .into_iter()
+        .map(|n| {
+            let how = if sc3.nets.iter().position(|m| m.name == n).map_or(false, |k| again[k]) { format!(": astar move --again {} on that board does, the net laid again", n) } else { String::new() };
+            format!("astar: {}: a gain to be had: a stated pair of {} has room for its track on the board as written, which it had not before; the {} does not lay it{}", verb, n, verb, how)
+        })
+        .collect();
     Ok((parted, gains))
 }
 
-/// The bounds of the copper that differs between two reads of a board (lifted or laid): none when
-/// nothing does.
-fn changed_box(a: &Scene, b: &Scene) -> Option<(f64, f64, f64, f64)> {
+/// By net: can it be routed again whole (a move's first round, `--again NET`)? One of two pads or more
+/// with no pour and no plane, no tap, no near pair the board itself carries, nothing locked and no via
+/// that is not through.
+fn whole_again(sc: &Scene, cfg: &Cfg) -> Vec<bool> {
+    let pad_of = |name: &str| sc.pads.iter().position(|p| format!("{}.{}", p.ref_, p.num) == name);
+    let tapped: Vec<u16> = cfg.taps.iter().flat_map(|(a, b)| [a, b]).filter_map(|n| pad_of(n)).map(|p| sc.pads[p].net).collect();
+    (0..sc.nets.len())
+        .map(|k| {
+            sc.nets[k].plane.is_none()
+                && !tapped.contains(&(k as u16))
+                && !sc.taps.iter().any(|t| sc.pads[t.0].net as usize == k)
+                && !sc.near.iter().any(|t| sc.pads[t.0].net as usize == k)
+                && !sc.copper.tracks.iter().any(|t| t.net as usize == k && t.locked)
+                && !sc.copper.vias.iter().any(|v| v.net as usize == k && (v.locked || v.span.is_some()))
+                && sc.nets[k].pads.len() >= 2
+                && !sc.copper.zones.iter().any(|z| z.net as usize == k)
+        })
+        .collect()
+}
+
+/// The copper that differs between two reads of a board (lifted or laid), a box (x0, y0, x1, y1) each
+/// piece of track and each via: the bounds of its points.
+fn changed(a: &Scene, b: &Scene) -> Vec<(f64, f64, f64, f64)> {
     use crate::scene::PathPiece;
     use std::collections::HashSet;
     let q = |v: f64| (v * 1e4).round() as i64;
@@ -169,14 +199,12 @@ fn changed_box(a: &Scene, b: &Scene) -> Option<(f64, f64, f64, f64)> {
         sc.copper.tracks.iter().filter(|t| !t.drawn).flat_map(|t| tkey(sc, t)).chain(sc.copper.vias.iter().map(|v| (sc.nets[v.net as usize].name.clone(), usize::MAX, vec![q(v.x), q(v.y)]))).collect()
     };
     let (sa, sb) = (set(a), set(b));
-    let mut bx: Option<(f64, f64, f64, f64)> = None;
-    for k in sa.symmetric_difference(&sb) {
-        for c in k.2.chunks(2) {
-            let (x, y) = (c[0] as f64 / 1e4, c[1] as f64 / 1e4);
-            bx = Some(bx.map_or((x, y, x, y), |r| (r.0.min(x), r.1.min(y), r.2.max(x), r.3.max(y))));
-        }
-    }
-    bx
+    sa.symmetric_difference(&sb).map(|k| k.2.chunks(2).map(|c| (c[0] as f64 / 1e4, c[1] as f64 / 1e4)).fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |r, (x, y)| (r.0.min(x), r.1.min(y), r.2.max(x), r.3.max(y)))).collect()
+}
+
+/// The bounds of boxes taken together: none of none.
+fn bounds(v: &[(f64, f64, f64, f64)]) -> Option<(f64, f64, f64, f64)> {
+    v.iter().copied().reduce(|r, c| (r.0.min(c.0), r.1.min(c.1), r.2.max(c.2), r.3.max(c.3)))
 }
 
 /// `astar move`: parts moved as one body, and the route begun again from the board as it lies.
@@ -248,7 +276,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shif
     // were open.
     let mut whole_board = cfg.clone();
     whole_board.once = true;
-    whole_board.read = true;
+    whole_board.pairs_at = Some(Vec::new());
     let (had, detours, came) = match crate::route(sc_in.clone(), &whole_board) {
         Ok(r) => (pair_tracks(&r.plan()), crate::report::inway::rows(&r.router), came_of(&rd_in, &sc_in, &r)),
         Err(e) => return fail(&format!("move: the board as it came: {}", e)),
@@ -274,20 +302,9 @@ fn move_as(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shif
     // pairs' jobs, and is fixed copper otherwise.
     // (the nets the run states a tap, a near pair or a bypass pair on: their copper is other jobs' too)
     let stated: Vec<u16> = cfg.taps.iter().chain(cfg.near.iter()).chain(cfg.bypass.iter()).flat_map(|(a, b)| [a, b]).filter_map(|n| pad_of(&sc0, n)).map(|p| sc0.pads[p].net).chain(sc0.pairs.iter().flat_map(|p| [p.p, p.n])).collect();
-    let tapped: Vec<u16> = cfg.taps.iter().flat_map(|(a, b)| [a, b]).filter_map(|n| pad_of(&sc0, n)).map(|p| sc0.pads[p].net).collect();
     let poured = |k: usize| sc0.copper.zones.iter().any(|z| z.net as usize == k);
-    let loose = |name: &str| {
-        net_at(name).map_or(false, |k| {
-            sc0.nets[k].plane.is_none()
-                && !tapped.contains(&(k as u16))
-                && !sc0.taps.iter().any(|t| sc0.pads[t.0].net as usize == k)
-                && !sc0.near.iter().any(|t| sc0.pads[t.0].net as usize == k)
-                && !sc0.copper.tracks.iter().any(|t| t.net as usize == k && t.locked)
-                && !sc0.copper.vias.iter().any(|v| v.net as usize == k && (v.locked || v.span.is_some()))
-                && sc0.nets[k].pads.len() >= 2
-        })
-    };
-    let free = |name: &str| loose(name) && !net_at(name).map_or(false, poured);
+    let free_at = whole_again(&sc0, cfg);
+    let free = |name: &str| net_at(name).map_or(false, |k| free_at[k]);
     // the pads that did move, their nets, and the circles about them
     let went: Vec<&(String, (f64, f64), (f64, f64))> = moved.pads.iter().filter(|(_, old, new)| (old.0 - new.0).hypot(old.1 - new.1) > 1e-9).collect();
     let mut own: Vec<String> = went.iter().filter_map(|(name, _, _)| pad_of(&sc_in, name)).filter(|&p| sc_in.pads[p].net != 0).map(|p| sc_in.nets[sc_in.pads[p].net as usize].name.clone()).collect();
@@ -469,6 +486,20 @@ fn move_as(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shif
     patch.except = Vec::new();
     // (routed the once: a board that does not close is said, and no other style is tried)
     patch.once = true;
+    // A stated pair the board came without a track for is looked for a way only where the move is
+    // (`Cfg::pairs_at`): at the moved pads, where they stood and where they stand, at a pad named to be
+    // laid again, and at each piece of copper lifted before the first round (what the board came with
+    // that stands neither as fixed copper nor as a job's own). A pair the rounds give room is the
+    // read-back's to find.
+    let mut stand = warm_sc.clone();
+    for w in &warm_sc.warm {
+        stand.copper.tracks.extend(w.2.iter().cloned());
+        stand.copper.vias.extend(w.3.iter().cloned());
+    }
+    let mut at_move = changed(&sc_in, &stand);
+    at_move.extend(went.iter().flat_map(|(name, _, _)| [pad_of(&sc_in, name).map(|p| sc_in.pads[p].shape.bbox()), pad_of(&sc0, name).map(|p| sc0.pads[p].shape.bbox())]).flatten());
+    at_move.extend(pad_ids.iter().map(|&p| sc.pads[p].shape.bbox()));
+    patch.pairs_at = Some(at_move);
     // With `--laid-first` the nets the move is for, the moved pads' own and those that went the long way round them, are
     // seeds: each is laid in the first round as on a board with nothing of the other nets routed, and
     // what stands where it runs is lifted and routed again round it. That board is kept where it closes
@@ -1043,7 +1074,7 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
     if best.is_some() {
         let mut once = cfg.clone();
         once.once = true;
-        once.read = true;
+        once.pairs_at = Some(Vec::new());
         let back = read(run.board).map_err(|e| e.to_string()).and_then(|rd_c| {
             let r = crate::route(sc_came.clone(), &once).map_err(|e| e.to_string())?;
             let mut came = came_of(&rd_c, &sc_came, &r);

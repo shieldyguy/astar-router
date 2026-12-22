@@ -46,8 +46,9 @@ def main():
         if r.returncode == 0:
             back = os.path.join(out, tag + '.back.kicad_pcb')
             z = subprocess.run([exe, 'move', o, '-o', back, '--part', refs.split(',')[0], '--by', '0,0', *flags], capture_output=True, text=True)
-            # (exit 0 and changed: a stated pair got its track where the move made room; no net was parted)
-            whole = ('whole' if filecmp.cmp(o, back, shallow=False) else 'whole, a pair laid') if z.returncode == 0 else 'NOT WHOLE (exit %d)' % z.returncode
+            # (a move by nothing lays nothing on a whole board, a stated pair's track neither: the move
+            # itself says a pair it gave room, as a gain to be had)
+            whole = 'NOT WHOLE (exit %d)' % z.returncode if z.returncode else 'NOT WHOLE (a move by nothing changed it)' if not filecmp.cmp(o, back, shallow=False) else 'whole, a gain to be had' if 'a gain to be had' in log else 'whole'
         row = [tag, 'closes' if r.returncode == 0 else 'exit %d' % r.returncode, way, rd.group(1) if rd else '-', '%.1f' % secs] + (list(m.groups()) if m else ['-'] * 5) + [whole]
         rows.append(row)
         note = ''

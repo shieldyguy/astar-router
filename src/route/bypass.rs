@@ -187,15 +187,14 @@ impl Router {
         (0..self.sc.layers.len()).filter(|&m| m != l && under(m)).map(|m| via(drill, st.span(l, m), st.via_plating, st.temp, st.rise, None).l).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.min(x))))
     }
 
-    /// In a read of a board (`Cfg::read`): is this stated pair left unlooked-for? Every pair is, but
-    /// one whose pads' bounds, taken together, reach into a place where copper changed
-    /// (`Cfg::read_pairs`): a pair's lane lies between its pads.
-    pub(crate) fn read_skips(&self, b: usize, mates: &[usize]) -> bool {
-        if !self.cfg.read {
-            return false;
-        }
+    /// Is this stated pair, which the board came without a track for, left unlooked-for? Not in a
+    /// route of a board. Where the caller says where copper changed (`Cfg::pairs_at`: a read of a
+    /// board, a move's route) every pair is, but one whose pads' bounds, taken together, reach into
+    /// such a place: a pair's lane lies between its pads.
+    pub(crate) fn pair_skips(&self, b: usize, mates: &[usize]) -> bool {
+        let Some(at) = &self.cfg.pairs_at else { return false };
         let bx = mates.iter().map(|&p| self.sc.pads[p].shape.bbox()).fold(self.sc.pads[b].shape.bbox(), |a, c| (a.0.min(c.0), a.1.min(c.1), a.2.max(c.2), a.3.max(c.3)));
-        !self.cfg.read_pairs.iter().any(|r| bx.2 >= r.0 && bx.0 <= r.2 && bx.3 >= r.1 && bx.1 <= r.3)
+        !at.iter().any(|r| bx.2 >= r.0 && bx.0 <= r.2 && bx.3 >= r.1 && bx.1 <= r.3)
     }
 
     /// A pair's track: found touching nothing and no longer than the way through the board, laid, and
@@ -215,10 +214,10 @@ impl Router {
         let d = mates.iter().filter(|&&q| self.pad_layers(q).contains(&l)).map(|&q| self.sc.pads[b].shape.gap(&self.sc.pads[q].shape)).fold(f64::MAX, f64::min);
         let (reach, other, _) = self.pair_reach(net, b, &mates, l, d, d);
         self.bypass_fig.insert(b, super::PairFig { gap: d, reach, other: other.clone(), mm: None, nh: None, to: Some(mates[0]).filter(|_| mates != self.old.near[k].1), pour: other.contains("into its pour") });
-        let unread = self.read_skips(b, &mates);
+        let unread = self.pair_skips(b, &mates);
         let found = if d > reach || unread { None } else { self.pair_way(net, b, &mates, l, reach) };
         let why = match &found {
-            None if unread && d <= reach => Some("the board came without it, and a read of the board looks for no way for it".to_string()),
+            None if unread && d <= reach => Some("the board came without it, and no way is looked for for it where no copper changed".to_string()),
             None if d > reach => Some(format!("the pads are {:.1} mm apart on {}, and past {:.1} mm a track is the longer way: {}", d, self.sc.layers[l], reach, other)),
             None => Some(format!("no way on {} of {:.1} mm or less, past which a track is the longer way: {}", self.sc.layers[l], reach, other)),
             Some(_) => self.near_fault(net, l, &found),

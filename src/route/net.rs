@@ -415,8 +415,8 @@ impl Router {
                 continue;
             }
             let stated = self.cfg.bypass.iter().any(|x| x.0 == pname(&self.sc, b) && mates.iter().any(|&q| x.1 == pname(&self.sc, q)));
-            // (a read of a board looks for no way for a pair the board came without)
-            if self.read_skips(b, &mates) {
+            // (no way is looked for for a pair the board came without where no copper changed)
+            if self.pair_skips(b, &mates) {
                 continue;
             }
             let Some((t, l, found)) = self.near_way(net, b, &mates) else { continue };
