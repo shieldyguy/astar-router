@@ -13,9 +13,9 @@
 //! at all where the net has a pour under both pads. A pair whose pads are further apart than that, or
 //! whose way round what stands between them is, has no job's track: its net joins the two like any
 //! other pads, and the report says which way was the shorter. The search stands on no node a track of
-//! that length could not pass (`search::Query::reach`), so it needs no count of nodes to stop it; the
-//! way it finds among those nodes is measured between the two pads' copper (`Router::off_pads`), and
-//! one longer than that length is not laid.
+//! that length could not pass (`search::Query::reach`), so it needs no count of nodes to stop it; a
+//! way among those nodes can still be the longer, so the track is measured as it is laid, between the
+//! two pads' copper (`Router::off_pads`), and one longer than that length comes up again.
 //! A pair whose two pads copper that stands joins already (`Router::joined`) is laid no track: it
 //! would be a second way between them, and a net's copper is a tree.
 //!
@@ -262,15 +262,14 @@ impl Router {
         pieces
     }
 
-    /// How much of a way lies between the copper of two pads, in mm: its length less what of it is on
-    /// either pad. (Each step between two nodes is looked at in eighths, and where one end of an
-    /// eighth is on a pad and the other off it, the pad's edge is found between them.)
-    pub(crate) fn off_pads(&self, path: &[Node], a: usize, b: usize) -> f64 {
+    /// How much of a line through `pts` lies between the copper of two pads, in mm: its length less
+    /// what of it is on either pad. (Each piece between two points is looked at in eighths, and where
+    /// one end of an eighth is on a pad and the other off it, the pad's edge is found between them.)
+    pub(crate) fn off_pads(&self, pts: &[(f64, f64)], a: usize, b: usize) -> f64 {
         let on = |x: f64, y: f64| self.sc.pads[a].shape.dist(x, y) <= 0.0 || self.sc.pads[b].shape.dist(x, y) <= 0.0;
-        let at = |n: &Node| (self.f.wx(n.2 as usize), self.f.wy(n.1 as usize));
         let mut mm = 0.0;
-        for w in path.windows(2) {
-            let (p, q) = (at(&w[0]), at(&w[1]));
+        for w in pts.windows(2) {
+            let (p, q) = (w[0], w[1]);
             let len = (q.0 - p.0).hypot(q.1 - p.1);
             let pt = |t: f64| (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t);
             for k in 0..8 {
@@ -295,8 +294,8 @@ impl Router {
         mm
     }
 
-    /// A pair's track: found touching nothing, no longer between the two pads than the length at which
-    /// it is the longer way than through the board (`pair_reach`, `off_pads`), laid, and locked. A pair
+    /// A pair's track: found touching nothing, laid, no longer between the two pads than the length at
+    /// which it is the longer way than through the board (`pair_reach`, `off_pads`), and locked. A pair
     /// whose pads copper that stands joins already (`joined`) is laid none; where the caller says where
     /// copper changed (`Cfg::pairs_at`) it is looked at there all the same, and one with a way now is
     /// noted (`Router::room`).
@@ -338,18 +337,24 @@ impl Router {
         let last = *path.last().unwrap();
         let Some(&t) = mates.iter().find(|&&q| self.pad_layers(q).contains(&l) && self.acc[q].iter().any(|a| (a.y, a.x) == (last.1, last.2))) else { return };
         let path = self.shape(net, path);
-        // (the search keeps every node within the reach of the two pads, and a way among such nodes can
-        // still be the longer: it is measured, between the two pads' copper as the reach is)
-        let run = self.off_pads(&path, b, t);
-        if run > reach {
-            self.bypass_ok.retain(|&c| c != b);
-            self.bypass_why.insert(b, format!("its way on {} is {:.1} mm between the two pads, and past {:.1} mm a track is the longer way: {}", self.sc.layers[l], run, reach, other));
-            return;
-        }
         // (laid as the tracks it is: where it runs through a pad of the net it ends in it, `near_pieces`)
         let pieces = self.near_pieces(net, &path, b, t);
         for (q, (_, _, nodes)) in pieces.iter().enumerate() {
             self.commit(j, nodes, (q == 0).then_some(b), (q + 1 == pieces.len()).then_some(t));
+        }
+        // The search keeps every node within the reach of the two pads, and a way among such nodes can
+        // still be the longer. The track is measured as it is laid, its ends into the two pads with it,
+        // between their copper as the reach is: one past the reach comes up again, and the pair has no
+        // track of its own. (Nothing is built on a track just laid: what depends on the job stays.)
+        let run: f64 = self.jobs[j].tracks.iter().map(|tr| self.off_pads(&tr.pts, b, t)).sum();
+        if run > reach {
+            let deps = std::mem::take(&mut self.deps[j]);
+            self.lift(j);
+            self.deps[j] = deps;
+            self.jobs[j].done = true;
+            self.bypass_ok.retain(|&c| c != b);
+            self.bypass_why.insert(b, format!("its way on {} is {:.1} mm between the two pads, and past {:.1} mm a track is the longer way: {}", self.sc.layers[l], run, reach, other));
+            return;
         }
         self.lock_job(j);
         self.bypass_job.insert(k, (j, Some((t, path))));

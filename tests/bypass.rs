@@ -159,6 +159,31 @@ fn two_capacitors_of_one_pin_are_a_chain() {
     assert_eq!(row("C1.1").get("by").s(), None);
 }
 
+/// A pad of any size, long in y.
+fn pin(r: &str, net: &str, x: f64, y: f64, w: f64, h: f64) -> String {
+    let (a, b) = (w / 2.0, h / 2.0);
+    format!(
+        r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [{w}, {h}], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+        x - a, y - b, x + a, y - b, x + a, y + b, x - a, y + b
+    )
+}
+
+#[test]
+fn a_pairs_length_is_the_copper_laid_between_its_pads() {
+    // U1 is a pin of a fine row: 0.25 mm wide, off the grid, a pin of SIG 0.45 mm to each side, so no
+    // node in its copper holds a track and its track leaves by its own middle line to a node outside
+    // it. The capacitor stands 0.7 mm above. The pair's row gives the copper laid between the two
+    // pads, the piece from that node into the pin with it: no less than the room between them
+    let pads = [pin("U1", "VCC", 6.05, 5.5, 0.25, 0.8), pin("X1", "SIG", 5.6, 5.5, 0.25, 0.8), pin("X2", "SIG", 6.5, 5.5, 0.25, 0.8), pad("C1", "VCC", 6.05, 6.9)];
+    let r = route(scene(&pads, false, true), &pair()).unwrap();
+    assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
+    assert!(said(&r, "astar: bypass: 1 of 1 stated pairs").is_some(), "{:?}", r.lines(false));
+    let plan = astar::json::parse(&r.plan()).unwrap();
+    let row = &plan.get("bypass").arr()[0];
+    let (mm, gap) = (row.get("mm").f().unwrap(), row.get("gap").f().unwrap());
+    assert!((gap - 0.7).abs() < 1e-6 && mm >= gap - 1e-6 && mm < gap + 0.11, "mm {mm} gap {gap}");
+}
+
 /// The plan's bypass rows: the capacitor's pad, is its track laid, the capacitor it goes on from, why
 /// it has none, its length and its reach in mm.
 fn rows_of(r: &Routed) -> Vec<(String, bool, Option<String>, Option<String>, Option<f64>, Option<f64>)> {
