@@ -344,25 +344,28 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
 - **A link weighs the way clear of other copper against the way through it, where the whole board
   is laid.** A search has two phases over one score table: the first may not touch another net's
   routed copper, and the steps that would are set aside with their price in (`--rip`, 8 mm of track
-  for each 0.5 mm, at the round's price). An end the first phase finds used to be the way, however
-  long: the net laid first on a straight way kept it and the short link whose way it was went round
-  as a ring. For a net's link and a near pair's way (`Ask::priced`, `search::Query::priced`) an end
-  the first phase finds on the target is only the bound: where a step set aside can still lead to a
-  cheaper end, the second phase looks for it over the nodes a cheaper way can stand on, for the first
-  phase's budget more at most, and where none turns up the first end is the way, to the node. A
-  link's way through lifts the other net, which is laid again in the round; a near way found through
-  is not laid, and the pad is a pad of the net like any. `-v` says
-  `(may clash: the way clear of other nets' copper costs N)` on such a search. Only an end on the
-  target is weighed: an end on copper the net has already (a tap, a via into its pour) is taken as
-  before. Weighing those too was measured on the 4x4 and sends rails the long way (+3V3 72 mm more).
-  Once nothing clashes, the nets laid again for a pour's sake are laid at the first price
-  (`negotiate::run`): at the last round's price no way through is ever the cheaper, and a pad whose
-  way down was taken was joined by whatever way was clear (113 mm for one link of +5VA).
+  for each 0.5 mm, at the round's price). An end the first phase finds is the way, however long,
+  except in the three asks that are priced (`Ask::priced`, `search::Query::priced`; `route/net.rs`):
+  a net's link from a pad to its tree, the link that joins a piece of a net's fill to its tree, and
+  a near pair's way. There an end the first phase finds on the target is only the bound: where a
+  step set aside can still lead to a cheaper end, the second phase looks for it over the nodes a
+  cheaper way can stand on, for the first phase's budget more at most, and where none turns up the
+  first end is the way, to the node. A link's way through lifts the other net, which is laid again
+  in the round; a near way found through is not laid, and the pad is a pad of the net like any. `-v`
+  says `(may clash: the way clear of other nets' copper costs N)` on such a search. Only an end on
+  the target is weighed: the net's tree, and for a net with a pour the fill its tree has, come on
+  on the fill's own layer. An end on copper such a net has already (a tap) and a via down into its
+  fill have their own prices and are taken as they come. `mend` lays a net left open by the same
+  links, and they are priced there too.
+  Once nothing clashes, the nets laid again for a pour's sake are laid at the first round's price
+  (`negotiate::run`: the price goes back to 1, and the round that lays them raises it by
+  `--pressure` as every round does); the rounds go on from there. At the last round's price no way
+  through is ever the cheaper, and a pad whose way down was taken is joined by whatever way is
+  clear.
   A route begun from standing copper (`Router::whole` is false: a move, nets laid again) keeps the
   first phase's end as the way, and its rounds' price: what stands is gone through only where no way
-  is clear of it, and the change stays where it is. Measured on the 28 test moves of the 4x4: links
-  priced there close the same moves in more rounds with more copper lifted. Bypass pairs, guides,
-  differential pairs and plane drops search as before.
+  is clear of it, and the change stays where it is. Bypass pairs, guides, differential pairs and
+  plane drops search as before.
 - A net laid the long way round says what stands on its straight way: `astar: in the way: ...` counts the
   nets with a track and no pour that are longer than the shortest tree over their pad centres by more
   than going round the other nets' copper on that tree accounts for; `-v` gives a line a net (its

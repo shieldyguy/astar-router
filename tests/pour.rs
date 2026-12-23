@@ -176,12 +176,24 @@ fn the_drops_of_a_hosted_net_are_legal() {
     assert_eq!(checked.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
 }
 
+/// The plane scene (`plane_relief.json`) with a fourth neighbour's pin, of no net, where the last spoke
+/// of J1.2's relief ran: no spoke is left, and whatever else the route lays the pin needs two tracks.
+fn relief_with_a_fourth_pin() -> J {
+    let text = std::fs::read_to_string(format!("{}/tests/scenes/plane_relief.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut j = astar::json::parse(&text).unwrap();
+    let J::Obj(top) = &mut j else { panic!() };
+    let J::Arr(pads) = &mut top.iter_mut().find(|(k, _)| k == "pads").unwrap().1 else { panic!() };
+    pads.push(astar::json::parse(r#"{"ref": "J1", "num": "5", "net": "", "at": [11.42, 7.42], "fp": [11.42, 7.42], "size": [1.7, 1.7], "tht": true, "drill": 1.0, "spoke_angle": 45, "shape": {"circle": [11.42, 7.42, 0.85]}}"#).unwrap());
+    j
+}
+
 /// A plane meets its net's through-hole pins by reliefs, and KiCad wants two spokes of a relief to
 /// reach the fill. J1.2 is a ground pin whose spokes three neighbours' pins cut (KiCad: one left, a
 /// starved relief). It gets short tracks of its own on the plane's layer, each a different way, which
 /// KiCad counts as spokes: as many as make two ways into the fill with the spokes it has left. One
-/// where the last spoke is whole; two where a via of another net stands in that one too, or where a
-/// fourth neighbour's pin cuts it. A pin with room all round gets none.
+/// where the last spoke is whole, as on this board, whose route stands no via; two where a via of
+/// another net stands in that one too, or where a fourth neighbour's pin cuts it. A pin with room all
+/// round gets none.
 #[test]
 fn a_plane_pin_with_too_few_spokes_gets_tracks_of_its_own_on_the_plane_layer() {
     let stubs_of = |p: &J| -> Vec<Vec<f64>> {
@@ -192,20 +204,18 @@ fn a_plane_pin_with_too_few_spokes_gets_tracks_of_its_own_on_the_plane_layer() {
         let l = (dx * dx + dy * dy).sqrt();
         (dx / l, dy / l)
     };
-    // three neighbours: one track, or two where the route stood a via in the spoke that was left
+    // three neighbours, and no via on the board: the last spoke is whole, and one track is laid. (A
+    // route that stands a via by the pin is another board: with the via in the last spoke the pin
+    // needs two, and this case is to be looked at again)
     let p = plan("plane_relief.json", &Cfg::default());
+    assert!(p.get("nets").arr().iter().all(|n| n.get("vias").arr().is_empty()), "the route of this board stands a via");
     let stubs = stubs_of(&p);
-    assert!(stubs.len() == 1 || stubs.len() == 2, "{:?}", stubs);
+    assert_eq!(stubs.len(), 1, "{:?}", stubs);
     for s in &stubs {
         assert_eq!((s[0], s[1]), (10.0, 6.0), "from the pin's middle");
     }
     // a fourth neighbour's pin, of no net, where the last spoke ran: two tracks, two ways
-    let text = std::fs::read_to_string(format!("{}/tests/scenes/plane_relief.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
-    let mut j = astar::json::parse(&text).unwrap();
-    let J::Obj(top) = &mut j else { panic!() };
-    let J::Arr(pads) = &mut top.iter_mut().find(|(k, _)| k == "pads").unwrap().1 else { panic!() };
-    pads.push(astar::json::parse(r#"{"ref": "J1", "num": "5", "net": "", "at": [11.42, 7.42], "fp": [11.42, 7.42], "size": [1.7, 1.7], "tht": true, "drill": 1.0, "spoke_angle": 45, "shape": {"circle": [11.42, 7.42, 0.85]}}"#).unwrap());
-    let routed = route(Scene::from_json(&j).unwrap(), &Cfg::default()).unwrap();
+    let routed = route(Scene::from_json(&relief_with_a_fourth_pin()).unwrap(), &Cfg::default()).unwrap();
     assert!(routed.open_nets().is_empty());
     let stubs = stubs_of(&astar::json::parse(&routed.plan()).unwrap());
     assert_eq!(stubs.len(), 2, "{:?}", stubs);
