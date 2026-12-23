@@ -624,35 +624,18 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     })).collect();
     let own_of = |p: usize| (reach.is_none() && sc_in.pads[p].net != 0).then(|| sc_in.nets[sc_in.pads[p].net as usize].name.clone());
     // (where a pad stands the cut is a circle about its middle, the pad's half diagonal and the board's
-    // clearance, reached by a track's middle line and a via's copper. A wide track, or one of a class
-    // that asks more clearance, can stay past it and nearer the pad than its clearance: the move is
-    // then refused, `nearer`)
+    // clearance, reached by a track's own copper and a via's, `scoot::Window`. A track of a class that
+    // asks more clearance can stay past it and nearer the pad than its clearance: the move is then
+    // refused, `nearer`)
     let at_new: Vec<super::scoot::Window> = went.iter().enumerate().filter_map(|(k, (_, _, new))| moved_pad(&sc_in, k).map(|p| (*new, reach.unwrap_or(corner(&sc_in.pads[p]) + sc_in.rules.clearance), mask(sc_in, p), own_of(p), None))).collect();
     // The least: of a net that can be laid again whole, only what a moved pad itself forces comes up
-    // before the route: any such net's copper in the pad's circle where it stands, as of fixed copper,
-    // the circle wider by half the widest such track. The rest stands as it lies, and gives way only
-    // where the rounds lay a net through it.
-    // (a track is cut by its middle line, `scoot::lift_window`: where a pad stands the reach is to the
-    // middle line of the widest such track that keeps its clearance from the pad's corner)
+    // before the route: any such net's copper in the pad's circle where it stands, as of fixed copper.
+    // The rest stands as it lies, and gives way only where the rounds lay a net through it.
     // Of a moved pad's own net, where the pad stands, only the track it stands on or touches comes up
     // (below): its job joins the pad, from its middle, to the net's copper as that lies, by the nearest
     // way, and what then ends on nothing is trimmed.
-    let half_most = sc_in.copper.tracks.iter().filter(|t| !t.drawn && free(&sc_in.nets[t.net as usize].name)).map(|t| t.width / 2.0).fold(0.0, f64::max);
     let gives = |n: &str| reach.is_none() && free(n);
-    let (went_old, went_new): (Vec<super::scoot::Window>, Vec<super::scoot::Window>) = if least {
-        (
-            at_old.clone(),
-            went.iter()
-                .enumerate()
-                .filter_map(|(k, (_, _, new))| moved_pad(&sc_in, k).map(|p| (p, *new)))
-                .map(|(p, new)| {
-                    (new, reach.unwrap_or(corner(&sc_in.pads[p]) + sc_in.rules.clearance + half_most), mask(sc_in, p), own_of(p), None)
-                })
-                .collect(),
-        )
-    } else {
-        (Vec::new(), Vec::new())
-    };
+    let (went_old, went_new): (Vec<super::scoot::Window>, Vec<super::scoot::Window>) = if least { (at_old.clone(), at_new.clone()) } else { (Vec::new(), Vec::new()) };
     let all_names: Vec<String> = sc0.nets.iter().map(|n| n.name.clone()).collect();
     // (a pad named to be laid again, `--again`, on a net whose copper is fixed, with no way down of its
     // own, its copper being other pads' too: that copper comes up at the pad as under a moved one, and

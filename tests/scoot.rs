@@ -127,8 +127,9 @@ fn a_scoot_into_a_neighbour_is_said_and_nothing_is_written() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// The cutter on its own (`lift_window`): the copper within a reach of a place comes off, cut exactly
-/// where it crosses the reach, what is left stays as it was, and a route of the board joins it again.
+/// The cutter on its own (`lift_window`): the copper within a reach of a place comes off, a track cut
+/// exactly where its copper crosses the reach (its middle line the reach and half its own width from
+/// the place), what is left stays as it was, and a route of the board joins it again.
 #[test]
 fn the_copper_within_a_reach_of_a_place_is_lifted_and_the_rest_stays() {
     let (dir, board) = routed("window");
@@ -145,7 +146,7 @@ fn the_copper_within_a_reach_of_a_place_is_lifted_and_the_rest_stays() {
     std::fs::write(&out, &l.text).unwrap();
     std::fs::copy(dir.join("dock.kicad_pro"), dir.join("lifted.kicad_pro")).unwrap();
     let after = scene(out.to_str().unwrap());
-    // no straight track is left inside the reach, and each stump ends on it
+    // no copper of a straight track is left inside the reach, and each stump's copper ends on it
     let d = |p: (f64, f64)| ((p.0 - at.0).powi(2) + (p.1 - at.1).powi(2)).sqrt();
     for t in &after.copper.tracks {
         for p in &t.path {
@@ -153,12 +154,15 @@ fn the_copper_within_a_reach_of_a_place_is_lifted_and_the_rest_stays() {
                 let (a, b) = ((q[0], q[1]), (q[2], q[3]));
                 let (dx, dy) = (b.0 - a.0, b.1 - a.1);
                 let s = (((at.0 - a.0) * dx + (at.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-                assert!(d((a.0 + dx * s, a.1 + dy * s)) > reach - 1e-4, "{} is left at {:?} to {:?}", after.nets[t.net as usize].name, a, b);
+                assert!(d((a.0 + dx * s, a.1 + dy * s)) > reach + t.width / 2.0 - 1e-4, "{} is left at {:?} to {:?}", after.nets[t.net as usize].name, a, b);
             }
         }
     }
-    for (net, x, y, _) in &l.stumps {
-        assert!((d((*x, *y)) - reach).abs() < 1e-6, "the stump of {} at {}, {}", net, x, y);
+    for (net, x, y, layer) in &l.stumps {
+        let ends_there = |p: &PathPiece| matches!(p, PathPiece::Line(q) if (q[0] - x).hypot(q[1] - y) < 1e-6 || (q[2] - x).hypot(q[3] - y) < 1e-6);
+        let w = after.copper.tracks.iter().filter(|t| after.nets[t.net as usize].name == *net && after.layers[t.layer] == *layer).find(|t| t.path.iter().any(ends_there)).map(|t| t.width);
+        let w = w.unwrap_or_else(|| panic!("the stump of {} at {}, {} is the end of no track left", net, x, y));
+        assert!((d((*x, *y)) - reach - w / 2.0).abs() < 1e-6, "the stump of {} at {}, {}, {} mm wide", net, x, y, w);
     }
     // the nets it did not name keep every track
     let names: Vec<&str> = l.nets.iter().map(|n| n.as_str()).collect();
@@ -701,7 +705,8 @@ fn the_trim_breaks_a_tie_between_a_short_pieces_ends_as_kicad_does() {
 /// What the least lifts of a moved pad's own net where the pad stood (`lift_at` with the pad's shape):
 /// the track on the pad, by its middle line, on the pad's own layers. The via beside the pad stays,
 /// and the track under the pad on the other side of the board. A circle about the pad takes the via
-/// with the track, and through the board the track under the pad too.
+/// with the track, the track as far as its copper is in the circle, and through the board the track
+/// under the pad too.
 #[test]
 fn of_a_pads_own_net_the_track_on_the_pad_comes_up_and_the_via_beside_it_stays() {
     let copper = [seg((2.0, 5.0), (12.0, 5.0), "F.Cu"), via_at(2.5, 5.0), seg((1.7, 5.0), (2.5, 5.0), "B.Cu")];
@@ -724,11 +729,12 @@ fn of_a_pads_own_net_the_track_on_the_pad_comes_up_and_the_via_beside_it_stays()
     let after = read("shape.kicad_pcb", &l.text);
     assert!(close(&lines_on(&after, 0), &[[2.4, 5.0, 12.0, 5.0]]), "{:?}", lines_on(&after, 0));
     assert!(close(&lines_on(&after, 1), &under) && after.copper.vias.len() == 1);
-    // a circle about the pad, on the pad's layers: the via's copper is in it, and the via goes
+    // a circle about the pad, on the pad's layers: the via's copper is in it, and the via goes; the
+    // track is cut where its copper leaves the circle, 0.6 mm and half its 0.2 mm from the pad's middle
     let l = astar::io::scoot::lift_at(&rd, &sc, &[(at, 0.6, mask, None, None)], &[]).unwrap();
     assert_eq!((l.tracks, l.vias), (1, 1));
     let after = read("circle.kicad_pcb", &l.text);
-    assert!(close(&lines_on(&after, 0), &[[2.6, 5.0, 12.0, 5.0]]), "{:?}", lines_on(&after, 0));
+    assert!(close(&lines_on(&after, 0), &[[2.7, 5.0, 12.0, 5.0]]), "{:?}", lines_on(&after, 0));
     assert!(close(&lines_on(&after, 1), &under) && after.copper.vias.is_empty());
     // the circle through the board
     let l = astar::io::scoot::lift_at(&rd, &sc, &[(at, 0.6, u32::MAX, None, None)], &[]).unwrap();
@@ -1809,4 +1815,30 @@ fn what_stands_too_near_is_measured_as_the_check_measures_it() {
         assert_eq!(lines, want, "short by {} mm", short);
         std::fs::remove_dir_all(&dir).ok();
     }
+}
+
+/// A lift's reach is to copper. A track 0.6 mm wide whose middle line passes 0.7 mm from a place is
+/// in a reach of 0.65 mm by its edge, and is cut where its copper leaves the reach; a track 0.2 mm
+/// wide that passes 0.8 mm from a place is not in it.
+#[test]
+fn a_lift_reaches_a_track_by_its_copper() {
+    let parts = [("W1", 2.0, 5.0, "w"), ("W2", 18.0, 5.0, "w"), ("T1", 2.0, 8.0, "t"), ("T2", 18.0, 8.0, "t")];
+    let ways: [(&str, &[(f64, f64)]); 2] = [("w", &[(2.0, 5.0), (18.0, 5.0)]), ("t", &[(2.0, 8.0), (18.0, 8.0)])];
+    let (dir, board) = pads_drawn("by-copper", &parts, &ways);
+    let text = std::fs::read_to_string(&board).unwrap();
+    let wide = text.replacen("(end 18 5)\n\t\t(width 0.2)", "(end 18 5)\n\t\t(width 0.6)", 1);
+    assert_ne!(wide, text);
+    std::fs::write(&board, wide).unwrap();
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    let l = astar::io::scoot::lift_at(&rd, &sc, &[((10.0, 5.7), 0.65, u32::MAX, None, None), ((10.0, 8.8), 0.65, u32::MAX, None, None)], &[]).unwrap();
+    assert_eq!((l.tracks, l.vias, l.nets.clone()), (1, 0, vec!["w".to_string()]));
+    let out = dir.join("lifted.kicad_pcb");
+    std::fs::write(&out, &l.text).unwrap();
+    // (0.7 mm off the place, the middle line is the reach and half the track from it 0.6423 mm along)
+    let half = (0.95f64 * 0.95 - 0.7 * 0.7).sqrt();
+    let got = lines_on(&scene(out.to_str().unwrap()), 0);
+    let want = [[2.0, 5.0, 10.0 - half, 5.0], [2.0, 8.0, 18.0, 8.0], [10.0 + half, 5.0, 18.0, 5.0]];
+    assert!(got.len() == 3 && got.iter().zip(&want).all(|(a, b)| (0..4).all(|k| (a[k] - b[k]).abs() < 1e-4)), "{:?}", got);
+    std::fs::remove_dir_all(&dir).ok();
 }

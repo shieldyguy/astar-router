@@ -1504,8 +1504,11 @@ pub fn lift_window_sparing(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: 
 
 /// A place a lift reaches round, the layers it reaches on (a bit a layer, the top the first: a track
 /// on another layer stays, and a via whose span holds none of them), and a net whose copper it leaves
-/// there (a pad's own). With a shape (a pad as it stood) the reach is from that shape in place of the
-/// point, and only track comes up: what stood on the pad, by its middle line. A via there stays.
+/// there (a pad's own). The reach is to copper: a via comes up where its own copper is within it, and
+/// a piece of track where its edge is, its middle line within the reach and half its own width; what
+/// is left of the piece has no copper nearer. With a shape (a pad as it stood) the reach is from that
+/// shape in place of the point, and only track comes up: what stood on the pad, by its middle line.
+/// A via there stays.
 pub type Window = (Pt, f64, u32, Option<String>, Option<Shape>);
 
 /// Where along a-b (0 to 1) the line is no further than `r` from a shape: looked for by steps much
@@ -1604,7 +1607,7 @@ fn lift(rd: &Read, sc: &Scene, windows: &[Window], spare: &[String], only: Optio
         let layer = sc.layers[pc.layer].clone();
         if pc.mid.is_some() {
             let pts = line(pc);
-            if windows.iter().any(|(c, r, m, own, shape)| m >> pc.layer & 1 == 1 && own.as_deref() != Some(pc.net.as_str()) && shape.as_ref().map_or_else(|| dist_line(*c, &pts) < *r, |s| pts.windows(2).any(|q| s.dist_seg(q[0], q[1]) <= *r))) {
+            if windows.iter().any(|(c, r, m, own, shape)| m >> pc.layer & 1 == 1 && own.as_deref() != Some(pc.net.as_str()) && shape.as_ref().map_or_else(|| dist_line(*c, &pts) < *r + pc.w / 2.0, |s| pts.windows(2).any(|q| s.dist_seg(q[0], q[1]) <= *r))) {
                 all.push(Bit { src: pi, a: pc.a, b: pc.b, mid: pc.mid, fate: Fate::Lift, via: None });
                 out.tracks += 1;
                 if !out.nets.contains(&pc.net) {
@@ -1625,7 +1628,8 @@ fn lift(rd: &Read, sc: &Scene, windows: &[Window], spare: &[String], only: Optio
                 inside.extend(in_shape(pc.a, pc.b, s, *r));
                 continue;
             }
-            // |a + t (b - a) - c| = r
+            // |a + t (b - a) - c| = r, the reach and half the piece's own width
+            let r = r + pc.w / 2.0;
             let (fx, fy) = (pc.a.0 - c.0, pc.a.1 - c.1);
             let (qa, qb, qc) = (len * len, 2.0 * (fx * dx + fy * dy), fx * fx + fy * fy - r * r);
             let disc = qb * qb - 4.0 * qa * qc;

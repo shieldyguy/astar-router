@@ -132,12 +132,12 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   cannot be laid the board is routed as KiCad reads it, and the move says the pad is joined by the
   rim alone. Of
   any other net: its copper in a circle about the pad's middle, the pad's half diagonal and the
-  board's clearance in radius, a track by its middle line and a via by its copper (for the nets that
-  can be laid again whole the circle is wider by half their widest track), on the pad's own layers (a
+  board's clearance in radius, a track and a via each by its own copper (a track is cut where its
+  edge leaves the circle, its middle line half its own width further out), on the pad's own layers (a
   track on the far side of the board from a pad on one side stays). A track that stays past the
-  circle can still be nearer the pad than its clearance, a wide one of a net whose copper is fixed or
-  one of a class that asks more than the board's clearance: it is not lifted, the move says the pad
-  stands too near it, and nothing is written. What a cut leaves on no pad comes
+  circle can still be nearer the pad than its clearance, one of a class that asks more than the
+  board's clearance: it is not lifted, the move says the pad stands too near it, and nothing is
+  written. What a cut leaves on no pad comes
   up with it. Every net then stands as it lies, its copper its own job's (`route/warm.rs`), and each
   net cut is joined again by its job from what stands of it: the standing ends are the ends of what
   is laid, so the net keeps its order. A net that stands gives way only where a net is laid through
@@ -332,7 +332,7 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
 
   The board is routed as `astar route` routes it. Round each pad still open, the copper within 2 mm is
   lifted, any net's, old or new, and those nets are routed again together with the pad's; a pad still
-  open gets 1 mm more, to `--reach` (3). Tracks are cut where they leave the reach, the tails the new
+  open gets 1 mm more, to `--reach` (3). Tracks are cut where their copper leaves the reach, the tails the new
   copper did not come back to are taken off, and the rest of the board is not touched. `--pin` frees
   the pads named on the board as it is, with no route first. `--move` moves the part first, where
   `astar scoot --part` would refuse for want of room, and frees its pads where they were and where they
