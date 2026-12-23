@@ -185,6 +185,13 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   move that closes with whole nets closes. `tests/moves.py BOARD MOVES.txt OUTDIR` runs a set of
   moves on one routed board (`tests/moves/4x4.txt`), one line a move, and reads each board written
   back by a move by nothing: run it after a change to the move's engine.
+  `tests/corpus_moves.py OUTDIR` moves parts on every corpus board, routed as the gate routes it: the
+  move by nothing, then a part of two pads, one of more, one on the other side and one with a
+  through-hole pad, picked by the board's order, each by 0.3 mm and the first also turned a quarter;
+  the routed board is routed again too. Each board written is read back by a move by nothing and
+  judged by KiCad's DRC against the routed board. It exits 1 for a fault of the move (a panic, an
+  exit that is no answer, a board written that is not whole or has an error KiCad did not find
+  before); a place astar refuses and a courtyard it names are the step's own.
   A pair laid again is laid first, as in a route from nothing: what stands in its line is lifted at
   once and routed again round it. With `--laid-first` so are the nets the move is for (the moved pads' own, and those
   that go the long way with a moved pad on their straight way): each is searched through standing copper at no price, and what
