@@ -1973,6 +1973,55 @@ fn a_moved_parts_bare_hole_is_kept_off_copper_that_stays() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A board with T1, a custom pad of net a whose copper reaches 2.6 mm to the right of its place, at 5,6
+/// with A2 below it on a track, and net x's track through `x` (X1 and X2 its pads at its two ends).
+fn hung_pad(name: &str, x: &[(f64, f64)]) -> (PathBuf, String) {
+    let (first, last) = (x[0], x[x.len() - 1]);
+    let (dir, board) = pads_drawn(name, &[("A2", 5.0, 10.0, "a"), ("X1", first.0, first.1, "x"), ("X2", last.0, last.1, "x")], &[("a", &[(5.0, 6.0), (5.0, 10.0)]), ("x", x)]);
+    let mut text = std::fs::read_to_string(&board).unwrap();
+    text.truncate(text.len() - 2);
+    text += "\t(footprint \"t:hung\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"00000000-0000-4000-8000-000000005000\")\n\t\t(at 5 6)\n\t\t(property \"Reference\" \"T1\"\n\t\t\t(at 0 -1 0)\n\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"00000000-0000-4000-8000-000000005001\")\n\t\t)\n\t\t(pad \"1\" smd custom\n\t\t\t(at 0 0)\n\t\t\t(size 0.4 0.4)\n\t\t\t(layers \"F.Cu\")\n\t\t\t(net \"a\")\n\t\t\t(options\n\t\t\t\t(clearance outline)\n\t\t\t\t(anchor rect)\n\t\t\t)\n\t\t\t(primitives\n\t\t\t\t(gr_poly\n\t\t\t\t\t(pts\n\t\t\t\t\t\t(xy -0.2 -0.2) (xy 2.6 -0.2) (xy 2.6 0.2) (xy -0.2 0.2)\n\t\t\t\t\t)\n\t\t\t\t\t(width 0)\n\t\t\t\t\t(fill yes)\n\t\t\t\t)\n\t\t\t)\n\t\t\t(uuid \"00000000-0000-4000-8000-000000005002\")\n\t\t)\n\t)\n)\n";
+    std::fs::write(&board, text).unwrap();
+    (dir, board)
+}
+
+/// The least gap between a pad's copper and a track of the front through `pts`, 0.2 mm wide.
+fn gap_to(sc: &Scene, pad_name: &str, pts: &[(f64, f64)]) -> f64 {
+    let p = sc.pads.iter().find(|p| format!("{}.{}", p.ref_, p.num) == pad_name).unwrap();
+    pts.windows(2).map(|w| p.shape.dist_seg(w[0], w[1]) - 0.1).fold(f64::INFINITY, f64::min)
+}
+
+/// A pad whose copper is not centred on its place is reached by the lift at its far end: T1.1 moved up
+/// 3 mm stands with its far end 0.1 mm from x's track, which is 2.6 mm from the pad's place, past half
+/// the pad's box's diagonal and the clearance. The track comes up and the move closes clean.
+#[test]
+fn a_track_too_near_the_far_end_of_a_pad_hung_off_its_place_comes_up() {
+    let x = [(10.0, 1.0), (7.8, 1.0), (7.8, 4.5), (10.0, 4.5)];
+    let (dir, board) = hung_pad("hung", &x);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "T1", "--by", "0,-3"]);
+    assert_eq!(code, Some(0), "{}", said);
+    let sc = scene(&out);
+    assert!(gap_to(&sc, "T1.1", &x) < 0.2, "x's track as it was would stand too near: {}", gap_to(&sc, "T1.1", &x));
+    assert_eq!(astar::io::scoot::pads_stand(&sc, "T1"), Vec::<String>::new());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The same pad set down turned 30 degrees, its far end 0.1 mm from x's track: it comes up and the
+/// move closes clean.
+#[test]
+fn a_track_too_near_a_hung_pad_turned_by_an_odd_angle_comes_up() {
+    let x = [(10.0, 0.5), (7.552, 0.5), (7.552, 5.0), (10.0, 5.0)];
+    let (dir, board) = hung_pad("hung-turned", &x);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "T1", "--to", "5,3,30"]);
+    assert_eq!(code, Some(0), "{}", said);
+    let sc = scene(&out);
+    assert!(gap_to(&sc, "T1.1", &x) < 0.2, "x's track as it was would stand too near: {}", gap_to(&sc, "T1.1", &x));
+    assert_eq!(astar::io::scoot::pads_stand(&sc, "T1"), Vec::<String>::new());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A lift's reach is to copper. A track 0.6 mm wide whose middle line passes 0.7 mm from a place is
 /// in a reach of 0.65 mm by its edge, and is cut where its copper leaves the reach; a track 0.2 mm
 /// wide that passes 0.8 mm from a place is not in it.
