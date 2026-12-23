@@ -1364,7 +1364,8 @@ pub enum Shift {
 
 /// Where a footprint's place and angle stand in the board's text: `(at x y deg)`, or the house
 /// format's `(transform (translate x y) (rotate deg) (scale sx sy))`, its place and its angle each
-/// in a list of its own (`foot.rs` reads both).
+/// in a list of its own (`foot.rs` reads both). KiCad writes all three lists always, `(rotate 0)` for
+/// a part that is not turned; a transform that has no rotate list is one KiCad did not write.
 enum Seat {
     At(Id),
     Transform { place: Id, angle: Option<Id> },
@@ -1432,8 +1433,12 @@ pub fn move_parts(rd: &Read, sc: &Scene, names: &[String], how: &Shift) -> Resul
                     edits.replace(d, list, format!("(rotate {})", num(a)));
                 }
             }
+            // (no angle stood there: a part that turns gains the list where KiCad writes it, after the
+            // place, set off from it as the place is from what stands before it)
             Seat::Transform { place, angle: None } => {
-                edits.replace(d, place, if turn == 0.0 { format!("(translate {} {})", num(to.0), num(to.1)) } else { format!("(translate {} {}) (rotate {})", num(to.0), num(to.1), num(a)) });
+                let before = &d.text()[..d.span(place).0];
+                let gap = &before[before.trim_end().len()..];
+                edits.replace(d, place, if turn == 0.0 { format!("(translate {} {})", num(to.0), num(to.1)) } else { format!("(translate {} {}){}(rotate {})", num(to.0), num(to.1), gap, num(a)) });
             }
         }
         if turn != 0.0 {
