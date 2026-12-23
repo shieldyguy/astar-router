@@ -37,7 +37,10 @@ impl Router {
         self.settled = true;
         for j in 0..self.jobs.len() {
             let net = self.jobs[j].net;
-            if self.jobs[j].stood || !self.wide(net) || !self.jobs[j].tracks.iter().any(|t| t.width < self.sc.nets[net as usize].width - 1e-9) {
+            // (a pair's own run is no stub: it keeps the pair's width, and its gap with it)
+            let run = self.jobs[j].trunk.as_ref().map(|t| (t.track.layer, t.track.pts.clone()));
+            let own = |t: &super::Track| run.as_ref().map_or(false, |r| r.0 == t.layer && r.1 == t.pts);
+            if self.jobs[j].stood || !self.wide(net) || !self.jobs[j].tracks.iter().any(|t| !own(t) && t.width < self.sc.nets[net as usize].width - 1e-9) {
                 continue;
             }
             let mut tracks = std::mem::take(&mut self.jobs[j].tracks);
@@ -45,7 +48,7 @@ impl Router {
             self.f.set_locked(&objs, false);
             self.f.remove_objs(&objs);
             self.jobs[j].objs = vias;
-            for t in tracks.iter_mut() {
+            for t in tracks.iter_mut().filter(|t| !own(t)) {
                 self.widen(net, t);
             }
             self.stand(j, &tracks);

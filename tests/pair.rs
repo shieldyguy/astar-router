@@ -106,3 +106,28 @@ fn a_pair_whose_nets_share_one_part_runs_from_its_pins_to_the_two_pads_its_legs_
     let p = plan(&j, &Cfg::default());
     assert!(said(&p).starts_with("laid as a pair on F.Cu") && said(&p).contains("to the pads of C1 and C2"), "{}", said(&p));
 }
+
+/// A pair's run keeps the pair's width where its nets' own track is wider. DP and DM are 0.3 mm
+/// nets, the pair 0.2 mm wide and 0.2 mm apart: the run is no stub to be drawn as wide as there is
+/// room for, and its two tracks are laid at the pair's width with the pair's gap between them.
+#[test]
+fn a_pairs_run_keeps_the_pairs_width_where_its_nets_track_is_wider() {
+    let text = std::fs::read_to_string(format!("{}/tests/scenes/pair.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let wide = text.replace("\"role\": \"signal\"", "\"role\": \"signal\", \"width\": 0.3");
+    assert!(wide != text);
+    let p = plan(&astar::json::parse(&wide).unwrap(), &Cfg::default());
+    assert!(said(&p).starts_with("laid as a pair on F.Cu"), "{}", said(&p));
+    let run = |net: &str| -> (f64, Vec<f64>) {
+        let n = p.get("nets").arr().iter().find(|n| n.get("name").s() == Some(net)).unwrap();
+        n.get("tracks")
+            .arr()
+            .iter()
+            .flat_map(|t| t.get("path").arr().iter().filter(|s| !s.get("line").arr().is_empty()).map(|s| (t.get("width").f_or(0.0), s.get("line").nums())).collect::<Vec<_>>())
+            .max_by(|a, b| (a.1[2] - a.1[0]).abs().total_cmp(&(b.1[2] - b.1[0]).abs()))
+            .unwrap()
+    };
+    let (a, b) = (run("DP"), run("DM"));
+    assert!((a.1[2] - a.1[0]).abs() > 15.0 && (b.1[2] - b.1[0]).abs() > 15.0, "{:?} {:?}", a, b);
+    assert_eq!((a.0, b.0), (0.2, 0.2), "the run's two tracks are the pair's width");
+    assert!(((b.1[1] - a.1[1]) - 0.4).abs() < 1e-6, "DM runs 0.4 mm below DP: {:?} {:?}", a, b);
+}
