@@ -121,7 +121,11 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   and the track the pad now stands on or touches, as far as the clearance from the pad: left, it would
   join the pad off its middle or by its rim, and the pad's way is laid from its middle. A via of its
   own net beside the pad, where it stood or where it stands, is not in its way: it stays, and the
-  pad is joined to the net's copper as that lies. Of
+  pad is joined to the net's copper as that lies. A pad set down on the rim of such a via (the via's
+  copper on the pad, its middle off it) is joined to it by a track from the pad's middle: KiCad
+  reads the overlap as a joint, the route does not (`Scene::rim`, `route/old.rs`). Where that track
+  cannot be laid the board is routed as KiCad reads it, and the move says the pad is joined by the
+  rim alone. Of
   any other net: what the pad now stands on or nearer than the clearance, on the pad's own layers (a
   track on the far side of the board from a pad on one side stays). What a cut leaves on no pad comes
   up with it. Every net then stands as it lies, its copper its own job's (`route/warm.rs`), and each

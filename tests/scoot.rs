@@ -636,11 +636,41 @@ fn a_moved_pads_track_is_laid_again_from_the_pads_middle() {
     }
 }
 
-/// A via stays where a moved pad comes to stand on its rim: the pad's track to it comes up, the board
-/// reads joined through the via's copper on the pad, nothing is laid, and the move says so.
+/// A via stays where a moved pad comes to stand on its rim, by an edge (0.3 mm aside) or by a corner
+/// (0.45 mm aside and down): the pad's old track to it comes up, and the overlap of the two is no
+/// joint to the route (`Scene::rim`), so the pad's own job lays one track from the pad's middle to the
+/// via's.
+#[test]
+fn a_pad_set_down_on_the_rim_of_its_nets_via_is_joined_to_it_by_a_track() {
+    let copper = [seg((2.0, 5.0), (2.9, 5.0), "F.Cu"), via_at(2.9, 5.0), seg((2.9, 5.0), (11.0, 5.0), "B.Cu"), via_at(11.0, 5.0), seg((11.0, 5.0), (12.0, 5.0), "F.Cu")];
+    for (name, by) in [("rimedge", "0.3,0"), ("rimcorner", "0.45,0.45")] {
+        let (dir, board) = drawn(name, &copper);
+        let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+        let (code, said) = astar(&["move", &board, "-o", &out, "--part", "R1", "--by", by]);
+        assert_eq!(code, Some(0), "{}", said);
+        assert!(!said.contains("stands on the rim") && !said.contains("is joined by"), "{}", said);
+        let after = scene(&out);
+        let mid = pad(&after, "R1.1");
+        // (the via's copper lies on the pad and its middle does not)
+        let p = after.pads.iter().find(|p| p.ref_ == "R1").unwrap();
+        assert!(p.shape.dist(2.9, 5.0) > 0.0 && p.shape.dist(2.9, 5.0) < 0.3, "by {}: {}", by, p.shape.dist(2.9, 5.0));
+        assert_eq!(lines_on(&after, 0), vec![[mid.0, mid.1, 2.9, 5.0], [11.0, 5.0, 12.0, 5.0]], "by {}\n{}", by, said);
+        assert_eq!(lines_on(&after, 1), vec![[2.9, 5.0, 11.0, 5.0]], "by {}", by);
+        assert_eq!(after.copper.vias.len(), 2);
+        let (code, said) = astar(&["route", &out, "-o", dir.join("again.kicad_pcb").to_str().unwrap()]);
+        assert_eq!(code, Some(0), "{}", said);
+        assert!(said.contains("1 of 1 nets joined, 0.0 mm, 0 vias"), "{}", said);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// Where that track cannot be laid (a rule area over the place lets no track and no via in), the board
+/// is routed as KiCad reads it: the pad is joined by the via's copper on it, nothing is laid, and the
+/// move says so.
 #[test]
 fn a_move_says_a_pad_left_standing_on_the_rim_of_its_nets_via() {
-    let copper = [seg((2.0, 5.0), (2.9, 5.0), "F.Cu"), via_at(2.9, 5.0), seg((2.9, 5.0), (11.0, 5.0), "B.Cu"), via_at(11.0, 5.0), seg((11.0, 5.0), (12.0, 5.0), "F.Cu")];
+    let area = "\t(zone\n\t\t(net 0)\n\t\t(net_name \"\")\n\t\t(layers \"F.Cu\" \"B.Cu\")\n\t\t(uuid \"UUID\")\n\t\t(name \"K\")\n\t\t(hatch edge 0.5)\n\t\t(connect_pads\n\t\t\t(clearance 0)\n\t\t)\n\t\t(min_thickness 0.25)\n\t\t(keepout\n\t\t\t(tracks not_allowed)\n\t\t\t(vias not_allowed)\n\t\t\t(pads allowed)\n\t\t\t(copperpour allowed)\n\t\t\t(footprints allowed)\n\t\t)\n\t\t(fill\n\t\t\t(thermal_gap 0.5)\n\t\t\t(thermal_bridge_width 0.5)\n\t\t)\n\t\t(polygon\n\t\t\t(pts\n\t\t\t\t(xy 1.5 4) (xy 3.5 4) (xy 3.5 6) (xy 1.5 6)\n\t\t\t)\n\t\t)\n\t)\n".to_string();
+    let copper = [seg((2.0, 5.0), (2.9, 5.0), "F.Cu"), via_at(2.9, 5.0), seg((2.9, 5.0), (11.0, 5.0), "B.Cu"), via_at(11.0, 5.0), seg((11.0, 5.0), (12.0, 5.0), "F.Cu"), area];
     let (dir, board) = drawn("rim", &copper);
     let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
     let (code, said) = astar(&["move", &board, "-o", &out, "--part", "R1", "--by", "0.3,0"]);
@@ -649,9 +679,6 @@ fn a_move_says_a_pad_left_standing_on_the_rim_of_its_nets_via() {
     let after = scene(&out);
     assert_eq!(lines_on(&after, 0), vec![[11.0, 5.0, 12.0, 5.0]]);
     assert_eq!(after.copper.vias.len(), 2);
-    let (code, said) = astar(&["route", &out, "-o", dir.join("again.kicad_pcb").to_str().unwrap()]);
-    assert_eq!(code, Some(0), "{}", said);
-    assert!(said.contains("1 of 1 nets joined, 0.0 mm, 0 vias"), "{}", said);
     std::fs::remove_dir_all(&dir).ok();
 }
 

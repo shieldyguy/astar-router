@@ -341,6 +341,10 @@ pub struct Scene {
     /// through it, and what is left standing is joined again by the net's own job (`route::tear`). Such
     /// a net's copper need not join its pads as it is given: what it does not join, the job does.
     pub tear: bool,
+    /// Pads a move set down on the rim of copper of their own net: a via's edge, or a track's, lies on
+    /// the pad and no track's middle line or via's middle comes onto it. KiCad reads the two as joined;
+    /// here the overlap is no joint (`route::old`), and the pad's job lays its way from the pad's middle.
+    pub rim: Vec<usize>,
 }
 
 /// A pour drawn the house way (`Scene::draw_pour`): what it keeps from other nets, its least width,

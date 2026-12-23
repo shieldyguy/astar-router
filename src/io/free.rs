@@ -187,6 +187,33 @@ fn whole_again(sc: &Scene, cfg: &Cfg) -> Vec<bool> {
         .collect()
 }
 
+/// What joins a pad to copper of its own net by the rim alone, on the pad's own layers: a via whose
+/// copper lies on the pad with its middle off it (where it stands), or else a track whose copper lies
+/// on the pad with its middle line off it (its width, and how far off). `None` where a track's middle
+/// line comes onto the pad or a via's middle is in it, and where nothing of the net touches the pad.
+enum Rim {
+    Via(f64, f64),
+    Track(f64, f64),
+}
+
+fn rim_of(sc: &Scene, p: usize) -> Option<Rim> {
+    let pad = &sc.pads[p];
+    if pad.net == 0 {
+        return None;
+    }
+    let (nl, on) = (sc.layers.len(), super::scoot::pad_mask(sc, p));
+    let reach = |t: &crate::scene::OldTrack| track_lines(t).iter().map(|s| pad.shape.dist_seg(s.0, s.1)).fold(f64::MAX, f64::min);
+    let tracks: Vec<&crate::scene::OldTrack> = sc.copper.tracks.iter().filter(|t| t.net == pad.net && !t.drawn && on >> t.layer & 1 == 1).collect();
+    let vias: Vec<&crate::scene::OldVia> = sc.copper.vias.iter().filter(|v| v.net == pad.net && (v.span.map_or(0, |s| s.0)..=v.span.map_or(nl - 1, |s| s.1)).any(|l| on >> l & 1 == 1)).collect();
+    if tracks.iter().any(|t| reach(t) <= 0.0) || vias.iter().any(|v| pad.shape.dist(v.x, v.y) <= 0.0) {
+        return None;
+    }
+    if let Some(v) = vias.iter().find(|v| pad.shape.dist(v.x, v.y) <= v.size / 2.0 - crate::check::TOUCH) {
+        return Some(Rim::Via(v.x, v.y));
+    }
+    tracks.iter().find(|t| reach(t) <= t.width / 2.0 - crate::check::TOUCH).map(|t| Rim::Track(t.width, reach(t)))
+}
+
 /// The copper that differs between two reads of a board (lifted or laid), a box (x0, y0, x1, y1) each
 /// piece of track and each via: the bounds of its points.
 fn changed(a: &Scene, b: &Scene) -> Vec<(f64, f64, f64, f64)> {
@@ -836,12 +863,20 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         lost: usize,
         refill: bool,
         what: String,
+        /// the pads the route left open
+        open: Vec<usize>,
     }
-    let attempt = |seeded: &[u16]| -> Result<Try, i32> {
+    // A pad set down on the rim of copper of its own net (`rim_of`, on the board as it stands before the
+    // route): to the route the overlap is no joint (`Scene::rim`), and the pad's job lays its way from
+    // the pad's middle. Where the board does not close so, it is routed as KiCad reads it, the pad
+    // joined by the overlap, and the move says so.
+    let rim_pads: Vec<usize> = (0..went.len()).filter_map(|k| moved_pad(&stand, k)).filter(|&p| rim_of(&stand, p).is_some()).collect();
+    let attempt = |seeded: &[u16], rim: bool| -> Result<Try, i32> {
     let (rd, sc) = (&rd_cut, &sc_cut);
     let mut lines: Vec<String> = Vec::new();
     let mut warm_sc = warm_sc.clone();
     warm_sc.seeded = seeded.to_vec();
+    warm_sc.rim = if rim { rim_pads.clone() } else { Vec::new() };
     let routed = match crate::route(warm_sc, &patch) {
         Ok(r) => r,
         Err(e) => return Err(fail(&format!("move: the board as lifted: {}", e))),
@@ -887,7 +922,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     let plan = routed.plan();
     // (the least that leaves a pad open is not written, and more is lifted: nothing more is asked of it)
     if least && !open.is_empty() && with_more {
-        return Ok(Try { ok: false, code: exit::OPEN, lines, text: String::new(), plan, mm: 0.0, lost: 0, refill: false, what: format!("{} moved; {} pad(s) open: {} is not written", names, open.len(), run.out) });
+        return Ok(Try { ok: false, code: exit::OPEN, lines, text: String::new(), plan, mm: 0.0, lost: 0, refill: false, what: format!("{} moved; {} pad(s) open: {} is not written", names, open.len(), run.out), open });
     }
     // the board the new copper is written on: the copper of the nets laid again taken off it
     // (read again only where something was taken off it)
@@ -972,7 +1007,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
             lines.push(format!("astar: move: {} at {:.2},{:.2} is left open", pad_name(&sc, p), sc.pads[p].x, sc.pads[p].y));
         }
         let what = format!("{}; {} pad(s) open{}: {} is not written", what, open.len(), if near.is_empty() { "" } else { ", and what moved stands too near what stayed" }, run.out);
-        return Ok(Try { ok: false, code: if faults > 0 { exit::FAULT } else { exit::OPEN }, lines, text: String::new(), plan, mm: 0.0, lost: 0, refill: false, what });
+        return Ok(Try { ok: false, code: if faults > 0 { exit::FAULT } else { exit::OPEN }, lines, text: String::new(), plan, mm: 0.0, lost: 0, refill: false, what, open });
     }
     // each net laid again, as it was and as it is: the caller's evidence of what the move did
     let has = pair_tracks(&plan);
@@ -1009,32 +1044,33 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         let pad = x.way.iter().filter_map(|b| b.pad.as_deref()).find(|p| is_moved(p)).unwrap_or("");
         lines.push(format!("astar: move: {} went round {} where it stood, {:.1} mm for {:.1} mm straight: astar move --again {} on that board lays the net again", x.net, pad, copper_of(&sc_in, &x.net).0, x.straight, x.net));
     }
-    // (a moved pad that copper of its own net only overlaps: no track comes onto it by its middle line
-    // and no via is in it. A via stays where a pad comes to stand on its rim, and the board reads joined)
+    // (a moved pad that copper of its own net only overlaps, `rim_of`: its job found no way from its
+    // middle, the board was routed as KiCad reads it, and the pad is joined by the overlap alone)
     for (k, (name, _, _)) in went.iter().enumerate() {
-        let Some(p) = moved_pad(&sc3, k).filter(|&p| sc3.pads[p].net != 0) else { continue };
-        let pad = &sc3.pads[p];
-        let (nl, on) = (sc3.layers.len(), super::scoot::pad_mask(&sc3, p));
-        let reach = |t: &crate::scene::OldTrack| track_lines(t).iter().map(|s| pad.shape.dist_seg(s.0, s.1)).fold(f64::MAX, f64::min);
-        let tracks: Vec<&crate::scene::OldTrack> = sc3.copper.tracks.iter().filter(|t| t.net == pad.net && !t.drawn && on >> t.layer & 1 == 1).collect();
-        let vias: Vec<&crate::scene::OldVia> = sc3.copper.vias.iter().filter(|v| v.net == pad.net && (v.span.map_or(0, |s| s.0)..=v.span.map_or(nl - 1, |s| s.1)).any(|l| on >> l & 1 == 1)).collect();
-        if tracks.iter().any(|t| reach(t) <= 0.0) || vias.iter().any(|v| pad.shape.dist(v.x, v.y) <= 0.0) {
-            continue;
-        }
-        let net = &sc3.nets[pad.net as usize].name;
-        if let Some(v) = vias.iter().find(|v| pad.shape.dist(v.x, v.y) <= v.size / 2.0 - crate::check::TOUCH) {
-            lines.push(format!("astar: move: {} stands on the rim of a via of its net ({}, the via at {:.2},{:.2}) and is joined by that alone: no track comes onto the pad", name, net, v.x, v.y));
-        } else if let Some(t) = tracks.iter().find(|t| reach(t) <= t.width / 2.0 - crate::check::TOUCH) {
-            lines.push(format!("astar: move: {} is joined by a track of its net that only touches it ({}, {:.3} mm wide, its middle line {:.3} mm off the pad): no track comes onto the pad", name, net, t.width, reach(t)));
+        let Some(p) = moved_pad(&sc3, k) else { continue };
+        let net = &sc3.nets[sc3.pads[p].net as usize].name;
+        match rim_of(&sc3, p) {
+            Some(Rim::Via(x, y)) => lines.push(format!("astar: move: {} stands on the rim of a via of its net ({}, the via at {:.2},{:.2}) and is joined by that alone: no track comes onto the pad", name, net, x, y)),
+            Some(Rim::Track(width, off)) => lines.push(format!("astar: move: {} is joined by a track of its net that only touches it ({}, {:.3} mm wide, its middle line {:.3} mm off the pad): no track comes onto the pad", name, net, width, off)),
+            None => {}
         }
     }
     // (a stated pair of a moved pad left worse than it came: through vias, or with another net between)
     lines.extend(pair_lines(&sc_in, &sc3, cfg, &|p: &str| is_moved(p)));
     lines.extend(routed.lines(true).iter().filter(|l| l.starts_with("astar: pair:")).cloned());
     let refill = sc.copper.zones.iter().any(|z| z.net != 0 && z.outline.len() >= 3);
-    Ok(Try { ok: true, code: exit::WHOLE, lines, text, plan, mm: whole(&sc3), lost: lost_pairs, refill, what })
+    Ok(Try { ok: true, code: exit::WHOLE, lines, text, plan, mm: whole(&sc3), lost: lost_pairs, refill, what, open: Vec::new() })
     };
     let good = |t: &Try| t.ok && t.lost == 0;
+    // (the board is routed again as KiCad reads it only where a pad on a rim is what was left open)
+    let attempt = |seeded: &[u16]| -> Result<Try, i32> {
+        let t = attempt(seeded, true)?;
+        if t.ok || !t.open.iter().any(|p| rim_pads.contains(p)) {
+            return Ok(t);
+        }
+        let plain = attempt(seeded, false)?;
+        Ok(if plain.ok { plain } else { t })
+    };
     let mut kept = match attempt(&seeds) {
         Ok(t) => t,
         Err(c) => return c,

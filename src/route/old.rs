@@ -10,6 +10,10 @@
 //! that touch are an island too. What a footprint draws in copper round a pad (a tab, an antenna) is not
 //! old copper in this sense: KiCad gives it no net and joins nothing through it, so a track of the pad's
 //! net that ends on it is not joined, and the track goes on to the pad.
+//!
+//! One pad is read more strictly: a pad a move set down on the rim of copper of its own net
+//! (`Scene::rim`). That copper was not laid to the pad, and it joins the pad only where its middle comes
+//! onto it. The pad then stands alone, and its own job lays its way from its middle.
 
 use super::{Node, Router};
 use crate::field::sdist;
@@ -85,6 +89,10 @@ impl Piece {
     }
     fn on(&self, pad: &Shape) -> bool {
         pad.dist_seg(self.a, self.b) <= if self.arc { 0.0 } else { self.r } - TOUCH
+    }
+    /// Does its middle come onto the pad: a track's middle line, a via's middle?
+    fn line_on(&self, pad: &Shape) -> bool {
+        pad.dist_seg(self.a, self.b) <= 0.0
     }
 }
 
@@ -194,7 +202,9 @@ impl Router {
                 if pmask & q.lmask == 0 || bi.0 > pb.2 || pb.0 > bi.2 || bi.1 > pb.3 || pb.1 > bi.3 {
                     continue;
                 }
-                if q.on(&pad.shape) {
+                // (a pad a move set down on the rim of its net's copper, `Scene::rim`: the overlap is
+                // no joint, and the pad's job lays its way)
+                if if sc.rim.contains(&p) { q.line_on(&pad.shape) } else { q.on(&pad.shape) } {
                     join(&mut up, i, n + pi);
                 }
             }

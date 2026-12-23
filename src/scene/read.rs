@@ -225,6 +225,7 @@ impl Scene {
             seeded: Vec::new(),
             again: Vec::new(),
             tear: false,
+            rim: Vec::new(),
         })
     }
 }
