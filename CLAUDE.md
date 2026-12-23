@@ -111,7 +111,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
 
   Several parts are one move. `--to` puts the first part at X,Y (at ROT degrees, KiCad's angle) and the
   others keep their places against it; `--by` slides them and `--turn` turns them together about
-  `--about` (the middle of their places). A via in a pad goes with its pad, and a moved pad's own way
+  `--about` (the middle of their places). A part's place is read from `(at X Y DEG)` or from the
+  house KiCad's `(transform (translate X Y) (rotate DEG) (scale SX SY))` and written back in the form
+  it came in; a rule area the part carries goes with it in either (under `transform` its points are
+  the footprint's own and are not written again). A via in a pad goes with its pad, and a moved pad's own way
   down to its net's plane or pour (a track and a via beside the pad, below) comes up whole, via and
   all, and is laid again where the pad now is.
   What comes up is the least that closes, of three lifts, and the move says where it needed more.
