@@ -1842,3 +1842,284 @@ fn a_lift_reaches_a_track_by_its_copper() {
     assert!(got.len() == 3 && got.iter().zip(&want).all(|(a, b)| (0..4).all(|k| (a[k] - b[k]).abs() < 1e-4)), "{:?}", got);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A part of two pads 1.5 mm apart, each 0.6 mm square, at its place and angle on one side of the
+/// board, a net each (`n`: where its ids begin). KiCad writes a footprint's children with the
+/// footprint's angle in theirs, and a part on the back as one on the front but for its layers.
+fn two_pads(r: &str, at: (f64, f64, f64), back: bool, nets: (&str, &str), n: usize) -> String {
+    let id = |n: usize| format!("00000000-0000-4000-8000-{:012}", n);
+    let side = if back { "B" } else { "F" };
+    let place = if at.2 == 0.0 { format!("{} {}", at.0, at.1) } else { format!("{} {} {}", at.0, at.1, at.2) };
+    let pin = |num: usize, x: f64, net: &str, n: usize| format!("\t\t(pad \"{}\" smd rect\n\t\t\t(at {} 0 {})\n\t\t\t(size 0.6 0.6)\n\t\t\t(layers \"{}.Cu\")\n\t\t\t(net \"{}\")\n\t\t\t(uuid \"{}\")\n\t\t)\n", num, x, at.2, side, net, id(n));
+    format!(
+        "\t(footprint \"t:two\"\n\t\t(layer \"{}.Cu\")\n\t\t(uuid \"{}\")\n\t\t(at {})\n\t\t(property \"Reference\" \"{}\"\n\t\t\t(at 0 -1 {})\n\t\t\t(layer \"{}.SilkS\")\n\t\t\t(uuid \"{}\")\n\t\t)\n{}{}\t)\n",
+        side,
+        id(n),
+        place,
+        r,
+        at.2,
+        side,
+        id(n + 1),
+        pin(1, 0.0, nets.0, n + 2),
+        pin(2, 1.5, nets.1, n + 3)
+    )
+}
+
+/// A rule area for a footprint to carry: no track and no via inside these points.
+fn keep_out(pts: &str) -> String {
+    format!("\t\t(zone\n\t\t\t(net 0)\n\t\t\t(net_name \"\")\n\t\t\t(layers \"F.Cu\" \"B.Cu\")\n\t\t\t(uuid \"00000000-0000-4000-8000-000000000700\")\n\t\t\t(name \"K\")\n\t\t\t(hatch edge 0.5)\n\t\t\t(connect_pads\n\t\t\t\t(clearance 0)\n\t\t\t)\n\t\t\t(min_thickness 0.25)\n\t\t\t(keepout\n\t\t\t\t(tracks not_allowed)\n\t\t\t\t(vias not_allowed)\n\t\t\t\t(pads allowed)\n\t\t\t\t(copperpour allowed)\n\t\t\t\t(footprints allowed)\n\t\t\t)\n\t\t\t(fill\n\t\t\t\t(thermal_gap 0.5)\n\t\t\t\t(thermal_bridge_width 0.5)\n\t\t\t)\n\t\t\t(polygon\n\t\t\t\t(pts\n\t\t\t\t\t{}\n\t\t\t\t)\n\t\t\t)\n\t\t)\n", pts)
+}
+
+/// The box round the one rule area a board carries, as the reader sees it.
+fn rule_area(board: &str) -> (f64, f64, f64, f64) {
+    let sc = scene(board);
+    let k: Vec<_> = sc.keepouts.iter().filter(|k| !k.name.starts_with("tap ")).collect();
+    assert_eq!(k.len(), 1, "{:?}", k.iter().map(|k| &k.name).collect::<Vec<_>>());
+    let (xs, ys): (Vec<f64>, Vec<f64>) = k[0].poly.iter().copied().unzip();
+    let r = |v: f64| (v * 1e6).round() / 1e6;
+    (r(xs.iter().cloned().fold(f64::MAX, f64::min)), r(ys.iter().cloned().fold(f64::MAX, f64::min)), r(xs.iter().cloned().fold(f64::MIN, f64::max)), r(ys.iter().cloned().fold(f64::MIN, f64::max)))
+}
+
+/// A footprint that states its place both ways is one placed by `(at ...)`: the reader takes the `at`,
+/// a rule area it carries is in board coordinates, and a move writes the `at` and the area's points
+/// and leaves the transform as it stood.
+#[test]
+fn a_part_with_both_an_at_and_a_transform_is_moved_by_its_at() {
+    use astar::io::scoot::{move_part, move_parts, Shift};
+    let dir = std::env::temp_dir().join(format!("astar-scoot-both-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("K1", 5.0, 5.0, "V"), ("T1", 15.0, 5.0, "V")]);
+    let stray = "\t\t(transform\n\t\t\t(translate 9 9)\n\t\t\t(rotate 90)\n\t\t\t(scale 1 1)\n\t\t)\n";
+    let text = std::fs::read_to_string(&bare).unwrap();
+    assert_eq!(text.matches("\t\t(at 5 5)\n").count(), 1);
+    let text = text.replacen("\t\t(at 5 5)\n", &format!("\t\t(at 5 5)\n{}", stray), 1);
+    // (its rule area into K1, the first footprint: before the line that closes it)
+    let k1 = text.find("\t(footprint").unwrap();
+    let at = k1 + text[k1..].find("\t)\n\t(footprint").unwrap();
+    std::fs::write(&bare, format!("{}{}{}", &text[..at], keep_out("(xy 4 6) (xy 6 6) (xy 6 7) (xy 4 7)"), &text[at..])).unwrap();
+    let board = dir.join("routed.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["route", &bare, "-o", &board]);
+    assert_eq!(code, Some(0), "{}", said);
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    assert_eq!(pad(&sc, "K1.1"), (5.0, 5.0));
+    assert_eq!(rule_area(&board), (4.0, 6.0, 6.0, 7.0));
+    let came = std::fs::read_to_string(&board).unwrap();
+    let refs: Vec<String> = vec!["K1".into()];
+    let written = |name: &str, text: &str, place: &str, k1: (f64, f64), area: (f64, f64, f64, f64)| {
+        assert!(text.matches(place).count() == 1 && text.matches(stray).count() == 1, "{}: no {:?}, or the transform changed", name, place);
+        let out = dir.join(format!("{}.kicad_pcb", name)).to_str().unwrap().to_string();
+        std::fs::write(&out, text).unwrap();
+        assert_eq!(pad(&scene(&out), "K1.1"), k1, "{}", name);
+        assert_eq!(rule_area(&out), area, "{}", name);
+    };
+    let slid = move_parts(&rd, &sc, &refs, &Shift::By { by: (3.0, 1.0), turn: 0.0, about: None }).unwrap();
+    written("slid", &slid.text, "\t\t(at 8 6)\n", (8.0, 6.0), (7.0, 7.0, 9.0, 8.0));
+    let turned = move_parts(&rd, &sc, &refs, &Shift::By { by: (0.0, 0.0), turn: 90.0, about: None }).unwrap();
+    written("turned", &turned.text, "\t\t(at 5 5 90)\n", (5.0, 5.0), (6.0, 4.0, 7.0, 6.0));
+    let one = move_part(&rd, &sc, "K1", (0.0, -2.0)).unwrap();
+    written("one", &one.text, "\t\t(at 5 3)\n", (5.0, 3.0), (4.0, 4.0, 6.0, 5.0));
+    assert!(move_parts(&rd, &sc, &refs, &Shift::By { by: (0.0, 0.0), turn: 0.0, about: None }).unwrap().text == came);
+    // the verb: the part where the `at` says, its track laid again, the transform as it stood
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "K1", "--by", "3,1"]);
+    assert_eq!(code, Some(0), "{}", said);
+    let moved = std::fs::read_to_string(&out).unwrap();
+    assert!(moved.matches("\t\t(at 8 6)\n").count() == 1 && moved.matches(stray).count() == 1);
+    assert_eq!(pad(&scene(&out), "K1.1"), (8.0, 6.0));
+    assert_eq!(rule_area(&out), (7.0, 7.0, 9.0, 8.0));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A footprint whose `transform` has no `translate` has no place to move from. The reader sets it at
+/// 0,0; a move of it is refused in the words of a part with no place, by each way a part is moved,
+/// and no board is written. The part beside it, which has its place, moves.
+#[test]
+fn a_transform_with_no_place_is_refused() {
+    use astar::io::scoot::{move_part, move_parts, Shift};
+    let dir = std::env::temp_dir().join(format!("astar-scoot-house-noplace-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("K1", 5.0, 5.0, "V"), ("T1", 15.0, 5.0, "V")]);
+    let house = house_form(&std::fs::read_to_string(&bare).unwrap());
+    let k1 = "\t\t(transform\n\t\t\t(translate 5 5)\n\t\t\t(rotate 0)\n\t\t\t(scale 1 1)\n\t\t)\n";
+    assert_eq!(house.matches(k1).count(), 1);
+    let board = dir.join("noplace.kicad_pcb").to_str().unwrap().to_string();
+    std::fs::write(&board, house.replace(k1, "\t\t(transform\n\t\t\t(rotate 0)\n\t\t\t(scale 1 1)\n\t\t)\n")).unwrap();
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    assert_eq!(pad(&sc, "K1.1"), (0.0, 0.0));
+    let why = "K1 has no place on the board to move from";
+    let refs: Vec<String> = vec!["K1".into()];
+    for how in [Shift::By { by: (1.0, 0.0), turn: 0.0, about: None }, Shift::By { by: (0.0, 0.0), turn: 90.0, about: None }, Shift::To { at: (8.0, 6.0), rot: None }] {
+        assert_eq!(move_parts(&rd, &sc, &refs, &how).err().as_deref(), Some(why), "{:?}", how);
+    }
+    assert_eq!(move_part(&rd, &sc, "K1", (1.0, 0.0)).err().as_deref(), Some(why));
+    let calls: [&[&str]; 3] = [&["move", "--part", "K1", "--by", "1,0"], &["free", "--move", "K1", "--by", "1,0"], &["scoot", "--part", "K1", "--by", "1,0"]];
+    for call in calls {
+        let out = dir.join(format!("{}.kicad_pcb", call[0])).to_str().unwrap().to_string();
+        let mut args = vec![call[0], board.as_str(), "-o", out.as_str()];
+        args.extend_from_slice(&call[1..]);
+        let (code, said) = astar(&args);
+        assert!(code == Some(2) && said.contains(why) && !Path::new(&out).exists(), "astar {}: exit {:?}\n{}", call[0], code, said);
+    }
+    assert!(move_parts(&rd, &sc, &["T1".to_string()], &Shift::By { by: (0.0, 1.0), turn: 0.0, about: None }).is_ok());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A part placed by `transform` that stands turned and carries a rule area: turned again, turned back,
+/// slid, and set to a place and an angle, its pads and its area go where the same call takes them on
+/// the board placed by `(at ...)`, the two boards carry the same copper, and the area's points are
+/// not written again. K1 stands at 5,5 turned 90 with its second pad 1.5 mm off its place, so the pad
+/// shows which way a turn goes as the area does. Its area, 2 mm by 1 mm, is -1,1 to 1,2 in the
+/// footprint's own coordinates and 6,4 to 7,6 on the board: a point x,y of a footprint at 90 degrees
+/// stands y to the right of its place and x above it. (KiCad 10.99 writes a turned footprint's area
+/// so: J10 of the 4x4 stands at 2.9,19.8456 turned 90, and the board's point 1.27,-0.635 is saved as
+/// its 20.4806,-1.63.)
+#[test]
+fn a_turned_part_placed_by_transform_takes_its_rule_area_through_a_turn() {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-house-turned-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("T1", 15.0, 5.0, "V"), ("T2", 15.0, 2.0, "W")]);
+    let (on_board, own) = ("(xy 6 6) (xy 6 4) (xy 7 4) (xy 7 6)", "(xy -1 1) (xy 1 1) (xy 1 2) (xy -1 2)");
+    let k1 = two_pads("K1", (5.0, 5.0, 90.0), false, ("V", "W"), 500);
+    let k1 = format!("{}{}\t)\n", k1.strip_suffix("\t)\n").unwrap(), keep_out(on_board));
+    let text = std::fs::read_to_string(&bare).unwrap();
+    assert!(text.contains("\t(gr_line"));
+    std::fs::write(&bare, text.replacen("\t(gr_line", &format!("{}\t(gr_line", k1), 1)).unwrap();
+    let plain = dir.join("routed.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["route", &bare, "-o", &plain]);
+    assert_eq!(code, Some(0), "{}", said);
+    let came = std::fs::read_to_string(&plain).unwrap();
+    assert_eq!(came.matches(on_board).count(), 1);
+    let board = dir.join("house.kicad_pcb").to_str().unwrap().to_string();
+    std::fs::write(&board, house_form(&came).replace(on_board, own)).unwrap();
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) < 1e-6;
+    // the one board to the reader, in either form
+    for b in [&plain, &board] {
+        let sc = scene(b);
+        assert!(near(pad(&sc, "K1.1"), (5.0, 5.0)) && near(pad(&sc, "K1.2"), (5.0, 3.5)), "{:?}", pad(&sc, "K1.2"));
+        assert_eq!(rule_area(b), (6.0, 4.0, 7.0, 6.0));
+    }
+    // each call on both boards: K1's two pads, its area, and how its place is written in the house form
+    let calls: [(&str, &[&str], [(f64, f64); 2], (f64, f64, f64, f64), &str); 6] = [
+        ("turned", &["move", "--part", "K1", "--turn", "90"], [(5.0, 5.0), (3.5, 5.0)], (4.0, 3.0, 6.0, 4.0), "(translate 5 5)\n\t\t\t(rotate 180)\n"),
+        ("back", &["move", "--part", "K1", "--turn", "-90"], [(5.0, 5.0), (6.5, 5.0)], (4.0, 6.0, 6.0, 7.0), "(translate 5 5)\n\t\t\t(rotate 0)\n"),
+        ("both", &["move", "--part", "K1", "--by", "3,1", "--turn", "90"], [(8.0, 6.0), (6.5, 6.0)], (7.0, 4.0, 9.0, 5.0), "(translate 8 6)\n\t\t\t(rotate 180)\n"),
+        ("set", &["move", "--part", "K1", "--to", "8,6,0"], [(8.0, 6.0), (9.5, 6.0)], (7.0, 7.0, 9.0, 8.0), "(translate 8 6)\n\t\t\t(rotate 0)\n"),
+        ("slid", &["free", "--move", "K1", "--by", "0,-2"], [(5.0, 3.0), (5.0, 1.5)], (6.0, 2.0, 7.0, 4.0), "(translate 5 3)\n\t\t\t(rotate 90)\n"),
+        ("nudged", &["scoot", "--part", "K1", "--by", "0,-0.5"], [(5.0, 4.5), (5.0, 3.0)], (6.0, 3.5, 7.0, 5.5), "(translate 5 4.5)\n\t\t\t(rotate 90)\n"),
+    ];
+    for (name, call, pads, area, seat) in calls {
+        let mut copper = Vec::new();
+        for (form, from) in [("at", &plain), ("house", &board)] {
+            let out = dir.join(format!("{}-{}.kicad_pcb", name, form)).to_str().unwrap().to_string();
+            let mut args = vec![call[0], from.as_str(), "-o", out.as_str()];
+            args.extend_from_slice(&call[1..]);
+            let (code, said) = astar(&args);
+            assert_eq!(code, Some(0), "{} on the board placed by {}: {}", name, form, said);
+            let sc = scene(&out);
+            assert!(near(pad(&sc, "K1.1"), pads[0]) && near(pad(&sc, "K1.2"), pads[1]), "{} on the board placed by {}: K1 is at {:?} and {:?}", name, form, pad(&sc, "K1.1"), pad(&sc, "K1.2"));
+            assert_eq!(rule_area(&out), area, "{} on the board placed by {}", name, form);
+            copper.push(tracks(&sc, &[], false));
+            if form == "house" {
+                let t = std::fs::read_to_string(&out).unwrap();
+                assert!(t.matches(own).count() == 1 && placed_by_at(&t).0 == 0, "{}: the area's points or the form changed", name);
+                assert_eq!(t.matches(seat).count(), 1, "{}: K1's place is written {:?}", name, seats(&t).last());
+            }
+        }
+        assert_eq!(copper[0], copper[1], "{}: the two forms carry two coppers", name);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A part on the back of the board placed by `transform` is moved as one placed by `(at ...)`. KiCad
+/// writes a place the same on either side of the board (`(scale 1 1)` on the back too), so the board
+/// each call writes is the board the same call writes from `(at ...)`, but for where the footprints'
+/// places stand. B1 is on the back at 6,6, its pads on B.Cu, each joined to a pad on the front.
+#[test]
+fn a_part_on_the_back_placed_by_transform_is_moved_as_one_placed_by_at() {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-house-back-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("T1", 15.0, 4.0, "V"), ("T2", 15.0, 8.0, "W")]);
+    let text = std::fs::read_to_string(&bare).unwrap();
+    assert!(text.contains("\t(gr_line"));
+    std::fs::write(&bare, text.replacen("\t(gr_line", &format!("{}\t(gr_line", two_pads("B1", (6.0, 6.0, 0.0), true, ("V", "W"), 500)), 1)).unwrap();
+    let plain = dir.join("routed.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["route", &bare, "-o", &plain]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("2 of 2 nets joined"), "{}", said);
+    let board = dir.join("house.kicad_pcb").to_str().unwrap().to_string();
+    std::fs::write(&board, house_form(&std::fs::read_to_string(&plain).unwrap())).unwrap();
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) < 1e-6;
+    let calls: [(&str, &[&str], [(f64, f64); 2]); 5] = [
+        ("moved", &["move", "--part", "B1", "--by", "0.5,-0.25"], [(6.5, 5.75), (8.0, 5.75)]),
+        ("turned", &["move", "--part", "B1", "--turn", "90"], [(6.0, 6.0), (6.0, 4.5)]),
+        ("set", &["move", "--part", "B1", "--to", "9,7,-90"], [(9.0, 7.0), (9.0, 8.5)]),
+        ("slid", &["free", "--move", "B1", "--by", "0,1"], [(6.0, 7.0), (7.5, 7.0)]),
+        ("nudged", &["scoot", "--part", "B1", "--by", "0,-0.5"], [(6.0, 5.5), (7.5, 5.5)]),
+    ];
+    for (name, call, pads) in calls {
+        let mut texts = Vec::new();
+        for (form, from) in [("at", &plain), ("house", &board)] {
+            let out = dir.join(format!("{}-{}.kicad_pcb", name, form)).to_str().unwrap().to_string();
+            let mut args = vec![call[0], from.as_str(), "-o", out.as_str()];
+            args.extend_from_slice(&call[1..]);
+            let (code, said) = astar(&args);
+            assert_eq!(code, Some(0), "{} on the board placed by {}: {}", name, form, said);
+            let sc = scene(&out);
+            assert!(near(pad(&sc, "B1.1"), pads[0]) && near(pad(&sc, "B1.2"), pads[1]), "{} on the board placed by {}: B1 is at {:?} and {:?}", name, form, pad(&sc, "B1.1"), pad(&sc, "B1.2"));
+            // (on the back still)
+            let b1: Vec<_> = sc.pads.iter().filter(|p| p.ref_ == "B1").collect();
+            assert!(b1.len() == 2 && b1.iter().all(|p| p.back && !p.tht) && sc.parts.iter().any(|p| p.ref_ == "B1" && p.back), "{} on the board placed by {}: B1 is not on the back", name, form);
+            texts.push(std::fs::read_to_string(&out).unwrap());
+        }
+        assert!(house_form(&texts[0]) == texts[1], "{}: the two forms are moved to two boards", name);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A locked part is refused by `astar move` and by `astar free --move`, and no board is written. The
+/// lock is the board file's own: a part with a hole, which the scene calls fixed as it does a locked
+/// one, moves. K1 is locked as KiCad writes it; H1 has one through-hole pad.
+#[test]
+fn a_locked_part_is_refused_and_a_part_with_a_hole_moves() {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-locked-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("K1", 5.0, 5.0, "V"), ("T1", 15.0, 5.0, "V"), ("T2", 15.0, 9.0, "W")]);
+    let id = |n: usize| format!("00000000-0000-4000-8000-{:012}", n);
+    let h1 = format!(
+        "\t(footprint \"t:hole\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"{}\")\n\t\t(at 5 9)\n\t\t(property \"Reference\" \"H1\"\n\t\t\t(at 0 -1.5 0)\n\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"{}\")\n\t\t)\n\t\t(pad \"1\" thru_hole circle\n\t\t\t(at 0 0)\n\t\t\t(size 1.6 1.6)\n\t\t\t(drill 0.8)\n\t\t\t(layers \"*.Cu\")\n\t\t\t(net \"W\")\n\t\t\t(uuid \"{}\")\n\t\t)\n\t)\n",
+        id(500),
+        id(501),
+        id(502)
+    );
+    let text = std::fs::read_to_string(&bare).unwrap();
+    let open = "\t(footprint \"t:pad\"\n\t\t(layer \"F.Cu\")\n";
+    assert!(text.find(open) == text.find("\t(footprint") && text.contains("\t(gr_line"));
+    let text = text.replacen(open, "\t(footprint \"t:pad\"\n\t\t(locked yes)\n\t\t(layer \"F.Cu\")\n", 1).replacen("\t(gr_line", &format!("{}\t(gr_line", h1), 1);
+    std::fs::write(&bare, text).unwrap();
+    let board = dir.join("routed.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["route", &bare, "-o", &board]);
+    assert_eq!(code, Some(0), "{}", said);
+    let sc = scene(&board);
+    let fixed = |r: &str| sc.parts.iter().find(|p| p.ref_ == r).unwrap().fixed;
+    assert!(fixed("K1") && fixed("H1") && !fixed("T1"), "the scene calls the locked part and the part with a hole fixed");
+    let calls: [&[&str]; 2] = [&["move", "--part", "K1", "--by", "1,0"], &["free", "--move", "K1", "--by", "1,0"]];
+    for call in calls {
+        let out = dir.join(format!("{}.kicad_pcb", call[0])).to_str().unwrap().to_string();
+        let mut args = vec![call[0], board.as_str(), "-o", out.as_str()];
+        args.extend_from_slice(&call[1..]);
+        let (code, said) = astar(&args);
+        assert!(code == Some(2) && said.contains("K1 is locked") && !Path::new(&out).exists(), "astar {}: exit {:?}\n{}", call[0], code, said);
+    }
+    // the part with a hole: moved, its net joined again
+    let out = dir.join("holed.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "H1", "--by", "0.3,0"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: H1 moved"), "{}", said);
+    assert_eq!(pad(&scene(&out), "H1.1"), (5.3, 9.0));
+    let (code, said) = astar(&["route", &out, "-o", dir.join("whole.kicad_pcb").to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("2 of 2 nets joined, 0.0 mm, 0 vias"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}
