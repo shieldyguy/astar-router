@@ -236,8 +236,8 @@ fn a_plane_pin_with_too_few_spokes_gets_tracks_of_its_own_on_the_plane_layer() {
 }
 
 /// A scene with a plan's copper as the board's own: each net's tracks and vias, with its net.
-fn carrying(scene: &str, plan: &J) -> Scene {
-    let mut j = astar::json::parse(&std::fs::read_to_string(scene).unwrap()).unwrap();
+fn carrying(scene: &J, plan: &J) -> Scene {
+    let mut j = scene.clone();
     let with_net = |x: &J, net: &str| {
         let J::Obj(o) = x else { panic!() };
         J::Obj(o.iter().cloned().chain(std::iter::once(("net".to_string(), J::Str(net.to_string())))).collect())
@@ -256,13 +256,17 @@ fn carrying(scene: &str, plan: &J) -> Scene {
 /// A board that was routed carries the tracks that run gave a starved relief, and they are spokes as
 /// they were when they were laid: a route of that board lays none again. (Counted as the run's own
 /// tracks only, each read of such a board laid them once more on top, and a part moved by nothing on
-/// it wrote a board that differed.) The plane scene of the test above, with its plan's copper as the
-/// board's own.
+/// it wrote a board that differed.) The plane scene of the test above with its fourth pin, where the
+/// relief needs two tracks on any route, with its plan's copper as the board's own.
 #[test]
 fn a_board_that_carries_its_relief_tracks_is_given_none_again() {
-    let scene = format!("{}/tests/scenes/plane_relief.json", env!("CARGO_MANIFEST_DIR"));
-    let first = plan("plane_relief.json", &Cfg::default());
-    assert_eq!(copper(&first, "GND", "In1.Cu").0 > 2.0, true, "the scene's relief gets its tracks");
+    let scene = relief_with_a_fourth_pin();
+    let routed = route(Scene::from_json(&scene).unwrap(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let first = astar::json::parse(&routed.plan()).unwrap();
+    let gnd = first.get("nets").arr().iter().find(|n| n.get("name").s() == Some("GND")).unwrap();
+    assert_eq!(gnd.get("tracks").arr().iter().filter(|t| t.get("layer").s() == Some("In1.Cu")).count(), 2, "the scene's relief gets its two tracks");
+    assert_eq!(gnd.get("tracks").arr().len(), 2, "and GND has no other track");
     let again = route(carrying(&scene, &first), &Cfg::default()).unwrap();
     assert!(again.open_nets().is_empty());
     let p = astar::json::parse(&again.plan()).unwrap();
