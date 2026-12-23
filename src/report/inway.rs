@@ -89,7 +89,8 @@ pub fn rows(r: &Router) -> Vec<Row> {
     for v in &sc.copper.vias {
         things.push((v.net, Thing::Seg { a: (v.x, v.y), b: (v.x, v.y), half: v.size / 2.0, layer: 0, via: true }));
     }
-    for (net, t) in r.ties.iter().map(|t| (t.0, &t.1)).chain(r.jobs.iter().flat_map(|j| j.tracks.iter().map(move |t| (j.net, t)))) {
+    // (a tie between two pads of one part is in the board's copper above: `passes::ties` lays it there)
+    for (net, t) in r.jobs.iter().flat_map(|j| j.tracks.iter().map(move |t| (j.net, t))) {
         for p in t.pieces() {
             let pts = match p {
                 Piece::Line(a, b) => vec![a, b],
@@ -210,4 +211,34 @@ pub fn rows(r: &Router) -> Vec<Row> {
         out.push(Row { net: n.name.clone(), mm: laid[ni], straight, round, way: seen });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rows;
+    use crate::route::{route, Cfg};
+    use crate::scene::{PathPiece, Scene};
+
+    /// A net's length in its row is its copper counted once: the board's own, where the ties are
+    /// (`passes::ties`), and what the run laid.
+    #[test]
+    fn a_tie_is_counted_once_in_its_nets_length() {
+        for name in ["tie_row.json", "tie_rules.json"] {
+            let text = std::fs::read_to_string(format!("{}/tests/scenes/{}", env!("CARGO_MANIFEST_DIR"), name)).unwrap();
+            let r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg { radius_mm: 0.0, ..Cfg::default() }).unwrap().router;
+            assert!(!r.ties.is_empty());
+            let mut tied = 0;
+            for row in rows(&r) {
+                let net = r.sc.nets.iter().position(|n| n.name == row.net).unwrap() as u16;
+                let came: f64 = r.sc.copper.tracks.iter().filter(|t| t.net == net && !t.drawn).flat_map(|t| t.path.iter()).map(|p| match p {
+                    PathPiece::Line(a) => (a[2] - a[0]).hypot(a[3] - a[1]),
+                    PathPiece::Arc(a) => crate::geom::arc_points((a[0], a[1]), (a[2], a[3]), (a[4], a[5]), 0.005).windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum(),
+                }).sum();
+                let laid: f64 = r.jobs.iter().filter(|j| j.net == net).flat_map(|j| j.tracks.iter()).map(|t| t.length()).sum();
+                assert!((row.mm - came - laid).abs() < 0.02, "{} in {}: {} mm in its row, {} mm on the board", row.net, name, row.mm, came + laid);
+                tied += usize::from(r.ties.iter().any(|t| t.0 == net));
+            }
+            assert!(tied > 0, "{}: no row of a net with a tie", name);
+        }
+    }
 }
