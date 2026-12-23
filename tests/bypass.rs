@@ -2,7 +2,7 @@
 //! locked, lifted and laid again another way when a net has no way but through it, and kept when the net has
 //! another way.
 
-use astar::scene::{OldTrack, OldVia, PathPiece};
+use astar::scene::{Forbid, Keepout, OldTrack, OldVia, PathPiece};
 use astar::{route, Cfg, Routed, Scene};
 
 fn pad(r: &str, net: &str, x: f64, y: f64) -> String {
@@ -232,6 +232,46 @@ fn a_pair_that_stands_joined_has_room_noted_only_for_a_way_a_route_would_keep() 
     assert!(far.router.room.is_empty(), "{:?}", far.router.room);
     // (noted the once, however often the pair is looked at)
     assert_eq!(near.router.room, vec![(c1, u1)]);
+}
+
+#[test]
+fn room_noted_for_a_pair_stands_where_its_capacitor_is_stated_on_a_second_pin() {
+    // The board of the test above with SIG's pad near, whole, and a second pin of VCC, U2, joined to
+    // the rest through a via of its own and the bottom, past a strip of the front that is kept out:
+    // C1 is stated on U1 and on U2. C1 and U1 have room for a track that a route would keep, and it
+    // is noted. C1 has no way to U2 on the front. That look comes after the other (the nearer pair is
+    // looked at first), finds no room, and leaves what is noted of C1 and U1 as it is, in whichever
+    // order the two pairs are stated
+    let whole = || {
+        let mut sc = scene(&[pad("C1", "VCC", 4.0, 3.0), pad("U1", "VCC", 6.0, 3.0), pad("U2", "VCC", 10.0, 5.0), pad("J1", "SIG", 5.0, 2.3), pad("J2", "SIG", 5.0, 7.0)], false, false);
+        let net = |name: &str| sc.nets.iter().position(|n| n.name == name).unwrap() as u16;
+        let (vcc, sig) = (net("VCC"), net("SIG"));
+        sc.copper.tracks.push(track(sig, 0, (5.0, 2.3), (5.0, 7.0)));
+        sc.copper.tracks.push(track(vcc, 0, (4.0, 3.0), (4.0, 5.0)));
+        sc.copper.tracks.push(track(vcc, 1, (4.0, 5.0), (6.0, 5.0)));
+        sc.copper.tracks.push(track(vcc, 0, (6.0, 5.0), (6.0, 3.0)));
+        sc.copper.tracks.push(track(vcc, 1, (6.0, 5.0), (9.0, 5.0)));
+        sc.copper.tracks.push(track(vcc, 0, (9.0, 5.0), (10.0, 5.0)));
+        sc.copper.vias.push(via(vcc, (4.0, 5.0)));
+        sc.copper.vias.push(via(vcc, (6.0, 5.0)));
+        sc.copper.vias.push(via(vcc, (9.0, 5.0)));
+        let forbid = Forbid { tracks: true, vias: true, zones: false, pads: false, footprints: false };
+        sc.keepouts.push(Keepout { layers: vec![0], poly: vec![(7.2, 0.0), (7.8, 0.0), (7.8, 8.0), (7.2, 8.0)], forbid, name: String::new(), net: 0 });
+        sc
+    };
+    for flip in [false, true] {
+        let mut p = vec![("C1.1".to_string(), "U1.1".to_string()), ("C1.1".to_string(), "U2.1".to_string())];
+        if flip {
+            p.reverse();
+        }
+        let r = route(whole(), &Cfg { near: p.clone(), bypass: p, pairs_at: Some(vec![(3.0, 0.0, 7.0, 4.0)]), ..Cfg::default() }).unwrap();
+        assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
+        let at = |name: &str| r.router.sc.pads.iter().position(|p| p.ref_ == name).unwrap();
+        // (no track is laid for either: the pads of both stand joined)
+        let plan = astar::json::parse(&r.plan()).unwrap();
+        assert!(plan.get("nets").arr().is_empty(), "{}", r.plan());
+        assert_eq!(r.router.room, vec![(at("C1"), at("U1"))], "U2's pair stated first: {flip}; {:?}", rows_of(&r));
+    }
 }
 
 /// The plan's bypass rows: the capacitor's pad, is its track laid, the capacitor it goes on from, why
