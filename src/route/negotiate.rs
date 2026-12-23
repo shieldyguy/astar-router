@@ -88,9 +88,18 @@ impl Router {
         let duo = |r: &Router, j: usize| !pair(r, j) && r.duos.iter().any(|d| !d.off && (d.p == r.jobs[j].net || d.n == r.jobs[j].net));
         let order: Vec<usize> = (0..n).filter(|&j| pair(self, j)).chain((0..n).filter(|&j| duo(self, j))).chain((0..n).filter(|&j| !pair(self, j) && !duo(self, j))).collect();
         self.pair_first = self.jobs.iter().any(|j| j.stood || j.rest.is_some());
-        for j in order {
+        // (how many of those come before the nets)
+        let head = (0..n).filter(|&j| pair(self, j) || duo(self, j)).count();
+        for (i, &j) in order.iter().enumerate() {
             if self.out_of_time() {
                 break;
+            }
+            // (a route begun from standing copper lays the other stated pairs next, before it joins any
+            // net: `near_first`)
+            if i == head && self.pair_first {
+                for &q in &order[head..] {
+                    self.near_first(q);
+                }
             }
             // (a job whose copper the board came with is laid already: `warm`)
             if self.jobs[j].stood {
@@ -310,6 +319,7 @@ impl Router {
             self.jobs[j].pour_leans.clear();
             self.jobs[j].done = false;
             self.jobs[j].stood = false;
+            self.near_early.retain(|_, e| e.0 != j);
             for v in std::mem::take(&mut self.deps[j]) {
                 // (a job with copper; or a drop that has none because old copper joins its pad to this one's)
                 if self.jobs[v].done && (!self.jobs[v].objs.is_empty() || self.jobs[v].pad.map_or(false, |p| self.old.of_pad.contains_key(&p))) {

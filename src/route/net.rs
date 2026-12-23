@@ -237,6 +237,185 @@ impl Router {
         }
     }
 
+    /// The near pairs of a net's own job (`Scene::near`): a pad that is to stand by another is joined to that
+    /// one's copper on their own layer, at the pad of it whose copper is nearest its own, edge to
+    /// edge. Only by a way that is free and stays on the layer; else it is a pad of the net like any.
+    /// And only where no copper joins the two yet: copper that stands (`Router::joined`), or on their
+    /// layer the pairs' tracks laid before it in this loop. A net's copper is a tree.
+    ///
+    /// What the tracks are in the net's tree: the pad access nodes they draw the stubs of, the links
+    /// they make between the net's pads, and for a bypass pair the pin and the capacitor it goes on from.
+    ///
+    /// `early`: called before any net is joined (`near_first`). The tracks are laid on the job and
+    /// kept (`near_early`); the job's own turn takes them as laid.
+    fn lay_near(&mut self, j: usize, pads: &[usize], early: bool) -> (Vec<(usize, u16, u16)>, Vec<(Link, Link, Vec<Node>)>, Vec<(usize, usize)>) {
+        let net = self.jobs[j].net;
+        if self.jobs[j].pad.is_some() {
+            return (Vec::new(), Vec::new(), Vec::new());
+        }
+        let mut links: Vec<(Link, Link, Vec<Node>)> = Vec::new();
+        // pad access nodes whose stub to the pad's centre these tracks draw
+        let mut stubbed: Vec<(usize, u16, u16)> = Vec::new();
+        // (a pad of the net: where it is among the net's pads)
+        let at_pad = |p: usize| pads.iter().position(|&q| q == p).map(Link::Pad);
+        // (a pad, the capacitor it goes on to the rest of the net from: a bypass pair whose track is laid)
+        let mut by: Vec<(usize, usize)> = Vec::new();
+        // (what the pairs' tracks laid in this loop join on a layer: the layer, the two pads)
+        let mut flat: Vec<(usize, usize, usize)> = Vec::new();
+        // (do those tracks join pad `a` to one of `to` on layer `l`?)
+        let on_layer = |flat: &[(usize, usize, usize)], l: usize, a: usize, to: &[usize]| {
+            let mut with = to.to_vec();
+            loop {
+                let Some(q) = flat.iter().filter(|x| x.0 == l).flat_map(|x| [(x.1, x.2), (x.2, x.1)]).find(|x| with.contains(&x.0) && !with.contains(&x.1)).map(|x| x.1) else { break };
+                with.push(q);
+            }
+            with.contains(&a)
+        };
+        for (k, (b, mates)) in self.old.near.clone().into_iter().enumerate() {
+            let Some(ib) = pads.iter().position(|&p| p == b) else { continue };
+            if self.sc.pads[b].net != net || self.old.tapped.contains(&b) {
+                continue;
+            }
+            // (two pads the net's half of a pair's run joins already, `Job::trunk`: no second track between them)
+            if self.jobs[j].trunk.as_ref().map_or(false, |t| t.pads.contains(&b) && mates.iter().any(|q| t.pads.contains(q))) {
+                continue;
+            }
+            // a stated bypass pair has a job of its own, routed before everything (`bypass`): its track
+            // is in the tree from the start, and the pin goes on from the capacitor; where it has none,
+            // there is no way on the layer to look for again
+            if let Some(pj) = self.bypass_job.get(&k).map(|x| x.0) {
+                // (lifted in a round, with this net: laid again first, and the net lifted with it next time)
+                if !early && (!self.jobs[pj].done || self.bypass_job[&k].1.is_none()) {
+                    self.route_job(pj);
+                }
+                let Some((t, path)) = self.bypass_job[&k].1.clone() else { continue };
+                // (what it was joined to: the pin, or the nearer capacitor of the same pin)
+                let mates = self.bypass_to.get(&k).cloned().unwrap_or(mates);
+                // (should the track give way to another net, `bypass::yield_pairs`, this net is laid again)
+                if !self.deps[pj].contains(&j) {
+                    self.deps[pj].push(j);
+                }
+                if !pads.contains(&t) {
+                    continue;
+                }
+                let (first, last) = (path[0], *path.last().unwrap());
+                stubbed.push((b, first.2, first.1));
+                stubbed.push((t, last.2, last.1));
+                // (the tracks it was laid as: one that runs through a pad of the net ends in it)
+                for (from, to, nodes) in self.near_pieces(net, &path, b, t) {
+                    flat.push((self.pad_layers(b)[0], from, to));
+                    if let (Some(a), Some(c)) = (at_pad(from), at_pad(to)) {
+                        links.push((a, c, nodes));
+                    }
+                }
+                by.extend(mates.iter().filter_map(|q| pads.iter().position(|p| p == q)).map(|i| (i, ib)));
+                continue;
+            }
+            let stated = self.cfg.bypass.iter().any(|x| x.0 == pname(&self.sc, b) && mates.iter().any(|&q| x.1 == pname(&self.sc, q)));
+            // (a track laid before any net was joined, `near_first`, is in the tree as it stands)
+            let laid = self.near_early.remove(&k).filter(|e| e.0 == j);
+            let (t, l, path, at_pad_t, fresh) = match laid {
+                Some((_, t, l, path, at_pad_t)) => (t, l, path, at_pad_t, false),
+                None => {
+                    // (a pad the tracks laid before it join to its mate on the layer already: no second way)
+                    if on_layer(&flat, self.pad_layers(b)[0], b, &mates) {
+                        continue;
+                    }
+                    // (nor where copper that stands joins the two: there a way is looked for only for a caller
+                    // that says where copper changed, and one found is noted, not laid; by the net's own job)
+                    let stands = self.joined(b, &mates);
+                    if stands && early {
+                        continue;
+                    }
+                    if stands && stated {
+                        self.bypass_ok.retain(|&c| c != b);
+                        self.bypass_why.insert(b, super::bypass::JOINED.to_string());
+                    }
+                    if stands && self.cfg.pairs_at.is_none() {
+                        continue;
+                    }
+                    // (no way is looked for for a pair the board came without where no copper changed)
+                    if self.pair_skips(b, &mates) {
+                        continue;
+                    }
+                    let on = self.old.near_on.get(k).cloned().unwrap_or_default();
+                    let Some((t, l, found)) = self.near_way(net, b, &mates, &on) else { continue };
+                    if stands {
+                        if matches!(&found, Some((path, false)) if path.iter().all(|n| n.0 as usize == l)) {
+                            self.room.push(b);
+                        }
+                        continue;
+                    }
+                    if !pads.contains(&t) {
+                        continue;
+                    }
+                    if stated {
+                        match self.near_fault(net, l, &found) {
+                            Some(why) => {
+                                self.bypass_ok.retain(|&c| c != b);
+                                self.bypass_why.insert(b, why);
+                            }
+                            None => {
+                                self.bypass_why.remove(&b);
+                                if !self.bypass_ok.contains(&b) {
+                                    self.bypass_ok.push(b);
+                                }
+                            }
+                        }
+                    }
+                    let Some((path, false)) = found else { continue };
+                    if path.iter().any(|n| n.0 as usize != l) {
+                        continue;
+                    }
+                    let path = self.shape(net, path);
+                    let last = *path.last().unwrap();
+                    // (a way that ends on a track that stands on the mate, not on the mate's pad: it ends where
+                    // that copper is, and joins the two all the same)
+                    let at_pad_t = self.access_at(t, last.2, last.1).is_some();
+                    (t, l, path, at_pad_t, true)
+                }
+            };
+            let (first, last) = (path[0], *path.last().unwrap());
+            stubbed.push((b, first.2, first.1));
+            if at_pad_t {
+                stubbed.push((t, last.2, last.1));
+            }
+            // (laid as the tracks it is: where it runs through a pad of the net it ends in it, and each
+            // joins its two pads on the layer)
+            let pieces = self.near_pieces(net, &path, b, t);
+            let m = pieces.len();
+            for (q, (from, to, nodes)) in pieces.into_iter().enumerate() {
+                if fresh {
+                    self.commit(j, &nodes, (q == 0).then_some(from), (q + 1 == m && at_pad_t).then_some(to));
+                }
+                flat.push((l, from, to));
+                if let (Some(a), Some(c)) = (at_pad(from), at_pad(to)) {
+                    links.push((a, c, nodes));
+                }
+            }
+            if early {
+                self.near_early.insert(k, (j, t, l, path, at_pad_t));
+            }
+            // a bypass pair (`Cfg::bypass`): the pin, and what stands in its copper, goes on from the capacitor
+            if stated {
+                by.extend(mates.iter().filter_map(|q| pads.iter().position(|p| p == q)).map(|i| (i, ib)));
+            }
+        }
+        (stubbed, links, by)
+    }
+
+    /// In a route begun from standing copper: the stated pairs a net's job has still to lay, laid before
+    /// any net is joined. A net cut by a change is joined again in its turn, and one joined before
+    /// another's pair is laid may be joined across the lane between that pair's two pads; the pair then
+    /// has no way on its layer. From nothing every net is laid in its turn, its pairs with it.
+    pub(crate) fn near_first(&mut self, j: usize) {
+        if self.jobs[j].kind.name != NET.name || self.jobs[j].pad.is_some() || self.jobs[j].stood || self.duo_of(self.jobs[j].net).is_some() {
+            return;
+        }
+        let pads: Vec<usize> = self.sc.nets[self.jobs[j].net as usize].pads.clone();
+        self.lay_near(j, &pads, true);
+    }
+
     /// A net's pads joined into a tree (`route_net`). A net with its half of a pair's run on the board
     /// already (`Job::trunk`) starts its tree at the two pads that track joins.
     pub(crate) fn route_tree(&mut self, j: usize) {
@@ -377,140 +556,9 @@ impl Router {
         // pad access nodes whose stub to the pad's centre is drawn already
         let mut stubbed: Vec<(usize, u16, u16)> = Vec::new();
         let (fw, per) = (self.f.w, self.f.w * self.f.h);
-        // The near pairs first (`Scene::near`): a pad that is to stand by another is joined to that
-        // one's copper on their own layer, at the pad of it whose copper is nearest its own, edge to
-        // edge. Only by a way that is free and stays on the layer; else it is a pad of the net like any.
-        // And only where no copper joins the two yet: copper that stands (`Router::joined`), or on their
-        // layer the pairs' tracks laid before it in this loop. A net's copper is a tree.
-        let mut links: Vec<(Link, Link, Vec<Node>)> = Vec::new();
-        // (a pad of the net: where it is among the net's pads)
-        let at_pad = |p: usize| pads.iter().position(|&q| q == p).map(Link::Pad);
-        // (a pad, the capacitor it goes on to the rest of the net from: a bypass pair whose track is laid)
-        let mut by: Vec<(usize, usize)> = Vec::new();
-        // (what the pairs' tracks laid in this loop join on a layer: the layer, the two pads)
-        let mut flat: Vec<(usize, usize, usize)> = Vec::new();
-        // (do those tracks join pad `a` to one of `to` on layer `l`?)
-        let on_layer = |flat: &[(usize, usize, usize)], l: usize, a: usize, to: &[usize]| {
-            let mut with = to.to_vec();
-            loop {
-                let Some(q) = flat.iter().filter(|x| x.0 == l).flat_map(|x| [(x.1, x.2), (x.2, x.1)]).find(|x| with.contains(&x.0) && !with.contains(&x.1)).map(|x| x.1) else { break };
-                with.push(q);
-            }
-            with.contains(&a)
-        };
-        for (k, (b, mates)) in self.old.near.clone().into_iter().enumerate() {
-            let Some(ib) = pads.iter().position(|&p| p == b) else { continue };
-            if self.sc.pads[b].net != net || self.old.tapped.contains(&b) || only.is_some() {
-                continue;
-            }
-            // (two pads the net's half of a pair's run joins already, `Job::trunk`: no second track between them)
-            if self.jobs[j].trunk.as_ref().map_or(false, |t| t.pads.contains(&b) && mates.iter().any(|q| t.pads.contains(q))) {
-                continue;
-            }
-            // a stated bypass pair has a job of its own, routed before everything (`bypass`): its track
-            // is in the tree from the start, and the pin goes on from the capacitor; where it has none,
-            // there is no way on the layer to look for again
-            if let Some(pj) = self.bypass_job.get(&k).map(|x| x.0) {
-                // (lifted in a round, with this net: laid again first, and the net lifted with it next time)
-                if !self.jobs[pj].done || self.bypass_job[&k].1.is_none() {
-                    self.route_job(pj);
-                }
-                let Some((t, path)) = self.bypass_job[&k].1.clone() else { continue };
-                // (what it was joined to: the pin, or the nearer capacitor of the same pin)
-                let mates = self.bypass_to.get(&k).cloned().unwrap_or(mates);
-                // (should the track give way to another net, `bypass::yield_pairs`, this net is laid again)
-                if !self.deps[pj].contains(&j) {
-                    self.deps[pj].push(j);
-                }
-                if !pads.contains(&t) {
-                    continue;
-                }
-                let (first, last) = (path[0], *path.last().unwrap());
-                stubbed.push((b, first.2, first.1));
-                stubbed.push((t, last.2, last.1));
-                // (the tracks it was laid as: one that runs through a pad of the net ends in it)
-                for (from, to, nodes) in self.near_pieces(net, &path, b, t) {
-                    flat.push((self.pad_layers(b)[0], from, to));
-                    if let (Some(a), Some(c)) = (at_pad(from), at_pad(to)) {
-                        links.push((a, c, nodes));
-                    }
-                }
-                by.extend(mates.iter().filter_map(|q| pads.iter().position(|p| p == q)).map(|i| (i, ib)));
-                continue;
-            }
-            let stated = self.cfg.bypass.iter().any(|x| x.0 == pname(&self.sc, b) && mates.iter().any(|&q| x.1 == pname(&self.sc, q)));
-            // (a pad the tracks laid before it join to its mate on the layer already: no second way)
-            if on_layer(&flat, self.pad_layers(b)[0], b, &mates) {
-                continue;
-            }
-            // (nor where copper that stands joins the two: there a way is looked for only for a caller
-            // that says where copper changed, and one found is noted, not laid)
-            let stands = self.joined(b, &mates);
-            if stands && stated {
-                self.bypass_ok.retain(|&c| c != b);
-                self.bypass_why.insert(b, super::bypass::JOINED.to_string());
-            }
-            if stands && self.cfg.pairs_at.is_none() {
-                continue;
-            }
-            // (no way is looked for for a pair the board came without where no copper changed)
-            if self.pair_skips(b, &mates) {
-                continue;
-            }
-            let on = self.old.near_on.get(k).cloned().unwrap_or_default();
-            let Some((t, l, found)) = self.near_way(net, b, &mates, &on) else { continue };
-            if stands {
-                if matches!(&found, Some((path, false)) if path.iter().all(|n| n.0 as usize == l)) {
-                    self.room.push(b);
-                }
-                continue;
-            }
-            if !pads.contains(&t) {
-                continue;
-            }
-            if stated {
-                match self.near_fault(net, l, &found) {
-                    Some(why) => {
-                        self.bypass_ok.retain(|&c| c != b);
-                        self.bypass_why.insert(b, why);
-                    }
-                    None => {
-                        self.bypass_why.remove(&b);
-                        if !self.bypass_ok.contains(&b) {
-                            self.bypass_ok.push(b);
-                        }
-                    }
-                }
-            }
-            let Some((path, false)) = found else { continue };
-            if path.iter().any(|n| n.0 as usize != l) {
-                continue;
-            }
-            let path = self.shape(net, path);
-            let (first, last) = (path[0], *path.last().unwrap());
-            // (a way that ends on a track that stands on the mate, not on the mate's pad: it ends where
-            // that copper is, and joins the two all the same)
-            let at_pad_t = self.access_at(t, last.2, last.1).is_some();
-            stubbed.push((b, first.2, first.1));
-            if at_pad_t {
-                stubbed.push((t, last.2, last.1));
-            }
-            // (laid as the tracks it is: where it runs through a pad of the net it ends in it, and each
-            // joins its two pads on the layer)
-            let pieces = self.near_pieces(net, &path, b, t);
-            let m = pieces.len();
-            for (q, (from, to, nodes)) in pieces.into_iter().enumerate() {
-                self.commit(j, &nodes, (q == 0).then_some(from), (q + 1 == m && at_pad_t).then_some(to));
-                flat.push((l, from, to));
-                if let (Some(a), Some(c)) = (at_pad(from), at_pad(to)) {
-                    links.push((a, c, nodes));
-                }
-            }
-            // a bypass pair (`Cfg::bypass`): the pin, and what stands in its copper, goes on from the capacitor
-            if stated {
-                by.extend(mates.iter().filter_map(|q| pads.iter().position(|p| p == q)).map(|i| (i, ib)));
-            }
-        }
+        // The near pairs first (`lay_near`): their tracks are in the tree from the start
+        let (near_stubs, mut links, mut by) = self.lay_near(j, &pads, false);
+        stubbed.extend(near_stubs);
         // The guides next (`guide`): the net taken from one pad to another through its checkpoints, as one
         // track, before anything else of it is routed. A guide that has no way is not laid another way:
         // the net is left as it stands, and the report says which leg and what is in the way.

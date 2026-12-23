@@ -51,6 +51,7 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                                                pad now stands on or nearer than the clearance. Each net cut is
                                                                joined again where it was cut, a moved pad from its middle, and a net
                                                                that stands gives way only along the stretch a net is laid through.
+                                                               The stated pairs' tracks are laid first, and a net joined round them.
                                                                Where that leaves a pad open, the nets the move unsettles come up
                                                                whole, and the move says so. --reach MM cuts a circle of that
                                                                radius about each moved pad, where it was and where it is, in place
@@ -59,7 +60,9 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                                                exit 1. Said, and OUT written all the same: a net with more loops
                                                                than it came with, track laid on track of its own net, a via with
                                                                no track and no pad of its net on it, a moved part's courtyard
-                                                               further into another's than it came (as KiCad's check reads them)
+                                                               further into another's than it came (as KiCad's check reads them),
+                                                               a stated pair of a moved pad joined through more vias than it came
+                                                               with, or with another net's copper between its two pads
        astar free IN.kicad_pcb -o OUT.kicad_pcb [--pin REF.NUM[,...]] [--move REF --by DX,DY] [--reach MM] [astar route's flags]
                                                                the pads the route leaves shut in, freed: the copper within 2 mm of
                                                                each (then 3) lifted, whichever net's, and that patch routed

@@ -756,3 +756,89 @@ fn a_pairs_half_named_to_be_laid_again_is_laid_with_its_mate_as_the_pair() {
     }
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A board of one-pad parts, drawn bare for a test: 20 x 12 mm, two layers, each part a 0.6 mm square
+/// pad on the front at its place, on its net.
+fn pads_board(dir: &Path, parts: &[(&str, f64, f64, &str)]) -> String {
+    let id = |n: usize| format!("00000000-0000-4000-8000-{:012}", n);
+    let mut text = String::from("(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n\t(generator_version \"10.0\")\n\t(general\n\t\t(thickness 1.6)\n\t\t(legacy_teardrops no)\n\t)\n\t(paper \"A4\")\n\t(layers\n\t\t(0 \"F.Cu\" signal)\n\t\t(2 \"B.Cu\" signal)\n\t\t(25 \"Edge.Cuts\" user)\n\t)\n");
+    for (k, (r, x, y, net)) in parts.iter().enumerate() {
+        let n = 10 * (k + 1);
+        text += &format!(
+            "\t(footprint \"t:pad\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"{}\")\n\t\t(at {} {})\n\t\t(property \"Reference\" \"{}\"\n\t\t\t(at 0 -1 0)\n\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"{}\")\n\t\t)\n\t\t(pad \"1\" smd rect\n\t\t\t(at 0 0)\n\t\t\t(size 0.6 0.6)\n\t\t\t(layers \"F.Cu\")\n\t\t\t(net \"{}\")\n\t\t\t(uuid \"{}\")\n\t\t)\n\t)\n",
+            id(n),
+            x,
+            y,
+            r,
+            id(n + 1),
+            net,
+            id(n + 2)
+        );
+    }
+    let c = [(0.0, 0.0), (20.0, 0.0), (20.0, 12.0), (0.0, 12.0)];
+    for k in 0..4 {
+        text += &format!("\t(gr_line\n\t\t(start {} {})\n\t\t(end {} {})\n\t\t(stroke\n\t\t\t(width 0.1)\n\t\t\t(type default)\n\t\t)\n\t\t(layer \"Edge.Cuts\")\n\t\t(uuid \"{}\")\n\t)\n", c[k].0, c[k].1, c[(k + 1) % 4].0, c[(k + 1) % 4].1, id(900 + k));
+    }
+    text += ")\n";
+    let bare = dir.join("bare.kicad_pcb");
+    std::fs::write(&bare, text).unwrap();
+    bare.to_str().unwrap().to_string()
+}
+
+/// The board of the two tests below, routed: P1 and P2, a stated pair of net V, 1.5 mm apart at y 3
+/// with V's third pad off to the right, and net X as one straight track down x 7.25 from y 4.5 to
+/// y 10. Moved 4 mm down, the pair stands either side of X's track, 0.35 mm clear of it.
+fn astride(name: &str) -> (PathBuf, String) {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-{}-{}", name, std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("P1", 6.5, 3.0, "V"), ("P2", 8.0, 3.0, "V"), ("T1", 16.0, 3.0, "V"), ("X1", 7.25, 4.5, "X"), ("X2", 7.25, 10.0, "X")]);
+    let board = dir.join("routed.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["route", &bare, "-o", &board, "--near", "P2.1=P1.1"]);
+    assert_eq!(code, Some(0), "{}", said);
+    (dir, board)
+}
+
+/// Is there one straight piece of the net's track from the one place to the other?
+fn straight(sc: &Scene, net: &str, a: (f64, f64), b: (f64, f64)) -> bool {
+    let k = sc.nets.iter().position(|n| n.name == net).unwrap() as u16;
+    let at = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).hypot(p.1 - q.1) < 1e-6;
+    sc.copper.tracks.iter().filter(|t| t.net == k).flat_map(|t| t.path.iter()).any(|p| matches!(p, PathPiece::Line(v) if (at((v[0], v[1]), a) && at((v[2], v[3]), b)) || (at((v[0], v[1]), b) && at((v[2], v[3]), a))))
+}
+
+/// A move lays the stated pairs' tracks before it joins any net it cut. The cut takes X's track
+/// between the pair's new places; X is the shorter net and is joined before V. Joined before the
+/// pair's track is laid it runs straight on between the two pads, and the pair is left the way round.
+#[test]
+fn a_move_lays_its_stated_pairs_before_it_joins_a_net_it_cut() {
+    let (dir, board) = astride("pairs-first");
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1,P2", "--by", "0,4", "--reach", "1", "--near", "P2.1=P1.1"]);
+    assert_eq!(code, Some(0), "{}", said);
+    let sc = scene(&out);
+    assert!(straight(&sc, "V", pad(&sc, "P1.1"), pad(&sc, "P2.1")), "no straight track of V between P1.1 and P2.1\n{}", said);
+    assert!(!said.contains("the stated pair"), "{}", said);
+    let (code, said) = astar(&["route", &out, "-o", dir.join("whole.kicad_pcb").to_str().unwrap(), "--near", "P2.1=P1.1"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("2 of 2 nets joined, 0.0 mm, 0 vias"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A stated pair of a moved pad left with another net's copper between its two pads, where it came
+/// with none, is said. (Without `--reach` X's track is clear of both pads and stands: the pair's
+/// track goes round its end.)
+#[test]
+fn a_move_says_a_stated_pair_left_with_another_net_between_its_pads() {
+    let (dir, board) = astride("pair-said");
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1,P2", "--by", "0,4", "--near", "P2.1=P1.1"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: the stated pair P2.1=P1.1 (V): X's track between its two pads, near 7.25,7.00@F.Cu, none before the move"), "{}", said);
+    let sc = scene(&out);
+    assert!(!straight(&sc, "V", pad(&sc, "P1.1"), pad(&sc, "P2.1")));
+    // (and a second move that leaves it as it is says nothing of it)
+    let again = dir.join("again.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &out, "-o", &again, "--part", "T1", "--by", "0,0.5", "--near", "P2.1=P1.1"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(!said.contains("the stated pair"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}

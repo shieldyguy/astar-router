@@ -959,6 +959,8 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
             lines.push(format!("astar: move: {} is joined by a track of its net that only touches it ({}, {:.3} mm wide, its middle line {:.3} mm off the pad): no track comes onto the pad", name, net, t.width, reach(t)));
         }
     }
+    // (a stated pair of a moved pad left worse than it came: through vias, or with another net between)
+    lines.extend(pair_lines(&sc_in, &sc3, cfg, &|p: &str| is_moved(p)));
     lines.extend(routed.lines(true).iter().filter(|l| l.starts_with("astar: pair:")).cloned());
     let refill = sc.copper.zones.iter().any(|z| z.net != 0 && z.outline.len() >= 3);
     Ok(Try { ok: true, code: exit::WHOLE, lines, text, plan, mm: whole(&sc3), lost: lost_pairs, refill, what })
@@ -1037,6 +1039,92 @@ fn copper_of(sc: &Scene, name: &str) -> (f64, usize) {
         }
     };
     (sc.copper.tracks.iter().filter(|t| t.net as usize == k && !t.drawn).map(|t| t.path.iter().map(piece).sum::<f64>()).sum(), sc.copper.vias.iter().filter(|v| v.net as usize == k).count())
+}
+
+/// How a stated pair lies on a board: its net, the pads' layer, the vias in the copper that joins the
+/// two pads (none where tracks of the net on that layer join them), and another net's track or via on
+/// the straight line between the two pads on that layer (whose, which, where). None for a pair that
+/// is not two pads of one net on one layer, or that the board leaves open.
+fn pair_lies(sc: &Scene, a: &str, b: &str) -> Option<(usize, usize, usize, Option<(u16, &'static str, (f64, f64))>)> {
+    use crate::geom::seg_seg_dist2;
+    let pad_of = |name: &str| sc.pads.iter().position(|p| format!("{}.{}", p.ref_, p.num) == name);
+    let nl = sc.layers.len();
+    let on = |p: &crate::scene::Pad, l: usize| p.tht || l == if p.back { nl - 1 } else { 0 };
+    let (pa, pb) = (pad_of(a)?, pad_of(b)?);
+    let (qa, qb) = (&sc.pads[pa], &sc.pads[pb]);
+    let k = qa.net as usize;
+    let l = (0..nl).find(|&l| on(qa, l) && on(qb, l)).filter(|_| k != 0 && qb.net as usize == k)?;
+    // the net's copper as it lies: from the one pad to the other by tracks on the layer alone, else
+    // by the fewest pieces, and the vias among those
+    let Lies { ts, adj, .. } = lies(sc, k);
+    let pads = &sc.nets[k].pads;
+    let n = adj.len() - pads.len();
+    let (va, vb) = (pads.iter().position(|&p| p == pa)?, pads.iter().position(|&p| p == pb)?);
+    let way = |flat: bool| -> Option<usize> {
+        let ok = |v: usize| !flat || if v >= n { on(&sc.pads[pads[v - n]], l) } else { v < ts.len() && sc.copper.tracks[ts[v]].layer == l };
+        let mut from: Vec<Option<usize>> = vec![None; adj.len()];
+        let mut todo = std::collections::VecDeque::from([n + va]);
+        from[n + va] = Some(n + va);
+        while let Some(u) = todo.pop_front() {
+            if u == n + vb {
+                let (mut vias, mut at) = (0, u);
+                while at != n + va {
+                    vias += (at < n && at >= ts.len()) as usize;
+                    at = from[at].unwrap();
+                }
+                return Some(vias);
+            }
+            for &v in adj[u].iter().filter(|&&v| ok(v)) {
+                if from[v].is_none() {
+                    from[v] = Some(u);
+                    todo.push_back(v);
+                }
+            }
+        }
+        None
+    };
+    let vias = match way(true) {
+        Some(_) => 0,
+        None => way(false)?,
+    };
+    let (ca, cb) = ((qa.x, qa.y), (qb.x, qb.y));
+    // (said where the track is nearest the middle of the line between the two pads)
+    let mid = ((ca.0 + cb.0) / 2.0, (ca.1 + cb.1) / 2.0);
+    let nearest = |s: &((f64, f64), (f64, f64))| {
+        let (dx, dy) = (s.1 .0 - s.0 .0, s.1 .1 - s.0 .1);
+        let u = (((mid.0 - s.0 .0) * dx + (mid.1 - s.0 .1) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
+        (s.0 .0 + dx * u, s.0 .1 + dy * u)
+    };
+    let track = sc.copper.tracks.iter().filter(|t| t.net as usize != k && !t.drawn && t.layer == l).find_map(|t| track_lines(t).into_iter().find(|s| seg_seg_dist2(ca, cb, s.0, s.1).sqrt() <= t.width / 2.0).map(|s| (t.net, "track", nearest(&s))));
+    let via = sc.copper.vias.iter().filter(|v| v.net as usize != k && v.span.map_or(true, |(x, z)| x.min(z) <= l && l <= x.max(z))).find(|v| seg_seg_dist2(ca, cb, (v.x, v.y), (v.x, v.y)).sqrt() <= v.size / 2.0).map(|v| (v.net, "via", (v.x, v.y)));
+    Some((k, l, vias, track.or(via)))
+}
+
+/// What a move leaves a stated pair of a moved pad as, a line a pair, where that is worse than the pair
+/// came: joined through more vias, or with another net's copper between its two pads where there was
+/// none (`pair_lies`; `sc0` the board as it came).
+fn pair_lines(sc0: &Scene, sc: &Scene, cfg: &Cfg, moved: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    for (a, b) in cfg.near.iter().chain(cfg.bypass.iter()).chain(cfg.taps.iter()) {
+        if (!moved(a) && !moved(b)) || seen.iter().any(|x| (x.0 == a && x.1 == b) || (x.0 == b && x.1 == a)) {
+            continue;
+        }
+        seen.push((a.as_str(), b.as_str()));
+        let Some((k, l, vias, between)) = pair_lies(sc, a, b) else { continue };
+        let (vias0, between0) = pair_lies(sc0, a, b).map_or((0, false), |x| (x.2, x.3.is_some()));
+        let mut said: Vec<String> = Vec::new();
+        if vias > vias0 {
+            said.push(format!("joined through {} via(s), {} before the move: no track of its own joins the two on {}", vias, vias0, sc.layers[l]));
+        }
+        if let Some((net, what, at)) = between.filter(|_| !between0) {
+            said.push(format!("{}'s {} between its two pads, near {:.2},{:.2}@{}, none before the move", sc.nets[net as usize].name, what, at.0, at.1, sc.layers[l]));
+        }
+        if !said.is_empty() {
+            out.push(format!("astar: move: the stated pair {}={} ({}): {}", a, b, sc.nets[k].name, said.join("; ")));
+        }
+    }
+    out
 }
 
 /// The stated pairs of a plan that have their track, by net: "CAP=PIN".

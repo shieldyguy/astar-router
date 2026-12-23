@@ -171,7 +171,12 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   ends in: a pour cut in two between such pads is linked again.
   A stated pair the board came without a track for is looked for a way only where the move is: at the
   moved pads, where they stood and where they stand, at a pad named to be laid again, and where copper
-  is lifted before the first round. One whose pads stand joined is laid none there either. A pair the
+  is lifted before the first round. One whose pads stand joined is laid none there either. The tracks
+  found are laid before any net is joined again (`net::near_first`: a route begun from copper that
+  stands lays its near pairs' tracks after the bypass pairs' and the differential pairs, each on its
+  net's job, and that job takes them as laid in its turn): a net the move cut is joined round them,
+  not across the lane between a pair's two pads. A route from nothing lays a net's near pairs in that
+  net's own turn. A pair the
   move gives room is said, not laid (`a gain to be had`):
   `astar move --again NET` on the board written lays that net again, the pair's track with it.
   What the copper that changed has that a tree has not, and the board came without, is said the same
@@ -189,6 +194,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   on a courtyard layer, by the lines' middles, a stepped outline as it is drawn and not its hull or
   its box; front against front and back against back; 0.01 mm into each other passes, since the
   check draws each in by 0.005 mm before it compares two. `astar free --move` says the same.
+  A stated pair (near, bypass, tap) of a moved pad left worse than it came is said, a line a pair
+  (`pair_lies`): its two pads joined through more vias than before (none where tracks of the net on
+  the pads' layer join them), or another net's track or via on the straight line between the two
+  pads on that layer where there was none.
   Fixed, and only cut where a moved pad stood or now stands: the rest of such a net's copper (what
   joins two pads: a bypass pair's track, a tie), the copper of a net with a tap, and of a pair or a
   net with no pour that the run states a near or bypass pair on unless the move unsettles it (then, with more than the least lifted, it
