@@ -104,7 +104,7 @@ fn laid(rd: &Read, routed: &Routed, seed: u64) -> Result<String, String> {
 fn lays(r: &crate::Routed, pairs: bool) -> Vec<String> {
     let ro = &r.router;
     let laid = |j: &&crate::route::Job| (!j.tracks.is_empty() || !j.vias.is_empty()) && pairs == (j.kind.name == "bypass");
-    let mut v: Vec<String> = ro.jobs.iter().filter(laid).map(|j| j.net).chain(ro.room.iter().filter(|_| pairs).map(|&p| ro.sc.pads[p].net)).map(|n| ro.sc.nets[n as usize].name.clone()).collect();
+    let mut v: Vec<String> = ro.jobs.iter().filter(laid).map(|j| j.net).chain(ro.room.iter().filter(|_| pairs).map(|x| ro.sc.pads[x.0].net)).map(|n| ro.sc.nets[n as usize].name.clone()).collect();
     v.sort();
     v.dedup();
     v

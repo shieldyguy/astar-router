@@ -354,13 +354,15 @@ impl Router {
         let stands = self.joined(b, &mates) || self.joined(b, &self.old.near[k].1);
         let found = if d > reach || unread || (stands && self.cfg.pairs_at.is_none()) { None } else { self.pair_way(net, b, &mates, l, reach) };
         // (a way a pair that stands joined has now is noted where a route would keep it: laid as the
-        // route lays it, it is no longer than the reach. Each look says it anew)
-        self.room.retain(|&p| p != b);
+        // route lays it, it is no longer than the reach. Each look says it anew, of this pair: a pad
+        // may stand in two)
+        let own = (b, self.old.near[k].1[0]);
+        self.room.retain(|x| *x != own);
         if let Some((path, _)) = found.clone().filter(|_| stands && self.near_fault(net, l, &found).is_none()) {
             if let Some((_, _, run)) = self.lay_pair(j, b, &mates, l, path) {
                 self.take_up(j);
                 if run <= reach {
-                    self.room.push(b);
+                    self.room.push(own);
                 }
             }
         }

@@ -219,7 +219,8 @@ fn a_pair_that_stands_joined_has_room_noted_only_for_a_way_a_route_would_keep() 
     };
     let read = |j1: f64| route(whole(j1), &Cfg { pairs_at: Some(vec![(3.0, 0.0, 7.0, 4.0)]), ..pair() }).unwrap();
     let (near, far) = (read(2.3), read(1.5));
-    let c1 = near.router.sc.pads.iter().position(|p| p.ref_ == "C1").unwrap();
+    let at = |name: &str| near.router.sc.pads.iter().position(|p| p.ref_ == name).unwrap();
+    let (c1, u1) = (at("C1"), at("U1"));
     for r in [&near, &far] {
         assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
         // (no track is laid for it either way: its pads stand joined)
@@ -230,7 +231,7 @@ fn a_pair_that_stands_joined_has_room_noted_only_for_a_way_a_route_would_keep() 
     }
     assert!(far.router.room.is_empty(), "{:?}", far.router.room);
     // (noted the once, however often the pair is looked at)
-    assert_eq!(near.router.room, vec![c1]);
+    assert_eq!(near.router.room, vec![(c1, u1)]);
 }
 
 /// The plan's bypass rows: the capacitor's pad, is its track laid, the capacitor it goes on from, why

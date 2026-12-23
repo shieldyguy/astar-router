@@ -279,10 +279,11 @@ impl Router {
             // (what the last laying of this net said of the pair, this one says anew or not at all: a
             // way looked for and not one to lay, `Router::near_not`, and room noted, `Router::room`,
             // which a bypass pair's own job keeps for it. A pair this laying passes by without looking,
-            // joined by now or not looked for, is left with neither)
-            self.near_not.retain(|x| x.0 != b);
+            // joined by now or not looked for, is left with neither. Of this pair: a pad may stand in
+            // two, and what was said of the other stays)
+            self.near_not.retain(|x| x.0 != b || !mates.contains(&x.1));
             if !self.bypass_job.contains_key(&k) {
-                self.room.retain(|&p| p != b);
+                self.room.retain(|x| *x != (b, mates[0]));
             }
             // (two pads the net's half of a pair's run joins already, `Job::trunk`: no second track between them)
             if self.jobs[j].trunk.as_ref().map_or(false, |t| t.pads.contains(&b) && mates.iter().any(|q| t.pads.contains(q))) {
@@ -351,7 +352,7 @@ impl Router {
                     // (a way looked for and not one to lay is said, the once: `Router::near_not`)
                     if stands {
                         match self.near_fault(net, l, &found) {
-                            None => self.room.push(b),
+                            None => self.room.push((b, mates[0])),
                             Some(why) if !stated => self.near_not.push((b, t, why)),
                             Some(_) => {}
                         }
@@ -1310,7 +1311,7 @@ mod tests {
         let (d, c) = (at("D"), at("C"));
         assert!(r.near_not.is_empty() && r.room.is_empty());
         r.near_not.push((d, c, "the way on F.Cu is held by X".to_string()));
-        r.room.push(d);
+        r.room.push((d, c));
         let j = r.jobs.iter().position(|j| j.kind.name == super::NET.name).unwrap();
         assert_eq!(r.lift(j), vec![j]);
         r.route_job(j);

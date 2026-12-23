@@ -1,7 +1,7 @@
 //! A net's copper is a tree: a stated pair's own track is laid only where no copper that stands joins
 //! its two pads already (`Router::joined`, and in a net's job the tracks of the pairs laid before it).
 
-use astar::scene::{OldTrack, OldVia, PathPiece};
+use astar::scene::{Forbid, Keepout, OldTrack, OldVia, PathPiece};
 use astar::{route, Cfg, Routed, Scene};
 
 fn pad(r: &str, net: &str, x: f64, y: f64) -> String {
@@ -98,14 +98,46 @@ fn a_pair_old_copper_joins_the_long_way_is_laid_no_track_and_a_read_notes_its_ro
     assert_eq!(copper(&r), (Vec::new(), 0));
     assert!(r.router.room.is_empty());
     // a caller that says where copper changed has the pair looked at there: it has room, and is laid none
-    let a = r.router.sc.pads.iter().position(|p| p.ref_ == "A").unwrap();
+    let at = |name: &str| r.router.sc.pads.iter().position(|p| p.ref_ == name).unwrap();
+    let (a, b) = (at("A"), at("B"));
     let r = route(board(), &Cfg { near: pair.clone(), pairs_at: Some(vec![(3.0, 3.0, 7.0, 5.0)]), ..Cfg::default() }).unwrap();
     assert_eq!(copper(&r), (Vec::new(), 0));
-    assert_eq!(r.router.room, vec![a]);
+    assert_eq!(r.router.room, vec![(a, b)]);
     // and not where nothing changed
     let r = route(board(), &Cfg { near: pair, pairs_at: Some(vec![(9.0, 8.0, 11.0, 9.0)]), ..Cfg::default() }).unwrap();
     assert_eq!(copper(&r), (Vec::new(), 0));
     assert!(r.router.room.is_empty());
+}
+
+#[test]
+fn what_a_read_says_of_a_pair_is_kept_by_the_pair_where_a_pad_stands_in_two() {
+    // P is stated to stand by A and by B. The board came whole round the back: a track from each pad
+    // to a via, and tracks between the vias on the bottom. P has a way to A on the front, and none to
+    // B: a strip of the front between them is kept out. A read that says copper changed there looks
+    // at both pairs, and says of each what it found, whichever is looked at first: the room noted for
+    // the pair with A, the reason for the pair with B. The look at one says nothing of the other.
+    let board = || {
+        let mut sc = scene(&[pad("P", "N", 5.0, 3.0), pad("A", "N", 7.0, 3.0), pad("B", "N", 5.0, 7.0)], false);
+        for (at, v) in [((5.0, 3.0), (3.0, 3.0)), ((7.0, 3.0), (9.0, 3.0)), ((5.0, 7.0), (3.0, 7.0))] {
+            sc.copper.tracks.push(track(1, 0, at, v));
+            sc.copper.vias.push(via(1, v));
+        }
+        sc.copper.tracks.push(track(1, 1, (3.0, 3.0), (9.0, 3.0)));
+        sc.copper.tracks.push(track(1, 1, (3.0, 3.0), (3.0, 7.0)));
+        let forbid = Forbid { tracks: true, vias: true, zones: false, pads: false, footprints: false };
+        sc.keepouts.push(Keepout { layers: vec![0], poly: vec![(0.0, 4.6), (12.0, 4.6), (12.0, 5.4), (0.0, 5.4)], forbid, name: String::new(), net: 0 });
+        sc
+    };
+    for pairs in [[("P.1", "A.1"), ("P.1", "B.1")], [("P.1", "B.1"), ("P.1", "A.1")]] {
+        let r = route(board(), &Cfg { near: near(&pairs), pairs_at: Some(vec![(0.0, 0.0, 12.0, 10.0)]), ..Cfg::default() }).unwrap();
+        let at = |name: &str| r.router.sc.pads.iter().position(|p| p.ref_ == name).unwrap();
+        let (p, a, b) = (at("P"), at("A"), at("B"));
+        assert!(r.open_nets().is_empty(), "{:?}", pairs);
+        assert_eq!(copper(&r), (Vec::new(), 0), "{:?}", pairs);
+        assert_eq!(r.router.room, vec![(p, a)], "{:?}", pairs);
+        let not: Vec<(usize, usize)> = r.router.near_not.iter().map(|x| (x.0, x.1)).collect();
+        assert_eq!(not, vec![(p, b)], "{:?}: {:?}", pairs, r.router.near_not);
+    }
 }
 
 #[test]

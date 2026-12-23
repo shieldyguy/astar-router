@@ -165,13 +165,15 @@ pub struct Router {
     /// the job, the pad it goes to, the layer, the track, and whether it ends on that pad. Taken by the
     /// job's own turn; gone when the job is lifted.
     pub(crate) near_early: HashMap<usize, (usize, usize, usize, Vec<Node>, bool)>,
-    /// the pads of the stated pairs that are laid no track because copper that stands joins them to
-    /// their mates already (`bypass::joined`), and that have a way for one now that a route would keep
-    /// (a bypass pair's no longer, laid, than its reach): looked for only where the caller says copper
-    /// changed (`Cfg::pairs_at`)
-    pub room: Vec<usize>,
+    /// the stated pairs (the pad, the mate it is stated to stand by) that are laid no track because
+    /// copper that stands joins them to their mates already (`bypass::joined`), and that have a way
+    /// for one now that a route would keep (a bypass pair's no longer, laid, than its reach): looked
+    /// for only where the caller says copper changed (`Cfg::pairs_at`). By the pair: a pad may stand
+    /// in two
+    pub room: Vec<(usize, usize)>,
     /// the near pairs a way was looked for for and none laid (`net::lay_near`): the pad, the mate it
-    /// would go to, and why (`near_fault`). (A bypass pair's reason is in `bypass_why`.)
+    /// would go to, and why (`near_fault`). By the pair, as `room` is. (A bypass pair's reason is in
+    /// `bypass_why`.)
     pub near_not: Vec<(usize, usize, String)>,
     /// how many of them take a pin into the pad it points at
     pub faced: usize,
