@@ -1933,6 +1933,46 @@ fn a_pads_own_clearance_and_a_blind_vias_layers_are_asked() {
     assert_eq!(lines, vec!["P1.1 stands within 0.2 mm of a via of v at 4.40,5.00".to_string(), "P1.1 stands within 0.4 mm of pad X1.1".to_string()]);
 }
 
+/// A moved part's bare hole is kept off copper that stays as its pads are: H1, a pad of net a and a
+/// hole 1 mm across, moved up to stand with its hole 0.1 mm from x's track. The move closes only with
+/// the hole its clearance from every track of another net. It does not yet: the move closes with the
+/// hole 0.1 mm from x's track, under a rule of 0.25 (a moved part's bare holes are in no lift and no
+/// near measure of the move, and astar's check holds a bare hole only against the plan's copper).
+#[test]
+#[ignore = "a moved part's bare hole is not kept off copper that stays: an open finding"]
+fn a_moved_parts_bare_hole_is_kept_off_copper_that_stays() {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-npth-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("A2", 10.0, 8.0, "a"), ("X1", 2.0, 4.0, "x"), ("X2", 18.0, 4.0, "x")]);
+    let mut text = std::fs::read_to_string(&bare).unwrap();
+    text.truncate(text.len() - 2);
+    text += "\t(footprint \"t:hole\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"00000000-0000-4000-8000-000000004000\")\n\t\t(at 5 6)\n\t\t(property \"Reference\" \"H1\"\n\t\t\t(at 0 -1 0)\n\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"00000000-0000-4000-8000-000000004001\")\n\t\t)\n\t\t(pad \"1\" smd rect\n\t\t\t(at 0 2)\n\t\t\t(size 0.6 0.6)\n\t\t\t(layers \"F.Cu\")\n\t\t\t(net \"a\")\n\t\t\t(uuid \"00000000-0000-4000-8000-000000004002\")\n\t\t)\n\t\t(pad \"\" np_thru_hole circle\n\t\t\t(at 0 0)\n\t\t\t(size 1 1)\n\t\t\t(drill 1)\n\t\t\t(layers \"*.Cu\" \"*.Mask\")\n\t\t\t(uuid \"00000000-0000-4000-8000-000000004003\")\n\t\t)\n\t)\n";
+    text += &seg_of("a", (5.0, 8.0), (10.0, 8.0)).replace("UUID", "00000000-0000-4000-8000-000000004100");
+    text += &seg_of("x", (2.0, 4.0), (18.0, 4.0)).replace("UUID", "00000000-0000-4000-8000-000000004101");
+    text += ")\n";
+    let board = dir.join("hole.kicad_pcb").to_str().unwrap().to_string();
+    std::fs::write(&board, text).unwrap();
+    let sc = scene(&board);
+    assert!(sc.holes.iter().any(|h| (h.0 - 5.0).abs() < 1e-9 && (h.1 - 6.0).abs() < 1e-9), "{:?}", sc.holes);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "H1", "--by", "0,-1.3"]);
+    if code == Some(0) {
+        let sc = scene(&out);
+        let need = sc.rules.hole_clearance;
+        for &(hx, hy, d) in &sc.holes {
+            for t in sc.copper.tracks.iter().filter(|t| t.net != 0) {
+                for piece in &t.path {
+                    if let PathPiece::Line(v) = piece {
+                        let gap = astar::geom::seg_dist2(hx, hy, v[0], v[1], v[2], v[3]).sqrt() - d / 2.0 - t.width / 2.0;
+                        assert!(gap >= need - 1e-6, "the hole at {},{} stands {:.3} mm from a track of {}, the rule {}\n{}", hx, hy, gap, sc.nets[t.net as usize].name, need, said);
+                    }
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A lift's reach is to copper. A track 0.6 mm wide whose middle line passes 0.7 mm from a place is
 /// in a reach of 0.65 mm by its edge, and is cut where its copper leaves the reach; a track 0.2 mm
 /// wide that passes 0.8 mm from a place is not in it.
