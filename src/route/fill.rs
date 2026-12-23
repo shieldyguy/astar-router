@@ -586,7 +586,7 @@ impl Router {
                 pm.comp[l * per + y * w + x] as usize
             };
             // (a plane net's tracks are its drops', a job each)
-            for t in self.jobs.iter().filter(|o| if plane { o.net == net } else { std::ptr::eq(*o, &self.jobs[j]) }).flat_map(|o| o.tracks.iter()) {
+            for t in self.jobs.iter().filter(|o| o.net == net).flat_map(|o| o.tracks.iter()) {
                 for &p in &t.pts {
                     things[piece_at(t.layer as usize, p)] += 1;
                 }
