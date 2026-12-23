@@ -2280,8 +2280,9 @@ mod tests {
         assert!(said(&sc, &sc, false).is_empty(), "the board came with its via");
     }
 
-    /// Four pads on an H of track: each pad's two pieces to the bar are its leg, the bar is the net's.
-    /// A net of two pads has no leg.
+    /// A near pair looked for and laid no track is the call's to say only where the call is about the
+    /// pair: a pad of it moved, its net named to be laid again, or a track of its own that the board
+    /// came with and has not now. Any other pair is as the board came, and nothing is said of it.
     #[test]
     fn a_near_pair_laid_no_track_is_said_only_where_the_call_is_about_it() {
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/pour_bottom.json")).unwrap();
@@ -2304,6 +2305,8 @@ mod tests {
         assert_eq!(said(&had, false, false), [line]);
     }
 
+    /// Four pads on an H of track: each pad's two pieces to the bar are its leg, the bar is the net's.
+    /// A net of two pads has no leg.
     #[test]
     fn a_pads_leg_is_the_copper_the_rest_of_its_net_does_without() {
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/pour_bottom.json")).unwrap();
