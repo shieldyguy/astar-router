@@ -144,9 +144,9 @@ impl Router {
                     self.jobs[j].refills += 1;
                 }
                 // (the clashes are settled, and the price of one has done its work: where links weigh the
-                // way through another net against the way clear of it (`whole`), these are laid at the
-                // first price. At the last round's price no way through is ever the cheaper, and a pad
-                // whose way down was taken is joined by whatever way is clear, however long)
+                // way through another net against the way clear of it (`whole`), the price goes back to 1,
+                // and the round that lays these raises it once, as every round does. At the last round's
+                // price no way through is ever the cheaper, and a pad whose way down was taken goes far)
                 if !bad.is_empty() && self.whole {
                     self.pressure = 1.0;
                 }

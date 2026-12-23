@@ -1378,6 +1378,49 @@ mod tests {
         r.jobs.iter().filter(|j| r.sc.nets[j.net as usize].name == name).flat_map(|j| j.tracks.iter()).map(|t| t.length()).sum()
     }
 
+    /// One layer, 24 by 12 mm. A bar no track may cross stands at x = 12 from the top edge down to
+    /// y = 10.3, so the one way from S1 on its left to S2 on its right is under its foot. W's copper,
+    /// one track 5 mm wide, stands on the left between S1 and the bar: S's way bends round its end.
+    fn room() -> Scene {
+        let pad = |r: &str, net: &str, x: f64, y: f64| {
+            let h = 0.3;
+            format!(
+                r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+                x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h
+            )
+        };
+        let pads = [pad("W1", "W", 8.25, 3.1), pad("W2", "W", 8.25, 6.9), pad("S1", "S", 4.5, 7.5), pad("S2", "S", 20.0, 4.0)];
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 24, 0]}}, {{"line": [24, 0, 24, 12]}}, {{"line": [24, 12, 0, 12]}}, {{"line": [0, 12, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "W", "width": 0.4}}, {{"name": "S"}}],
+ "pads": [{}],
+ "keepouts": [{{"layers": ["B.Cu"], "poly": [[0, 0], [24, 0], [24, 12], [0, 12]], "forbid": ["tracks", "vias"]}},
+              {{"layers": ["F.Cu"], "poly": [[11.8, 0], [12.2, 0], [12.2, 10.3], [11.8, 10.3]], "forbid": ["tracks", "vias"]}}],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+            pads.join(", ")
+        );
+        let mut sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+        let w = sc.nets.iter().position(|n| n.name == "W").unwrap() as u16;
+        let track = crate::scene::OldTrack { net: w, layer: 0, width: 5.0, path: vec![crate::scene::PathPiece::Line([8.25, 3.1, 8.25, 6.9])], locked: false, drawn: false };
+        sc.warm.push((w, None, vec![track], vec![]));
+        sc
+    }
+
+    /// The ask for S's link in `room`, from S1 to S2, as a net's link is asked.
+    fn link(r: &mut crate::route::Router, priced: bool, hard: u64, rip_mm: f64) -> super::Ask {
+        let pad = |r: &crate::route::Router, name: &str| r.sc.pads.iter().position(|p| p.ref_ == name).unwrap();
+        let (from, to) = (pad(r, "S1"), pad(r, "S2"));
+        let mut sources = Vec::new();
+        r.pad_sources(from, &mut sources);
+        let a = r.acc[to][0].clone();
+        for l in r.pad_layers(to) {
+            r.search.mark_target(&r.f, l, a.y as usize, a.x as usize);
+        }
+        super::Ask { net: r.sc.pads[from].net, sources, tbox: (a.x as i32, a.y as i32, a.x as i32, a.y as i32), tlayers: 1, plane_goal: None, own_vias: vec![], own_pads: vec![], via_mm: r.cfg.via_mm, rip_mm, hard, cap: 1_000_000, priced, shut: false, down: false, full: false, what: String::new() }
+    }
+
     /// A short link keeps its straight way though another net's track was laid on it first. The way
     /// clear of W is a ring round W's end, 24 mm for 2; the way through W's track costs less with its
     /// price in, so S is laid straight, W is laid again in the round, and W's cheaper way is a jog round
@@ -1391,16 +1434,21 @@ mod tests {
         assert!(w > 20.0 && w < 23.0, "W is {} mm", w);
     }
 
-    /// The price decides, not which net is asked first: where going through costs more than the ring
-    /// (here 100 mm of track for each 0.5 mm of W's), the way clear of other copper is the way, as it
-    /// was found, and W stays where it was laid.
+    /// The price decides, not which net is asked first: where going through costs more than the ring,
+    /// the way clear of other copper is the way, as it was found, and W stays where it was laid. At 100
+    /// mm of track for each 0.5 mm of W's no step into W's copper can lead to a cheaper way, and the
+    /// search does not look past its first end. At 12 one can (the first node of W's costs little), the
+    /// search looks, and the whole way through costs a little more than the ring (the two are even
+    /// between 10.5 and 11): a way that costs more is not taken for having been looked at.
     #[test]
     fn a_link_goes_round_where_the_way_through_costs_more() {
-        let r = across(false, 100.0, false);
-        assert!(r.open_nets().is_empty());
-        let (s, w) = (mm(&r, "S"), mm(&r, "W"));
-        assert!(s > 20.0, "S is {} mm", s);
-        assert!(w < 20.5, "W is {} mm", w);
+        for rip_mm in [100.0, 12.0] {
+            let r = across(false, rip_mm, false);
+            assert!(r.open_nets().is_empty());
+            let (s, w) = (mm(&r, "S"), mm(&r, "W"));
+            assert!(s > 20.0, "at {} S is {} mm", rip_mm, s);
+            assert!(w < 20.5, "at {} W is {} mm", rip_mm, w);
+        }
     }
 
     /// A stated near pair is laid before any net is joined: W, laid first of the nets, would stand in
@@ -1450,6 +1498,39 @@ mod tests {
         assert!(!r.whole && r.jobs[job_of(&r, "W")].stood);
         let s = mm(&r, "S");
         assert!(s > 20.0, "S is {} mm", s);
+    }
+
+    /// The look for a way through other copper has the first phase's budget and no more, and where it
+    /// ends without a cheaper way the first end is the way, node for node. In `room` S's way clear of
+    /// W bends round the end of W's copper; a way through W's edge is a little shorter and costs less
+    /// with its price in, and the search finds it only after many times the nodes the clear way took:
+    /// W's copper is wide, and every node of it a cheaper way could stand on is looked at. Asked with a
+    /// budget the clear way just fits, the search stops that budget further on and gives the clear way.
+    #[test]
+    fn the_look_for_a_way_through_has_the_first_phases_budget_and_no_more() {
+        let mut r = route(room(), &cfg(false, Cfg::default().rip_mm)).unwrap().router;
+        assert!(r.open_nets().is_empty());
+        r.strict = false;
+        let j = job_of(&r, "S");
+        r.lift(j);
+        let ask = |r: &mut crate::route::Router, priced: bool, hard: u64| {
+            let q = link(r, priced, hard, 0.3);
+            let p0 = r.search.pops;
+            let got = r.solve(&q);
+            r.search.clear_targets();
+            (got, r.search.pops - p0)
+        };
+        // not priced: the way clear of W, and the nodes it took
+        let (clear, n) = ask(&mut r, false, 1_000_000);
+        assert!(matches!(&clear, Some((_, false))));
+        // priced, with nodes to spare: a way through W, found long after
+        let (through, long) = ask(&mut r, true, 1_000_000);
+        assert!(matches!(&through, Some((_, true))));
+        assert!(long > 4 * n, "the way through took {} nodes, the clear way {}", long, n);
+        // priced, with the budget the clear way just fits: the look ends that budget on, with the clear way
+        let (held, took) = ask(&mut r, true, n + 1);
+        assert_eq!(held, clear);
+        assert!(took > n && took <= 2 * n + 1, "{} nodes for a budget of {} after {}", took, n + 1, n);
     }
 
 }
