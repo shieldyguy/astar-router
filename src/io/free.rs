@@ -623,11 +623,14 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         None => (*old, 0.0, mask(sc_in, p), None, Some(sc_in.pads[p].shape.clone())),
     })).collect();
     let own_of = |p: usize| (reach.is_none() && sc_in.pads[p].net != 0).then(|| sc_in.nets[sc_in.pads[p].net as usize].name.clone());
-    // (where a pad stands the cut is a circle about its middle, the pad's half diagonal and the board's
-    // clearance, reached by a track's own copper and a via's, `scoot::Window`. A track can stay past it
-    // and nearer the pad than the two ask, where its class or the pad's asks more: the move is then
-    // refused, `nearer`)
-    let at_new: Vec<super::scoot::Window> = went.iter().enumerate().filter_map(|(k, (_, _, new))| moved_pad(&sc_in, k).map(|p| (*new, reach.unwrap_or(corner(&sc_in.pads[p]) + sc_in.rules.clearance), mask(sc_in, p), own_of(p), None))).collect();
+    // (where a pad stands the cut is a circle about its middle, the pad's half diagonal and the most
+    // that the copper about it asks of it, at least the board's clearance (`scoot::asks_round`),
+    // reached by a track's own copper and a via's, `scoot::Window`: what stands too near the pad by
+    // the check's measure comes up and is laid again)
+    let at_new: Vec<super::scoot::Window> = went.iter().enumerate().filter_map(|(k, (_, _, new))| moved_pad(&sc_in, k).map(|p| {
+        let c = corner(&sc_in.pads[p]);
+        (*new, reach.unwrap_or_else(|| c + super::scoot::asks_round(&sc_in, p, *new, c)), mask(sc_in, p), own_of(p), None)
+    })).collect();
     // The least: of a net that can be laid again whole, only what a moved pad itself forces comes up
     // before the route: any such net's copper in the pad's circle where it stands, as of fixed copper.
     // The rest stands as it lies, and gives way only where the rounds lay a net through it.

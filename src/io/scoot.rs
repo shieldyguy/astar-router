@@ -1557,6 +1557,52 @@ pub fn pad_mask(sc: &Scene, p: usize) -> u32 {
     }
 }
 
+/// How far past its half diagonal (`corner`) a lift round pad `p`, set down at `at`, must reach so that
+/// no other net's track or via it stands too near stays: the most that any such copper within its own
+/// ask of the pad asks of it, by the measure `stands_near` takes (the check's: the rule between the two
+/// nets on the layers they share, and the pad's own clearance), and never less than the board's
+/// clearance, the reach the lift had before.
+pub fn asks_round(sc: &Scene, p: usize, at: (f64, f64), corner: f64) -> f64 {
+    let rules = crate::check::rules::Rules::new(sc);
+    let pad = &sc.pads[p];
+    let pm = pad_mask(sc, p);
+    let need = |net: u16, common: u32| rules.between(pad.net, net, common).max(pad.clearance);
+    let to_seg = |a: (f64, f64), b: (f64, f64)| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len2 = dx * dx + dy * dy;
+        let u = if len2 < 1e-18 { 0.0 } else { (((at.0 - a.0) * dx + (at.1 - a.1) * dy) / len2).clamp(0.0, 1.0) };
+        hypot(a.0 + u * dx - at.0, a.1 + u * dy - at.1)
+    };
+    let mut most = sc.rules.clearance;
+    for t in sc.copper.tracks.iter().filter(|t| (t.net != pad.net || pad.net == 0) && pm >> t.layer & 1 == 1) {
+        let n = need(t.net, 1 << t.layer);
+        if n <= most {
+            continue;
+        }
+        let near = t.path.iter().any(|piece| {
+            let pts = match piece {
+                PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
+                PathPiece::Arc(v) => crate::geom::arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.005),
+            };
+            pts.windows(2).any(|w| to_seg(w[0], w[1]) - t.width / 2.0 < corner + n)
+        });
+        if near {
+            most = n;
+        }
+    }
+    for v in sc.copper.vias.iter().filter(|v| v.net != pad.net || pad.net == 0) {
+        let common = pm & v.span.map_or(u32::MAX, |(a, z)| (a.min(z)..=a.max(z)).fold(0u32, |m, l| m | (1 << l)));
+        if common == 0 {
+            continue;
+        }
+        let n = need(v.net, common);
+        if n > most && hypot(v.x - at.0, v.y - at.1) - v.size / 2.0 < corner + n {
+            most = n;
+        }
+    }
+    most
+}
+
 /// As `lift_window_sparing`, each place reaching only on its own layers: what a pad on one side of
 /// the board is too near.
 pub fn lift_at(rd: &Read, sc: &Scene, windows: &[Window], spare: &[String]) -> Result<Lifted, String> {
@@ -1926,11 +1972,12 @@ pub struct Near {
     pub line: String,
 }
 
+
 /// Where a part stands too near what is not its own: its pads against the other nets' copper and the
 /// other parts' pads, one a place. What a pair asks is what the board's own check asks of it: the
 /// rule between the two nets on the layers they share (`check::rules`) and each one's own clearance
-/// (a pad's), never less than the board's clearance; and a gap is short where that check finds it
-/// short (`check::EPS`): the route lays to within less of a clearance than that.
+/// (a pad's); and a gap is short where that check finds it short (`check::EPS`): the route lays to
+/// within less of a clearance than that.
 pub fn stands_near(sc: &Scene, part: &str) -> Vec<Near> {
     let mut out = Vec::new();
     let nl = sc.layers.len();
@@ -1938,9 +1985,8 @@ pub fn stands_near(sc: &Scene, part: &str) -> Vec<Near> {
     let short = |gap: f64, clr: f64| gap < clr - crate::check::EPS;
     let rules = crate::check::rules::Rules::new(sc);
     for (pi, p) in sc.pads.iter().enumerate().filter(|(_, p)| p.ref_ == part) {
-        // (what the pad and another net's copper on the layers of `common` ask, `own` the other's own;
-        // never less than the board's clearance, the least the move asked before)
-        let need = |net: u16, common: u32, own: f64| rules.between(p.net, net, common).max(sc.rules.clearance).max(p.clearance).max(own);
+        // (what the pad and another net's copper on the layers of `common` ask, `own` the other's own)
+        let need = |net: u16, common: u32, own: f64| rules.between(p.net, net, common).max(p.clearance).max(own);
         let name = format!("{}.{}", p.ref_, p.num);
         for t in sc.copper.tracks.iter().filter(|t| (t.net != p.net || p.net == 0) && mask(p) & (1 << t.layer) != 0) {
             let clr = need(t.net, 1 << t.layer, 0.0);

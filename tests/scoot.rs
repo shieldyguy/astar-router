@@ -1859,6 +1859,80 @@ fn what_stands_too_near_is_what_the_pair_asks() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A stayed track of a class that asks more than the board's clearance, which a moved pad comes to
+/// stand within that class's ask of, is lifted and laid again round the pad: the move closes and what
+/// it writes has no pad too near. x asks 0.4 mm; P1 is set down 0.35 mm from x's track, its edge past
+/// the board's 0.2 mm reach from the pad's half diagonal.
+#[test]
+fn a_stayed_track_of_a_class_that_asks_more_comes_up_for_a_moved_pad() {
+    let parts = [("P1", 5.0, 6.0, "a"), ("P2", 5.0, 10.0, "a"), ("X1", 2.0, 3.0, "x"), ("X2", 8.0, 3.0, "x")];
+    let ways: [(&str, &[(f64, f64)]); 2] = [("a", &[(5.0, 6.0), (5.0, 10.0)]), ("x", &[(2.0, 3.0), (8.0, 3.0)])];
+    let (dir, board) = pads_drawn("class-comes-up", &parts, &ways);
+    let pro = r#"{"net_settings": {"classes": [{"name": "Default", "clearance": 0.2, "track_width": 0.2, "priority": 2147483647}, {"name": "Wide", "clearance": 0.4, "priority": 0}], "netclass_assignments": {"x": ["Wide"]}}}"#;
+    std::fs::write(dir.join("drawn.kicad_pro"), pro).unwrap();
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1", "--by", "0,-2.25"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(!said.contains("stands within"), "{}", said);
+    assert_eq!(pad(&scene(&out), "P1.1"), (5.0, 3.75));
+    assert_eq!(astar::io::scoot::pads_stand(&scene(&out), "P1"), Vec::<String>::new());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A scene of one pad P1 (net a, Default) at 5,5, 0.6 mm square, through the board when `tht`, on
+/// `layers`, with the rules, classes and pair given, and `copper` (scene 2's) on it.
+fn one_pad_scene(layers: &str, tht: bool, extra_pads: &str, copper: &str) -> String {
+    format!(
+        r#"{{"version": 2, "stack": {{"copper": [{}]}},
+          "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.1, "layers": [{{"layer": "B.Cu", "clearance": 0.3}}]}},
+          "classes": [{{"name": "Wide", "clearance": 0.4}}, {{"name": "Fine", "clearance": 0.15}}],
+          "class_pairs": [{{"a": "Default", "b": "Fine", "clearance": 0.1}}],
+          "outline": [{{"line": [0, 0, 10, 0]}}, {{"line": [10, 0, 10, 10]}}, {{"line": [10, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+          "nets": [{{"name": "a"}}, {{"name": "w", "class": "Wide"}}, {{"name": "f", "class": "Fine"}}, {{"name": "b"}}, {{"name": "v"}}, {{"name": "o"}}],
+          "pads": [{{"ref": "P1", "num": "1", "net": "a", "at": [5, 5], "tht": {}, "shape": {{"poly": [[4.7, 4.7], [5.3, 4.7], [5.3, 5.3], [4.7, 5.3]]}}}}{}]{}}}"#,
+        layers, tht, extra_pads, copper
+    )
+}
+
+/// What a moved pad stands too near is what astar's check finds of the same copper beside it, on the
+/// same board: a track of a class that asks 0.4 mm 0.3 mm off (said), one whose class pair with the
+/// pad's asks 0.1 mm 0.15 mm off (not said, under the board's 0.2), and on the back, where a layer rule
+/// asks 0.3 mm, one 0.25 mm off (said). stands_near reads them as copper on the board, the check as
+/// the plan's.
+#[test]
+fn what_stands_too_near_is_what_the_check_finds() {
+    let line = |y0: f64, x0: f64, x1: f64, y1: f64| format!("{{\"line\": [{}, {}, {}, {}]}}", x0, y0, x1, y1);
+    let w = format!("{{\"layer\": \"F.Cu\", \"width\": 0.2, \"path\": [{}]}}", line(4.3, 3.0, 7.0, 4.3));
+    let f = format!("{{\"layer\": \"F.Cu\", \"width\": 0.2, \"path\": [{}]}}", line(5.55, 3.0, 7.0, 5.55));
+    let b = "{\"layer\": \"B.Cu\", \"width\": 0.2, \"path\": [{\"line\": [5.65, 3, 5.65, 7]}]}".to_string();
+    let with_net = |t: &str, n: &str| t.replacen("{", &format!("{{\"net\": \"{}\", ", n), 1);
+    let board = one_pad_scene("\"F.Cu\", \"B.Cu\"", true, "", &format!(", \"copper\": {{\"tracks\": [{}, {}, {}]}}", with_net(&w, "w"), with_net(&f, "f"), with_net(&b, "b")));
+    let sc = Scene::parse(&board).expect("the scene reads");
+    let mut said: Vec<String> = astar::io::scoot::stands_near(&sc, "P1").into_iter().map(|n| sc.nets[n.net as usize].name.clone()).collect();
+    said.sort();
+    let bare = one_pad_scene("\"F.Cu\", \"B.Cu\"", true, "", "");
+    let sc2 = Scene::parse(&bare).expect("the scene reads");
+    let plan = format!("{{\"version\": 1, \"nets\": [{{\"name\": \"w\", \"tracks\": [{}]}}, {{\"name\": \"f\", \"tracks\": [{}]}}, {{\"name\": \"b\", \"tracks\": [{}]}}]}}", w, f, b);
+    let plan = astar::check::plan::Plan::from_json(&astar::json::parse(&plan).unwrap()).expect("the plan reads");
+    let r = astar::check::check(&sc2, &plan, &[]);
+    let mut found: Vec<String> = r.findings.iter().filter(|x| x.kind == "clearance" && x.detail.contains("pad P1.1")).map(|x| x.net.clone()).collect();
+    found.sort();
+    assert_eq!(said, vec!["b".to_string(), "w".to_string()]);
+    assert_eq!(said, found, "{}", r.findings.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("\n"));
+}
+
+/// The other pad's own clearance is asked, and a via is held to a pad only where the two share a
+/// layer: on three layers, X1.1 (net o, its own clearance 0.4) 0.3 mm from P1.1 is said; a via of v on
+/// In1.Cu to B.Cu 0.1 mm from P1.1 on the front is not, a through via of v 0.1 mm off is.
+#[test]
+fn a_pads_own_clearance_and_a_blind_vias_layers_are_asked() {
+    let pads = r#", {"ref": "X1", "num": "1", "net": "o", "at": [5, 5.9], "clearance": 0.4, "shape": {"poly": [[4.7, 5.6], [5.3, 5.6], [5.3, 6.2], [4.7, 6.2]]}}"#;
+    let copper = r#", "copper": {"vias": [{"net": "v", "at": [5, 4.4], "size": 0.4, "drill": 0.2, "layers": ["In1.Cu", "B.Cu"]}, {"net": "v", "at": [4.4, 5], "size": 0.4, "drill": 0.2}]}"#;
+    let sc = Scene::parse(&one_pad_scene("\"F.Cu\", \"In1.Cu\", \"B.Cu\"", false, pads, copper)).expect("the scene reads");
+    let lines = astar::io::scoot::pads_stand(&sc, "P1");
+    assert_eq!(lines, vec!["P1.1 stands within 0.2 mm of a via of v at 4.40,5.00".to_string(), "P1.1 stands within 0.4 mm of pad X1.1".to_string()]);
+}
+
 /// A lift's reach is to copper. A track 0.6 mm wide whose middle line passes 0.7 mm from a place is
 /// in a reach of 0.65 mm by its edge, and is cut where its copper leaves the reach; a track 0.2 mm
 /// wide that passes 0.8 mm from a place is not in it.

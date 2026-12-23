@@ -131,13 +131,14 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   reads the overlap as a joint, the route does not (`Scene::rim`, `route/old.rs`). Where that track
   cannot be laid the board is routed as KiCad reads it, and the move says the pad is joined by the
   rim alone. Of
-  any other net: its copper in a circle about the pad's middle, the pad's half diagonal and the
-  board's clearance in radius, a track and a via each by its own copper (a track is cut where its
+  any other net: its copper in a circle about the pad's middle, the pad's half diagonal and the most
+  the copper there asks of the pad in radius (the pair's, as astar's check asks it: a track of a class
+  that asks more than the board's clearance widens the circle; never less than the board's
+  clearance), a track and a via each by its own copper (a track is cut where its
   edge leaves the circle, its middle line half its own width further out), on the pad's own layers (a
-  track on the far side of the board from a pad on one side stays). A track that stays past the
-  circle can still be nearer the pad than the two ask, where the track's class or the pad's asks more
-  than the board's clearance (the pair's, as astar's check asks it): it is not lifted, the move says
-  the pad stands too near it, and nothing is written. What a cut leaves on no pad comes
+  track on the far side of the board from a pad on one side stays). What stands too near a moved pad
+  by that measure comes up and is laid again; the move saying after the route that what moved stands
+  too near what stayed is a fault. What a cut leaves on no pad comes
   up with it. Every net then stands as it lies, its copper its own job's (`route/warm.rs`), and each
   net cut is joined again by its job from what stands of it: the standing ends are the ends of what
   is laid, so the net keeps its order. A net that stands gives way only where a net is laid through
