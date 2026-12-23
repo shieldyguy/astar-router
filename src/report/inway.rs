@@ -30,8 +30,9 @@ pub struct Row {
     /// its track as laid and as the board came, and the straight way, mm
     pub mm: f64,
     pub straight: f64,
-    /// the straight way as track runs it, each leg along the board and at 45 degrees, mm: no track
-    /// between those pads is shorter
+    /// the straight way as track runs it, each leg of the shortest tree over the pads along the board
+    /// and at 45 degrees, mm: between two pads no track is shorter; among three or more only one that
+    /// branches off another track is
     pub run: f64,
     /// what going round the blockers accounts for, mm
     pub round: f64,

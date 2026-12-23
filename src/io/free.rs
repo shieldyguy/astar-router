@@ -354,14 +354,14 @@ fn bounds(v: &[(f64, f64, f64, f64)]) -> Option<(f64, f64, f64, f64)> {
 ///
 /// The least: only the copper at the moved pads. Of a moved pad's own net, the track that stood on
 /// the pad where it stood (its middle line in the pad's own shape; a via stays). Of every other net,
-/// what the pad now stands on or nearer than the clearance. Each net cut is joined again by its own
+/// what lies in the pad's circle where it stands (`at_new` in `move_as`). Each net cut is joined again by its own
 /// job from what stands of it, so it keeps its order; every net stands as it lies, its copper its
 /// job's own (`route::warm`), and one a net is laid through gives way by that stretch alone
 /// (`route::tear`). What the routing leaves ending on nothing is trimmed, with what it laid on track
 /// of its own net (`scoot::trim_moved`).
 ///
 /// Where that leaves a pad open, the nets the move unsettles are lifted whole and routed in the first
-/// round: the moved pads' own, those whose copper the pads now stand on or nearer than the clearance,
+/// round: the moved pads' own, those with copper in the pads' circles where they stand,
 /// those that go the long way with a moved pad on their straight way (`report::inway`), those the board came with open.
 /// Every other net with no pour, plane, tap or pair stands as it lies and is lifted and routed again
 /// only where the rounds lay a net through it: first each standing pad's leg as its own job
@@ -523,16 +523,22 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     // comes up with what else the pad's going leaves on no pad (`lone_of`, below), or other copper of
     // the net ends on it, or it is that copper's way into the net's fill, and it stays for the pad to
     // be joined to again. Where the pad stands, nothing of its own net comes up for standing near it.
-    // (`--reach` cuts every net alike, round the pads.)
+    // (`--reach` cuts every net alike where the pad stands; where it stood the cut is of the pad's own
+    // net, as without it: `not_own_fixed`, `not_own`.)
     let at_old: Vec<super::scoot::Window> = went.iter().enumerate().filter_map(|(k, (_, old, _))| moved_pad(&sc_in, k).map(|p| match reach {
         Some(r) => (*old, r, mask(sc_in, p), None, None),
         None => (*old, 0.0, mask(sc_in, p), None, Some(sc_in.pads[p].shape.clone())),
     })).collect();
     let own_of = |p: usize| (reach.is_none() && sc_in.pads[p].net != 0).then(|| sc_in.nets[sc_in.pads[p].net as usize].name.clone());
+    // (where a pad stands the cut is a circle about its middle, the pad's half diagonal and the board's
+    // clearance, reached by a track's middle line and a via's copper. A wide track, or one of a class
+    // that asks more clearance, can stay past it and nearer the pad than its clearance: the move is
+    // then refused, `scoot::pads_stand`)
     let at_new: Vec<super::scoot::Window> = went.iter().enumerate().filter_map(|(k, (_, _, new))| moved_pad(&sc_in, k).map(|p| (*new, reach.unwrap_or(corner(&sc_in.pads[p]) + sc_in.rules.clearance), mask(sc_in, p), own_of(p), None))).collect();
     // The least: of a net that can be laid again whole, only what a moved pad itself forces comes up
-    // before the route: any such net's copper the pad now stands on or nearer than the clearance, as of
-    // fixed copper. The rest stands as it lies, and gives way only where the rounds lay a net through it.
+    // before the route: any such net's copper in the pad's circle where it stands, as of fixed copper,
+    // the circle wider by half the widest such track. The rest stands as it lies, and gives way only
+    // where the rounds lay a net through it.
     // (a track is cut by its middle line, `scoot::lift_window`: where a pad stands the reach is to the
     // middle line of the widest such track that keeps its clearance from the pad's corner)
     // Of a moved pad's own net, where the pad stands, only the track it stands on or touches comes up
@@ -594,8 +600,8 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     let (rd_c, sc_c) = run_cut.as_ref().map_or((rd0, sc0), |x| (&x.0, &x.1));
     let own_cut: Vec<String> = own.iter().cloned().chain(again_fixed.iter().map(|&p| sc0.nets[sc0.pads[p].net as usize].name.clone())).collect();
     // Fixed copper first: of the parts' own fixed nets the track that stood on the pads where they stood
-    // comes up, with what that leaves on no pad, and of any other fixed net what the pads now stand on
-    // or nearer than the clearance. (A free net is not cut here.)
+    // comes up, with what that leaves on no pad, and of any other fixed net what lies in the pads'
+    // circles where they stand (`at_new`). (A free net is not cut here.)
     let not_own_fixed: Vec<String> = all_names.iter().filter(|n| !own_cut.contains(n) || free(n)).cloned().collect();
     let frees: Vec<String> = all_names.iter().filter(|n| free(n)).cloned().collect();
     // (a board is read again only where a lift took something off it)
@@ -1161,8 +1167,9 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     }
     // A moved pad that stands on none of the place it stood: its net is joined from the copper that
     // stood there, and laid again whole it need not go by that place. One line names those nets, the
-    // ones a line above names already left out, those that cannot be laid again whole, and those as
-    // short as track between their pads can be (`Row::run`), which laid again come no shorter.
+    // ones a line above names already left out, those that cannot be laid again whole, and those no
+    // longer than their straight way as track runs it (`Row::run`): of two pads such a net laid again
+    // comes no shorter, of more only by a branch off a track.
     if least {
         let mut clear: Vec<String> = (0..went.len())
             .filter_map(|k| moved_pad(&sc_in, k).zip(moved_pad(&sc0, k)))

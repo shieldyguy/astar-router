@@ -122,12 +122,18 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   join the pad off its middle or by its rim, and the pad's way is laid from its middle. A via of its
   own net beside the pad, where it stood or where it stands, is not in its way: it stays, and the
   pad is joined to the net's copper as that lies. A pad set down on the rim of such a via (the via's
-  copper on the pad, its middle off it) is joined to it by a track from the pad's middle: KiCad
+  copper on the pad, its middle off it) is joined to its net's copper by a track from the pad's
+  middle, to that via or to other copper of the net: KiCad
   reads the overlap as a joint, the route does not (`Scene::rim`, `route/old.rs`). Where that track
   cannot be laid the board is routed as KiCad reads it, and the move says the pad is joined by the
   rim alone. Of
-  any other net: what the pad now stands on or nearer than the clearance, on the pad's own layers (a
-  track on the far side of the board from a pad on one side stays). What a cut leaves on no pad comes
+  any other net: its copper in a circle about the pad's middle, the pad's half diagonal and the
+  board's clearance in radius, a track by its middle line and a via by its copper (for the nets that
+  can be laid again whole the circle is wider by half their widest track), on the pad's own layers (a
+  track on the far side of the board from a pad on one side stays). A track that stays past the
+  circle can still be nearer the pad than its clearance, a wide one of a net whose copper is fixed or
+  one of a class that asks more than the board's clearance: it is not lifted, the move says the pad
+  stands too near it, and nothing is written. What a cut leaves on no pad comes
   up with it. Every net then stands as it lies, its copper its own job's (`route/warm.rs`), and each
   net cut is joined again by its job from what stands of it: the standing ends are the ends of what
   is laid, so the net keeps its order. A net that stands gives way only where a net is laid through
@@ -227,7 +233,8 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   joins two pads: a bypass pair's track, a tie), the copper of a net with a tap, and of a pair or a
   net with no pour that the run states a near or bypass pair on unless the move unsettles it (then, with more than the least lifted, it
   is routed whole in the first round with its pairs' jobs, a pair as a pair with its mate). `--reach MM` sets the circle about
-  a pad that the cut takes, where the pad was and where it is, in place of the pad's own shape, of every net alike. The route's flags are
+  a pad that the cut takes: where the pad is, of every net alike, its own with the others; where it
+  was, in place of the pad's own shape, and there of the pad's own net alone, as without it. The route's flags are
   `astar route`'s, and `--plan` writes the patch's plan, its `bypass` rows for the pairs of the nets it
   laid. A pad left open, a part on another part's pads, or one too near what stays: the lines say
   which, OUT is not written, exit 1. A locked part is refused. `astar: move: for NET: ...` comes first, for the nets the move is for: track and vias against the straight way between its pads, before and after. `astar: move: NET: ...` says of each other net laid again its track and vias before and
@@ -241,7 +248,9 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   step aside and back on the grid is the same track drawn again. A moved pad
   that stands on none of the place it stood has its net joined from the copper that stood there:
   one line names those nets with the same command, less those a line above names, those whose
-  copper is fixed and those as short as track between their pads can be (`inway::Row::run`). A last
+  copper is fixed and those no longer than their straight way as track runs it (`inway::Row::run`:
+  the legs of the shortest tree over the net's pads, each along the board and at 45 degrees; between
+  two pads no track is shorter, among three or more only one that branches off another). A last
   line counts the pieces of track and the vias the board came with that the board written has not,
   and says what was cut at the pads, what gave way, what was laid again whole, what the rounds
   lifted and what was routed first, each only where it names a net, then the rounds and the time;
