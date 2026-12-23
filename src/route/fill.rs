@@ -585,7 +585,8 @@ impl Router {
                 let (x, y) = self.f.node_near(p.0, p.1);
                 pm.comp[l * per + y * w + x] as usize
             };
-            // (a plane net's tracks are its drops', a job each)
+            // (the net's tracks, whichever job holds them: a plane net's are its drops', a job each, and
+            // in a move a pad's way down into a pour stands as that pad's own job)
             for t in self.jobs.iter().filter(|o| o.net == net).flat_map(|o| o.tracks.iter()) {
                 for &p in &t.pts {
                     things[piece_at(t.layer as usize, p)] += 1;
