@@ -83,6 +83,28 @@ fn fail(what: &str) -> i32 {
     exit::BAD_INPUT
 }
 
+/// Where parts stand too near what is not their own (`scoot::stands_near`) on a board, and nearer than
+/// they stood as the board came (`sc_in`: the same pads in the same order): a pad no nearer to a net's
+/// copper and pads than the board came with is the board's own, as a courtyard no further into
+/// another's is (`shared`), and is not said. `pads`: only where it is another part's pad.
+fn nearer(sc_in: &Scene, sc: &Scene, parts: &[String], pads: bool) -> Vec<String> {
+    let key = |s: &Scene, n: &super::scoot::Near| (n.pad, pad_name(s, n.pad), s.nets[n.net as usize].name.clone());
+    let mut out: Vec<String> = Vec::new();
+    for part in parts {
+        let before = super::scoot::stands_near(sc_in, part);
+        for n in super::scoot::stands_near(sc, part).into_iter().filter(|n| !pads || n.to_pad) {
+            let k = key(sc, &n);
+            let was = before.iter().filter(|b| key(sc_in, b) == k).map(|b| b.gap).fold(f64::INFINITY, f64::min);
+            if n.gap < was - crate::check::EPS {
+                out.push(n.line);
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// A board's text read as the board beside `path` is.
 fn reread(text: String, path: &str) -> Result<(Read, Scene), String> {
     let file = std::path::Path::new(path).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
@@ -110,16 +132,18 @@ fn lays(r: &crate::Routed, pairs: bool) -> Vec<String> {
     v
 }
 
-/// What a board came with, by the route's own read of it: its open nets, its check's finding lines, and
-/// the nets a read lays copper on (not joined; a stated pair with room).
+/// What a board came with, by the route's own read of it: its open nets, the pads that read leaves
+/// open (`open_pads`, each by its place among the scene's pads and its name: a move changes neither),
+/// its check's finding lines, and the nets a read lays copper on (not joined; a stated pair with room).
 struct Came {
     open: Vec<String>,
+    pads: Vec<(usize, String)>,
     faults: Vec<String>,
     laid: (Vec<String>, Vec<String>),
 }
 
 fn came_of(rd: &Read, sc: &Scene, r: &crate::Routed) -> Came {
-    Came { open: r.open_nets().iter().map(|n| n.0.to_string()).collect(), faults: crate::check::of_run(&rd.scene, sc, &r.plan()).0, laid: (lays(r, false), lays(r, true)) }
+    Came { open: r.open_nets().iter().map(|n| n.0.to_string()).collect(), pads: open_pads(r).into_iter().map(|p| (p, pad_name(&r.router.sc, p))).collect(), faults: crate::check::of_run(&rd.scene, sc, &r.plan()).0, laid: (lays(r, false), lays(r, true)) }
 }
 
 /// What is written is what is checked: the board as it will be written, read once more by the route
@@ -507,7 +531,8 @@ fn begin(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shift)
     let moved = super::scoot::move_parts(&rd_in, &sc_in, parts, how).map_err(|e| fail(&format!("move: {}", e)))?;
     let (rd0, sc0) = reread(moved.text, run.board).map_err(|e| fail(&format!("move: the board with {} moved: {}", names, e)))?;
     let yards = shared("move", &rd_in.yards, &rd0.yards, parts);
-    let on_pads: Vec<String> = parts.iter().flat_map(|n| super::scoot::pads_stand(&sc0, n)).filter(|l| l.contains(" mm of pad ")).collect();
+    // (against the board as it came: a pad that stood as near another part's pad before is not kept back)
+    let on_pads = nearer(&sc_in, &sc0, parts, true);
     if !on_pads.is_empty() {
         for l in on_pads.iter().chain(&yards) {
             eprintln!("{}", l);
@@ -601,7 +626,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     // (where a pad stands the cut is a circle about its middle, the pad's half diagonal and the board's
     // clearance, reached by a track's middle line and a via's copper. A wide track, or one of a class
     // that asks more clearance, can stay past it and nearer the pad than its clearance: the move is
-    // then refused, `scoot::pads_stand`)
+    // then refused, `nearer`)
     let at_new: Vec<super::scoot::Window> = went.iter().enumerate().filter_map(|(k, (_, _, new))| moved_pad(&sc_in, k).map(|p| (*new, reach.unwrap_or(corner(&sc_in.pads[p]) + sc_in.rules.clearance), mask(sc_in, p), own_of(p), None))).collect();
     // The least: of a net that can be laid again whole, only what a moved pad itself forces comes up
     // before the route: any such net's copper in the pad's circle where it stands, as of fixed copper,
@@ -1112,7 +1137,11 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     let mut nets: Vec<String> = relaid.iter().cloned().chain(fixed_cut.iter().cloned()).chain(least_cut.iter().cloned()).chain(stands.iter().map(|s| s.net.clone())).chain(named.iter().map(|n| n.0.clone())).collect();
     nets.sort();
     nets.dedup();
-    let open = open_pads(&routed);
+    // The pads the routing leaves open, and of them those the board did not come with open: a pad that
+    // was open as the board came and is open still is the board's own, named and no reason to keep the
+    // move back; the move is held to the pads that were joined.
+    let all_open = open_pads(&routed);
+    let open: Vec<usize> = all_open.iter().copied().filter(|&p| !came.pads.contains(&(p, pad_name(sc, p)))).collect();
     let plan = routed.plan();
     // (the least that leaves a pad open is not written, and more is lifted: nothing more is asked of it)
     if least && !open.is_empty() && with_more {
@@ -1176,7 +1205,8 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     };
     tick("the board as written read by the route");
     lines.extend(routed.lines(cfg.verbose).iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:") || l.starts_with("astar: bypass:")).chain(said.iter()).chain(gains.iter()).cloned());
-    let near: Vec<String> = parts.iter().flat_map(|n| super::scoot::pads_stand(&sc3, n)).collect();
+    // (what moved against what stayed, held to the board as it came: no nearer than it stood is not refused)
+    let near = nearer(sc_in, &sc3, parts, false);
     // (what came up, read off the two boards: the track and the vias of the board with the parts moved
     // that are not on the board as it would be written)
     let (tracks, vias) = gone(sc0, &sc3);
@@ -1356,6 +1386,11 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     let opened: Vec<String> = sc.pairs.iter().filter(|p| [p.p, p.n].iter().any(|&k| nets.contains(&sc.nets[k as usize].name))).flat_map(|p| [p.p, p.n]).map(|k| format!("astar: pair: {} and its mate:", sc.nets[k as usize].name)).collect();
     lines.extend(routed.lines(true).iter().filter(|l| opened.iter().any(|o| l.starts_with(o.as_str()))).cloned());
     let refill = sc.copper.zones.iter().any(|z| z.net != 0 && z.outline.len() >= 3);
+    // (the pads that were open as the board came and are open still, each named: the board is written)
+    for &p in &all_open {
+        lines.push(format!("astar: move: {} at {:.2},{:.2} was open as the board came and is open still", pad_name(&sc3, p), sc3.pads[p].x, sc3.pads[p].y));
+    }
+    let what = if all_open.is_empty() { what } else { format!("{}; {} pad(s) that were open as the board came are open still", what, all_open.len()) };
     Ok(Try { ok: true, code: exit::WHOLE, lines, text, plan, mm: whole(&sc3), lost: lost_pairs, refill, what, open: Vec::new(), want: Also::default() })
     };
     let good = |t: &Try| t.ok && t.lost == 0;

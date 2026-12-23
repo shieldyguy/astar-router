@@ -1697,3 +1697,99 @@ fn a_move_says_a_stated_pair_whose_track_is_not_laid() {
     assert_eq!(said.matches("the stated pair").count(), 1, "{}", said);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The board of the test below, its copper drawn: A1 of net N shut in on the front by four pads of
+/// other nets 0.22 mm from it, A2 its other pad; V1 and V2 joined by a straight track; and round 12,8
+/// four pads that leave a pad set down between them no way out. With the back closed to tracks N
+/// cannot be joined: the board comes with A1 and A2 open.
+fn shut_in(name: &str) -> (PathBuf, String) {
+    let parts = [
+        ("A1", 5.0, 6.0, "N"),
+        ("A2", 5.0, 10.0, "N"),
+        ("C1", 5.82, 6.0, "c1"),
+        ("C2", 4.18, 6.0, "c2"),
+        ("C3", 5.0, 5.18, "c3"),
+        ("C4", 5.0, 6.82, "c4"),
+        ("V1", 12.0, 3.0, "V"),
+        ("V2", 16.0, 3.0, "V"),
+        ("D1", 12.82, 8.0, "d1"),
+        ("D2", 11.18, 8.0, "d2"),
+        ("D3", 12.0, 7.18, "d3"),
+        ("D4", 12.0, 8.82, "d4"),
+    ];
+    let ways: [(&str, &[(f64, f64)]); 1] = [("V", &[(12.0, 3.0), (16.0, 3.0)])];
+    pads_drawn(name, &parts, &ways)
+}
+
+/// A pad that was open as the board came and is open still is named, and keeps no move back: the
+/// move is held to the pads that were joined. A move by nothing gives the board back to the byte; a
+/// move of another part is written; a move that leaves a pad that was joined open is refused as
+/// before, and the pads that came open are not counted with it.
+#[test]
+fn a_pad_open_as_the_board_came_is_named_and_keeps_no_move_back() {
+    let (dir, board) = shut_in("came-open");
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let closed = ["--closed", "B.Cu"];
+    // (the board as it comes: N open, by the route's own word)
+    let (code, said) = astar(&["route", &board, "-o", &out, closed[0], closed[1]]);
+    assert_eq!(code, Some(1), "{}", said);
+    assert!(said.contains("1 of 2 nets joined, 0.0 mm, 0 vias"), "{}", said);
+    std::fs::remove_file(&out).ok();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "V1", "--by", "0,0", closed[0], closed[1]]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: the board as it came was not whole: N (open)"), "{}", said);
+    assert!(said.contains("astar: move: A1.1 at 5.00,6.00 was open as the board came and is open still"), "{}", said);
+    assert!(said.contains("2 pad(s) that were open as the board came are open still"), "{}", said);
+    assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&board).unwrap());
+    // a part moved: written, V joined where its pad stands, N as it came
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "V1", "--by", "0,0.5", closed[0], closed[1]]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("2 pad(s) that were open as the board came are open still"), "{}", said);
+    assert_eq!(pad(&scene(&out), "V1.1"), (12.0, 3.5));
+    let (code, said) = astar(&["route", &out, "-o", dir.join("again.kicad_pcb").to_str().unwrap(), closed[0], closed[1]]);
+    assert_eq!(code, Some(1), "{}", said);
+    assert!(said.contains("1 of 2 nets joined, 0.0 mm, 0 vias"), "{}", said);
+    // a pad that was joined and is left open: refused, and N's pads are not counted with it
+    std::fs::remove_file(&out).ok();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "V1", "--to", "12,8", closed[0], closed[1]]);
+    assert_eq!(code, Some(4), "{}", said);
+    assert!(said.contains("astar: move: the board as it would be written has V in pieces: 1 of its 2 pads joined"), "{}", said);
+    assert!(said.contains("astar: move: V1.1 at 12.00,8.00 is left open"), "{}", said);
+    assert!(!said.contains("A1.1 at 5.00,6.00 is left open"), "{}", said);
+    assert!(said.contains("; 2 pad(s) open: "), "{}", said);
+    assert!(!Path::new(&out).exists());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The standing check is against the board as it came: a pad that stood nearer another part's pad
+/// than its clearance before the move is kept back only where the move brings it nearer. P1.1 stands
+/// 0.1 mm from Q1.1 as the board comes, the clearance 0.2 mm.
+#[test]
+fn a_part_that_came_too_near_another_moves_where_it_comes_no_nearer() {
+    let parts = [("P1", 5.0, 6.0, "a"), ("P2", 5.0, 10.0, "a"), ("Q1", 5.7, 6.0, "b"), ("Q2", 9.0, 6.0, "b"), ("R1", 10.0, 10.0, "c"), ("R2", 14.0, 10.0, "c")];
+    let ways: [(&str, &[(f64, f64)]); 3] = [("a", &[(5.0, 6.0), (5.0, 10.0)]), ("b", &[(5.7, 6.0), (9.0, 6.0)]), ("c", &[(10.0, 10.0), (14.0, 10.0)])];
+    let (dir, board) = pads_drawn("came-near", &parts, &ways);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    // by nothing: the board back to the byte
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1", "--by", "0,0"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&board).unwrap());
+    // away from Q1 and still nearer than the clearance: written, and whole
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1", "--by", "-0.05,0"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(!said.contains("stands within"), "{}", said);
+    lays_nothing(&dir, &out);
+    // nearer: kept back, the pad named
+    std::fs::remove_file(&out).ok();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1", "--by", "0.05,0"]);
+    assert_eq!(code, Some(1), "{}", said);
+    assert!(said.contains("P1.1 stands within 0.2 mm of pad Q1.1"), "{}", said);
+    assert!(said.contains("astar: move: P1 would stand on another part's pads there"), "{}", said);
+    assert!(!Path::new(&out).exists());
+    // and a part that came clear is kept back as before
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "R1", "--to", "9.7,6"]);
+    assert_eq!(code, Some(1), "{}", said);
+    assert!(said.contains("R1.1 stands within 0.2 mm of pad Q2.1"), "{}", said);
+    assert!(!Path::new(&out).exists());
+    std::fs::remove_dir_all(&dir).ok();
+}

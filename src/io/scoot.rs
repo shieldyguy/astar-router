@@ -1908,24 +1908,42 @@ fn trim(rd: &Read, sc: &Scene, nets: &[String], spare: &[(String, f64, f64, Stri
     Ok(out)
 }
 
-/// Where a part that moved stands too near what stays: its pads against the other nets' copper and
-/// the other parts' pads, one line a place.
-pub fn pads_stand(sc: &Scene, part: &str) -> Vec<String> {
+/// A place where a pad of a part stands nearer than its clearance to what is not its own: the pad (its
+/// place among the scene's pads), the net of what it is too near, whether that is another part's pad,
+/// the gap between the two coppers, and the line that says it.
+pub struct Near {
+    pub pad: usize,
+    pub net: u16,
+    pub to_pad: bool,
+    pub gap: f64,
+    pub line: String,
+}
+
+/// Where a part stands too near what is not its own: its pads against the other nets' copper and the
+/// other parts' pads, one a place.
+pub fn stands_near(sc: &Scene, part: &str) -> Vec<Near> {
     let mut out = Vec::new();
     let nl = sc.layers.len();
     let mask = |p: &crate::scene::Pad| if p.tht { (1u32 << nl) - 1 } else if p.back { 1 << (nl - 1) } else { 1 };
-    for p in sc.pads.iter().filter(|p| p.ref_ == part) {
+    let short = |gap: f64, clr: f64| gap < clr - 1e-4;
+    for (pi, p) in sc.pads.iter().enumerate().filter(|(_, p)| p.ref_ == part) {
         let clr = sc.rules.clearance.max(p.clearance).max(sc.nets[p.net as usize].clearance);
         let name = format!("{}.{}", p.ref_, p.num);
         for t in sc.copper.tracks.iter().filter(|t| (t.net != p.net || p.net == 0) && mask(p) & (1 << t.layer) != 0) {
             // the place on the track nearest the pad, where it is too near: a place to scoot the track at
             let mut at: Option<(f64, (f64, f64))> = None;
+            let mut least = f64::INFINITY;
             for piece in &t.path {
                 let pts = match piece {
                     PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
                     PathPiece::Arc(v) => crate::geom::arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.005),
                 };
-                for w in pts.windows(2).filter(|w| p.shape.dist_seg(w[0], w[1]) - t.width / 2.0 < clr - 1e-4) {
+                for w in pts.windows(2) {
+                    let gap = p.shape.dist_seg(w[0], w[1]) - t.width / 2.0;
+                    if !short(gap, clr) {
+                        continue;
+                    }
+                    least = least.min(gap);
                     let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
                     let len2 = dx * dx + dy * dy;
                     let u = if len2 < 1e-18 { 0.0 } else { (((p.x - w[0].0) * dx + (p.y - w[0].1) * dy) / len2).clamp(0.0, 1.0) };
@@ -1937,12 +1955,13 @@ pub fn pads_stand(sc: &Scene, part: &str) -> Vec<String> {
                 }
             }
             if let Some((_, q)) = at {
-                out.push(format!("{} stands within {} mm of a track of {} at {:.2},{:.2}@{}", name, clr, sc.nets[t.net as usize].name, q.0, q.1, sc.layers[t.layer]));
+                out.push(Near { pad: pi, net: t.net, to_pad: false, gap: least, line: format!("{} stands within {} mm of a track of {} at {:.2},{:.2}@{}", name, clr, sc.nets[t.net as usize].name, q.0, q.1, sc.layers[t.layer]) });
             }
         }
         for v in sc.copper.vias.iter().filter(|v| v.net != p.net || p.net == 0) {
-            if p.shape.dist(v.x, v.y) - v.size / 2.0 < clr - 1e-4 {
-                out.push(format!("{} stands within {} mm of a via of {} at {:.2},{:.2}", name, clr, sc.nets[v.net as usize].name, v.x, v.y));
+            let gap = p.shape.dist(v.x, v.y) - v.size / 2.0;
+            if short(gap, clr) {
+                out.push(Near { pad: pi, net: v.net, to_pad: false, gap, line: format!("{} stands within {} mm of a via of {} at {:.2},{:.2}", name, clr, sc.nets[v.net as usize].name, v.x, v.y) });
             }
         }
         for o in sc.pads.iter().filter(|o| o.ref_ != part && (o.net != p.net || p.net == 0) && mask(o) & mask(p) != 0) {
@@ -1950,11 +1969,18 @@ pub fn pads_stand(sc: &Scene, part: &str) -> Vec<String> {
             if a.0 - clr > b.2 || b.0 - clr > a.2 || a.1 - clr > b.3 || b.1 - clr > a.3 {
                 continue;
             }
-            if p.shape.gap(&o.shape) < clr - 1e-4 {
-                out.push(format!("{} stands within {} mm of pad {}.{}", name, clr, o.ref_, o.num));
+            let gap = p.shape.gap(&o.shape);
+            if short(gap, clr) {
+                out.push(Near { pad: pi, net: o.net, to_pad: true, gap, line: format!("{} stands within {} mm of pad {}.{}", name, clr, o.ref_, o.num) });
             }
         }
     }
+    out
+}
+
+/// `stands_near` as its lines, one a place.
+pub fn pads_stand(sc: &Scene, part: &str) -> Vec<String> {
+    let mut out: Vec<String> = stands_near(sc, part).into_iter().map(|n| n.line).collect();
     out.sort();
     out.dedup();
     out

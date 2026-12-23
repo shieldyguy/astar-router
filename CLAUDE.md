@@ -284,7 +284,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   was, in place of the pad's own shape, and there of the pad's own net alone, as without it. The route's flags are
   `astar route`'s, and `--plan` writes the patch's plan, its `bypass` rows for the pairs of the nets it
   laid. A pad left open, a part on another part's pads, or one too near what stays: the lines say
-  which, OUT is not written, exit 1. What astar's own check finds in the copper a move laid is said
+  which, OUT is not written, exit 1. Each is held to the board as it came: a pad that was open as
+  the board came and is open still is named (`PAD at X,Y was open as the board came and is open
+  still`, and counted in the last line) and keeps no move back, and a pad no nearer another net's
+  copper or pads than it stood as the board came is not said. What astar's own check finds in the copper a move laid is said
   beside the pads left open, counted by kind (`0 pad(s) open, and its own check finds 1 clearance`),
   in the move's last line and in the line of a level that does not close. A level that does not
   close, and is not the last the move tries, says its line and the move goes on to the next; the
