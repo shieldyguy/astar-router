@@ -9,6 +9,10 @@
 //! steps set aside join the queue and the search carries on, now allowed through such copper at a
 //! price (the router then has two nets in one place, and settles that by routing them again at a
 //! rising price). So the ground covered in the first phase is never covered twice.
+//!
+//! A search that is priced (`Query::priced`) also goes on when the first phase has found an end, where
+//! a step set aside can still lead to a cheaper one with its price in: the way clear of other copper
+//! is then the way to beat, and it is the way unless one through other copper costs less.
 
 mod cost;
 mod queue;
@@ -108,6 +112,12 @@ pub struct Query<'a> {
     /// go on to the second phase when the first runs dry or passes `hard_pops`
     pub then_soft: bool,
     pub hard_pops: u64,
+    /// an end the first phase finds is the way only where no way through other nets' copper costs less
+    /// with its price in: where a step set aside can still lead to a cheaper end, the second phase
+    /// looks for it with the first end in hand, over the nodes a cheaper way can stand on and for
+    /// `hard_pops` nodes more at most. Which of two nets has the other way round is then settled by
+    /// what that way costs each (`Router::run`), not by which of them is asked first
+    pub priced: bool,
     /// what standing in another net's copper costs, per node
     pub rip_cell: u32,
     pub via_cost: u32,
@@ -181,6 +191,9 @@ pub struct Search {
     /// the last search's first phase ran dry: it tried every node it could reach without touching
     /// another net's routed copper, and none was a goal
     pub dry: bool,
+    /// when not 0: the last search found a way clear of other nets' copper at this cost, and the way it
+    /// gave is one through other copper that costs less with its price in (`Query::priced`)
+    pub beat: u32,
     tmark: Vec<u64>,
     tlist: Vec<usize>,
     /// goals that cost `Query::dear_cost` to end on
@@ -208,6 +221,7 @@ impl Search {
             aside: Vec::new(),
             front_shut: false,
             dry: false,
+            beat: 0,
             tmark: vec![0; (f.w * f.h * f.nl) / 64 + 1],
             tlist: Vec::new(),
             dmark: vec![0; (f.w * f.h * f.nl) / 64 + 1],
@@ -294,6 +308,7 @@ impl Search {
         self.queue.clear();
         self.aside.clear();
         self.dry = false;
+        self.beat = 0;
 
         let nl = f.nl;
         let net = q.net;
@@ -308,6 +323,22 @@ impl Search {
             let dy = if y < ty0 { ty0 - y } else if y > ty1 { y - ty1 } else { 0 } as u64;
             let (mn, mx) = if dx < dy { (dx, dy) } else { (dy, dx) };
             let hh = ((mn * c.h_diag + (mx - mn) * c.h_orth) * weight.get()) >> 8;
+            if q.tlayers & (1 << l) == 0 {
+                hh + q.via_cost as u64
+            } else {
+                hh
+            }
+        };
+
+        // (the same with no weight: the least a way from the node to the target can cost)
+        let least = |l: usize, x: i32, y: i32| -> u64 {
+            if plane.is_some() {
+                return 0;
+            }
+            let dx = if x < tx0 { tx0 - x } else if x > tx1 { x - tx1 } else { 0 } as u64;
+            let dy = if y < ty0 { ty0 - y } else if y > ty1 { y - ty1 } else { 0 } as u64;
+            let (mn, mx) = if dx < dy { (dx, dy) } else { (dy, dx) };
+            let hh = mn * c.h_diag + (mx - mn) * c.h_orth;
             if q.tlayers & (1 << l) == 0 {
                 hh + q.via_cost as u64
             } else {
@@ -375,6 +406,10 @@ impl Search {
         // the best end so far that has its price in it: a via down into the net's fill, an end on copper
         // the net shares (the price, the node)
         let mut best: Option<(u32, Entry)> = None;
+        // the end the first phase found, while the second looks for a cheaper way through other nets'
+        // copper (`Query::priced`): its cost and its way; and the node count at which that look ends
+        let mut clear: Option<(u32, u32, Vec<(u8, u16, u16)>)> = None;
+        let mut limit = u64::MAX;
         let mut capped = false;
         loop {
             let popped = self.queue.pop();
@@ -388,39 +423,9 @@ impl Search {
                 soft = true;
                 self.dry = popped.is_none();
                 weight.set(q.weight256_soft);
-                let mut rest: Vec<Entry> = Vec::new();
-                if let Some(e) = popped {
-                    rest.push(e);
-                }
-                self.queue.drain(&mut rest);
-                let aside = std::mem::take(&mut self.aside);
-                let mut lo = u64::MAX;
-                for e in &rest {
-                    lo = lo.min(e.g as u64 + heur(e.l as usize, e.x as i32, e.y as i32));
-                }
-                for a in &aside {
-                    lo = lo.min(a.g as u64 + heur(a.l as usize, a.x as i32, a.y as i32));
-                }
-                if lo == u64::MAX {
+                if !self.second_phase(popped, &heur) {
                     break;
                 }
-                for e in rest {
-                    let ff = e.g as u64 + heur(e.l as usize, e.x as i32, e.y as i32);
-                    self.queue.push(ff, e);
-                }
-                for a in &aside {
-                    let nb = self.node(a.l as usize, a.y as usize, a.x as usize);
-                    if a.g < self.g[nb] {
-                        self.g[nb] = a.g;
-                        self.par[nb] = a.par;
-                        self.since[nb] = a.since;
-                        self.how[nb] = a.how;
-                        let ff = a.g as u64 + heur(a.l as usize, a.x as i32, a.y as i32);
-                        self.queue.push(ff, Entry { g: a.g, x: a.x, y: a.y, l: a.l });
-                    }
-                }
-                self.aside = aside;
-                self.aside.clear();
                 continue;
             }
             let Some(e) = popped else { break };
@@ -428,6 +433,16 @@ impl Search {
             let b = self.node(l, y, x);
             if self.g[b] != e.g {
                 continue;
+            }
+            if let Some((t, _, _)) = &clear {
+                // with an end in hand: only a node a cheaper way can stand on, and for no more nodes
+                // than the first phase may take
+                if e.g as u64 + least(l, x as i32, y as i32) >= *t as u64 {
+                    continue;
+                }
+                if pops >= limit {
+                    break;
+                }
             }
             pops += 1;
             if pops > q.max_pops {
@@ -444,10 +459,21 @@ impl Search {
                 None => {
                     let i = (l * f.h + y) * f.w + x;
                     if self.tmark[i >> 6] & (1 << (i & 63)) != 0 {
-                        goal = Some(match best {
-                            Some((t, be)) if t < e.g => be,
-                            _ => e,
-                        });
+                        let (t, end) = match best {
+                            Some((t, be)) if t < e.g => (t, be),
+                            _ => (e.g, e),
+                        };
+                        // a priced search's first end is the way unless a step set aside can still lead
+                        // to a cheaper one with its price in: then the second phase looks, this end in hand
+                        if q.priced && !soft && q.then_soft && self.aside.iter().any(|a| a.g as u64 + least(a.l as usize, a.x as i32, a.y as i32) < t as u64) {
+                            clear = Some((t, end.g, self.path_to(end)));
+                            limit = pops + q.hard_pops;
+                            soft = true;
+                            weight.set(q.weight256_soft);
+                            self.second_phase(None, &heur);
+                            continue;
+                        }
+                        goal = Some(end);
                         break;
                     }
                     if self.dmark[i >> 6] & (1 << (i & 63)) != 0 {
@@ -884,11 +910,55 @@ impl Search {
         }
         self.pops += pops;
 
-        // (the search ran dry or to its limit with an end in hand: that end is the way)
-        let goal = goal.or(best.map(|(_, e)| e));
+        // (the search ran dry or to its limit with an end in hand: that end is the way; with the first
+        // phase's end in hand too, only where it is the cheaper)
+        let goal = goal.or(best.filter(|b| clear.as_ref().map_or(true, |c| b.0 < c.0)).map(|(_, e)| e));
         let Some(e) = goal else {
+            // (nothing through other nets' copper costs less: the first phase's end is the way, as found)
+            if let Some((_, g, path)) = clear {
+                return Outcome::Found(path, g, false);
+            }
             return if capped { Outcome::Capped } else { Outcome::Exhausted };
         };
+        if let Some((t, _, _)) = clear {
+            self.beat = t;
+        }
+        Outcome::Found(self.path_to(e), e.g, soft)
+    }
+
+    /// The second phase begins: what is still queued is scored again (`heur` has the second phase's
+    /// weight by now), with `popped`, the entry just taken out, among it; and every step set aside comes
+    /// in at its price. False when there is nothing to go on with.
+    fn second_phase(&mut self, popped: Option<Entry>, heur: &dyn Fn(usize, i32, i32) -> u64) -> bool {
+        let mut rest: Vec<Entry> = Vec::new();
+        if let Some(e) = popped {
+            rest.push(e);
+        }
+        self.queue.drain(&mut rest);
+        let aside = std::mem::take(&mut self.aside);
+        let any = !rest.is_empty() || !aside.is_empty();
+        for e in rest {
+            let ff = e.g as u64 + heur(e.l as usize, e.x as i32, e.y as i32);
+            self.queue.push(ff, e);
+        }
+        for a in &aside {
+            let nb = self.node(a.l as usize, a.y as usize, a.x as usize);
+            if a.g < self.g[nb] {
+                self.g[nb] = a.g;
+                self.par[nb] = a.par;
+                self.since[nb] = a.since;
+                self.how[nb] = a.how;
+                let ff = a.g as u64 + heur(a.l as usize, a.x as i32, a.y as i32);
+                self.queue.push(ff, Entry { g: a.g, x: a.x, y: a.y, l: a.l });
+            }
+        }
+        self.aside = aside;
+        self.aside.clear();
+        any
+    }
+
+    /// The way the search has to the node of `e`, from its source: nodes (layer, y, x).
+    fn path_to(&mut self, e: Entry) -> Vec<(u8, u16, u16)> {
         let mut path = Vec::new();
         let (mut l, mut y, mut x) = (e.l as usize, e.y as usize, e.x as usize);
         loop {
@@ -909,6 +979,6 @@ impl Search {
             }
         }
         path.reverse();
-        Outcome::Found(path, e.g, soft)
+        path
     }
 }

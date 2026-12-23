@@ -49,20 +49,20 @@ fn whole(dir: &Path, board: &str) {
 fn a_part_moves_and_its_tracks_are_laid_again_from_where_they_were_cut() {
     let (dir, board) = routed("part");
     let out = dir.join("out.kicad_pcb").to_str().unwrap().to_string();
-    let (code, said) = astar(&["scoot", &board, "-o", &out, "--part", "C1", "--by", "0,-0.5"]);
+    let (code, said) = astar(&["scoot", &board, "-o", &out, "--part", "C1", "--by", "-0.5,0"]);
     assert_eq!(code, Some(0), "{}", said);
-    assert!(said.contains("astar: scoot: C1 moved 0, -0.5 mm: 3 tracks cut 1.00 mm back and laid again"), "{}", said);
+    assert!(said.contains("astar: scoot: C1 moved -0.5, 0 mm: 3 tracks cut 2.00 mm back and laid again"), "{}", said);
     let (before, after) = (scene(&board), scene(&out));
     for name in ["C1.1", "C1.2"] {
         let (a, b) = (pad(&before, name), pad(&after, name));
-        assert!((b.0 - a.0).abs() < 1e-6 && (b.1 - a.1 + 0.5).abs() < 1e-6, "{} went from {:?} to {:?}", name, a, b);
+        assert!((b.0 - a.0 + 0.5).abs() < 1e-6 && (b.1 - a.1).abs() < 1e-6, "{} went from {:?} to {:?}", name, a, b);
     }
     // nothing of any other net is touched, and every net is joined as it was
     assert_eq!(tracks(&before, &["+5V", "GND"], false), tracks(&after, &["+5V", "GND"], false));
     whole(&dir, &out);
     // the same scoot gives the same board
     let twice = dir.join("twice.kicad_pcb").to_str().unwrap().to_string();
-    assert_eq!(astar(&["scoot", &board, "-o", &twice, "--part", "C1", "--by", "0,-0.5"]).0, Some(0));
+    assert_eq!(astar(&["scoot", &board, "-o", &twice, "--part", "C1", "--by", "-0.5,0"]).0, Some(0));
     assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&twice).unwrap());
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -875,7 +875,7 @@ fn a_move_lifts_only_the_copper_at_the_moved_pads() {
     let (dir, board) = routed("least");
     let before = scene(&board);
     let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
-    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "C1", "--by", "0.5,-0.25"]);
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "C1", "--by", "-0.5,-0.25"]);
     assert_eq!(code, Some(0), "{}", said);
     assert!(said.contains("Cut at the moved pads, where they stood and where they stand, and joined again (+5V)"), "{}", said);
     assert!(!said.contains("does not close"), "{}", said);

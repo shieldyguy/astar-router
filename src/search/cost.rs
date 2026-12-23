@@ -322,6 +322,7 @@ mod tests {
             plane_goal: None,
             soft: false,
             then_soft: false,
+            priced: false,
             hard_pops: u64::MAX,
             rip_cell: 1000,
             via_cost: 5000,

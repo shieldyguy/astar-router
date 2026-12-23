@@ -323,6 +323,7 @@ impl Router {
             rip_mm: self.cfg.rip_mm,
             hard: u64::MAX,
             cap: 2_000_000 + 4 * cells,
+            priced: false,
             shut: false,
             down: false, full: false,
             what: if self.cfg.verbose { what } else { String::new() },

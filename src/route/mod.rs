@@ -104,6 +104,11 @@ pub struct Router {
     pub(crate) kin_at: HashMap<Node, (f64, f64)>,
     /// the rounds are running (`negotiate::run`): not the first laying, the strict pass or the mending
     pub(crate) in_rounds: bool,
+    /// the route lays the whole board: no copper of a net stood when it began (`negotiate::run`). In
+    /// such a route a link weighs the way clear of other nets against the way through them
+    /// (`solve::Ask::priced`); in one begun from standing copper, a move or a net laid again, copper that
+    /// stands is gone through only where there is no way clear of it, and the change stays where it is
+    pub(crate) whole: bool,
     /// the routing is ended where it stands, as one out of its time is: the board leaves a pair no
     /// way, with track or a via on the rim of what it can reach of a net the move that asked for the
     /// routing can take up (`Scene::lifts`, `route_duo`)
@@ -861,6 +866,7 @@ impl Router {
             hit_jobs: Vec::new(),
             kin_at: HashMap::new(),
             in_rounds: false,
+            whole: false,
             halt: false,
             strict: false,
             net_vias: vec![Vec::new(); nn],

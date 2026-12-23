@@ -201,6 +201,7 @@ impl Router {
             rip_mm: self.cfg.rip_mm,
             hard: 20_000,
             cap: 20_000,
+            priced: self.whole,
             shut: false,
             down: false,
             full: false,
@@ -239,7 +240,11 @@ impl Router {
 
     /// The near pairs of a net's own job (`Scene::near`): a pad that is to stand by another is joined to that
     /// one's copper on their own layer, at the pad of it whose copper is nearest its own, edge to
-    /// edge. Only by a way that is free and stays on the layer; else it is a pad of the net like any.
+    /// edge. Only by a way that is free and stays on the layer, and, where the whole board is laid
+    /// (`Router::whole`), only where no way through another net's copper costs less with its price in
+    /// (`search::Query::priced`: a ring round a track that stands between the two pads is not the
+    /// pair's track); else it is a pad of the net like any, joined by a link in the net's turn, and
+    /// the rounds settle which of the two nets moves over.
     /// And only where no copper joins the two yet: copper that stands (`Router::joined`), or on their
     /// layer the pairs' tracks laid before it in this loop. A net's copper is a tree.
     ///
@@ -421,10 +426,10 @@ impl Router {
         (stubbed, links, by)
     }
 
-    /// In a route begun from standing copper: the stated pairs a net's job has still to lay, laid before
-    /// any net is joined. A net cut by a change is joined again in its turn, and one joined before
-    /// another's pair is laid may be joined across the lane between that pair's two pads; the pair then
-    /// has no way on its layer. From nothing every net is laid in its turn, its pairs with it.
+    /// The stated pairs a net's job has still to lay, laid before any net is joined: in a route from
+    /// nothing all of them, in a route begun from standing copper those a change left to lay. A net
+    /// joined before another's pair is laid may be joined across the lane between that pair's two pads;
+    /// the pair then has no way on its layer but a ring, or none.
     pub(crate) fn near_first(&mut self, j: usize) {
         if self.jobs[j].kind.name != NET.name || self.jobs[j].pad.is_some() || self.jobs[j].stood || self.duo_of(self.jobs[j].net).is_some() {
             return;
@@ -890,6 +895,7 @@ impl Router {
                     rip_mm: if self.laid_first(net) { 0.0 } else { self.cfg.rip_mm },
                     hard: 30_000 + (self.f.w * self.f.h) as u64 / 40,
                     cap: 400_000 + (self.f.w * self.f.h) as u64 / 4,
+                    priced: self.whole,
                     shut: self.laid_first(net),
                     down: true,
                     full: true,
@@ -1047,6 +1053,7 @@ impl Router {
                 rip_mm: if self.laid_first(net) { 0.0 } else { self.cfg.rip_mm },
                 hard: 30_000 + (self.f.w * self.f.h) as u64 / 40,
                 cap: 400_000 + (self.f.w * self.f.h) as u64 / 4,
+                priced: self.whole,
                 shut: self.laid_first(net),
                 down: priced,
                 full: false,
@@ -1319,4 +1326,130 @@ mod tests {
         assert!(r.near_not.is_empty(), "{:?}", r.near_not);
         assert!(r.room.is_empty(), "{:?}", r.room);
     }
+
+
+    /// One layer, 24 by 10 mm. W, 0.4 wide, from (2, 5) to (22, 5); S, two pads above and below W's
+    /// straight way at x = 12, 2 mm apart. W is the wider and is laid first, between S's pads; with
+    /// `stands` its straight track stands on the board before the route, as a move's board has it.
+    fn lane(stands: bool) -> Scene {
+        let pad = |r: &str, net: &str, x: f64, y: f64| {
+            let h = 0.3;
+            format!(
+                r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+                x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h
+            )
+        };
+        let pads = [pad("W1", "W", 2.0, 5.0), pad("W2", "W", 22.0, 5.0), pad("S1", "S", 12.0, 4.0), pad("S2", "S", 12.0, 6.0)];
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 24, 0]}}, {{"line": [24, 0, 24, 10]}}, {{"line": [24, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "W", "width": 0.4}}, {{"name": "S"}}],
+ "pads": [{}],
+ "keepouts": [{{"layers": ["B.Cu"], "poly": [[0, 0], [24, 0], [24, 10], [0, 10]], "forbid": ["tracks", "vias"]}}],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+            pads.join(", ")
+        );
+        let mut sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+        if stands {
+            let w = sc.nets.iter().position(|n| n.name == "W").unwrap() as u16;
+            let track = crate::scene::OldTrack { net: w, layer: 0, width: 0.4, path: vec![crate::scene::PathPiece::Line([2.0, 5.0, 22.0, 5.0])], locked: false, drawn: false };
+            sc.warm.push((w, None, vec![track], vec![]));
+        }
+        sc
+    }
+
+    /// The route's own choices for `lane`: S's two pads a stated near pair or not, and what a way
+    /// through another net's copper costs.
+    fn cfg(near: bool, rip_mm: f64) -> Cfg {
+        let near = if near { vec![("S1.1".to_string(), "S2.1".to_string())] } else { Vec::new() };
+        Cfg { near, rip_mm, radius_mm: 0.0, ..Cfg::default() }
+    }
+
+    fn across(near: bool, rip_mm: f64, stands: bool) -> crate::route::Router {
+        route(lane(stands), &cfg(near, rip_mm)).unwrap().router
+    }
+
+    fn job_of(r: &crate::route::Router, name: &str) -> usize {
+        (0..r.jobs.len()).find(|&j| r.sc.nets[r.jobs[j].net as usize].name == name).unwrap()
+    }
+
+    fn mm(r: &crate::route::Router, name: &str) -> f64 {
+        r.jobs.iter().filter(|j| r.sc.nets[j.net as usize].name == name).flat_map(|j| j.tracks.iter()).map(|t| t.length()).sum()
+    }
+
+    /// A short link keeps its straight way though another net's track was laid on it first. The way
+    /// clear of W is a ring round W's end, 24 mm for 2; the way through W's track costs less with its
+    /// price in, so S is laid straight, W is laid again in the round, and W's cheaper way is a jog round
+    /// S's pad: the net for which the other way costs less is the one that moves over.
+    #[test]
+    fn a_short_link_keeps_its_straight_way_and_the_net_laid_on_it_moves_over() {
+        let r = across(false, Cfg::default().rip_mm, false);
+        assert!(r.open_nets().is_empty());
+        let (s, w) = (mm(&r, "S"), mm(&r, "W"));
+        assert!(s < 2.5, "S is {} mm", s);
+        assert!(w > 20.0 && w < 23.0, "W is {} mm", w);
+    }
+
+    /// The price decides, not which net is asked first: where going through costs more than the ring
+    /// (here 100 mm of track for each 0.5 mm of W's), the way clear of other copper is the way, as it
+    /// was found, and W stays where it was laid.
+    #[test]
+    fn a_link_goes_round_where_the_way_through_costs_more() {
+        let r = across(false, 100.0, false);
+        assert!(r.open_nets().is_empty());
+        let (s, w) = (mm(&r, "S"), mm(&r, "W"));
+        assert!(s > 20.0, "S is {} mm", s);
+        assert!(w < 20.5, "W is {} mm", w);
+    }
+
+    /// A stated near pair is laid before any net is joined: W, laid first of the nets, would stand in
+    /// the lane between the pair's two pads. The pair's track is a short one, nothing is said of the
+    /// pair, and W is joined round it.
+    #[test]
+    fn a_near_pair_is_laid_before_a_net_is_joined_across_its_lane() {
+        let r = across(true, Cfg::default().rip_mm, false);
+        assert!(r.open_nets().is_empty());
+        assert!(r.near_not.is_empty(), "{:?}", r.near_not);
+        let (s, w) = (mm(&r, "S"), mm(&r, "W"));
+        assert!(s < 2.5, "S is {} mm", s);
+        assert!(w > 20.0 && w < 23.0, "W is {} mm", w);
+    }
+
+    /// A near pair's way is not a ring where the way through another net's track costs less. The two
+    /// jobs lifted and laid again by hand, W first, as the first laying lays a job (the route ends
+    /// strict; the first laying is not): W's track stands in the pair's lane when S's turn comes. The
+    /// pair is laid no track (the reason names W), S2 is a pad of the net like any, and the link that
+    /// joins it goes straight, through W's track, for the rounds to settle.
+    #[test]
+    fn a_near_pair_is_not_laid_as_a_ring_round_a_track_in_its_lane() {
+        let mut r = across(true, Cfg::default().rip_mm, false);
+        assert!(r.whole);
+        r.strict = false;
+        let (js, jw) = (job_of(&r, "S"), job_of(&r, "W"));
+        r.lift(js);
+        r.lift(jw);
+        r.route_job(jw);
+        let w = mm(&r, "W");
+        assert!(w > 19.0 && w < 20.5, "W is {} mm", w);
+        r.route_job(js);
+        assert!(r.jobs[js].done && r.jobs[js].open.is_empty());
+        assert_eq!(r.near_not.len(), 1, "{:?}", r.near_not);
+        assert!(r.near_not[0].2.ends_with("held by W"), "{:?}", r.near_not);
+        let s = mm(&r, "S");
+        assert!(s < 2.5, "S is {} mm", s);
+    }
+
+    /// A route begun from standing copper changes no more than it must: W's track is the board's own,
+    /// and S's link takes the way clear of it, the ring, as it would have before links were priced.
+    /// What stands is gone through only where there is no way clear of it.
+    #[test]
+    fn a_link_in_a_route_begun_from_standing_copper_goes_round_what_stands() {
+        let r = across(false, Cfg::default().rip_mm, true);
+        assert!(r.open_nets().is_empty());
+        assert!(!r.whole && r.jobs[job_of(&r, "W")].stood);
+        let s = mm(&r, "S");
+        assert!(s > 20.0, "S is {} mm", s);
+    }
+
 }
