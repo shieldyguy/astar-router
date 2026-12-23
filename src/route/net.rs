@@ -276,6 +276,14 @@ impl Router {
             if self.sc.pads[b].net != net || self.old.tapped.contains(&b) {
                 continue;
             }
+            // (what the last laying of this net said of the pair, this one says anew or not at all: a
+            // way looked for and not one to lay, `Router::near_not`, and room noted, `Router::room`,
+            // which a bypass pair's own job keeps for it. A pair this laying passes by without looking,
+            // joined by now or not looked for, is left with neither)
+            self.near_not.retain(|x| x.0 != b);
+            if !self.bypass_job.contains_key(&k) {
+                self.room.retain(|&p| p != b);
+            }
             // (two pads the net's half of a pair's run joins already, `Job::trunk`: no second track between them)
             if self.jobs[j].trunk.as_ref().map_or(false, |t| t.pads.contains(&b) && mates.iter().any(|q| t.pads.contains(q))) {
                 continue;
@@ -341,7 +349,6 @@ impl Router {
                     let on = self.old.near_on.get(k).cloned().unwrap_or_default();
                     let Some((t, l, found)) = self.near_way(net, b, &mates, &on) else { continue };
                     // (a way looked for and not one to lay is said, the once: `Router::near_not`)
-                    self.near_not.retain(|x| x.0 != b);
                     if stands {
                         match self.near_fault(net, l, &found) {
                             None => self.room.push(b),
@@ -1263,4 +1270,52 @@ pub(crate) struct Kin {
     pub nodes: Vec<(Node, usize)>,
     pub feet: HashMap<Node, (f64, f64)>,
     pub pads: Vec<usize>,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::route::{route, Cfg};
+    use crate::scene::Scene;
+
+    fn pad(r: &str, x: f64, y: f64) -> String {
+        let h = 0.3;
+        format!(
+            r#"{{"ref": "{r}", "num": "1", "net": "N", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+            x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h
+        )
+    }
+
+    /// What a laying of a net said of a near pair does not outlive a laying that passes the pair by.
+    /// U, D and T in a column, C beside it; U stands by T, C by T, D by C. U's track to T runs through
+    /// D's pad and C's goes to T, so D is joined to C on the layer when its turn comes, and no way is
+    /// looked for for it. A reason and a note for it from a laying before (planted here: a board on
+    /// which one laying finds a reason and the next passes the pair by is not built) are gone once the
+    /// net is laid again.
+    #[test]
+    fn a_pair_passed_by_keeps_nothing_said_of_it_by_the_laying_before() {
+        let pads = [pad("U", 5.0, 2.0), pad("D", 5.0, 4.0), pad("T", 5.0, 7.0), pad("C", 6.3, 5.6)];
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 12, 0]}}, {{"line": [12, 0, 12, 10]}}, {{"line": [12, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "N"}}],
+ "pads": [{}],
+ "keepouts": [{{"layers": ["B.Cu"], "poly": [[0, 0], [12, 0], [12, 10], [0, 10]], "forbid": ["tracks", "vias"]}}],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+            pads.join(", ")
+        );
+        let near: Vec<(String, String)> = [("U.1", "T.1"), ("C.1", "T.1"), ("D.1", "C.1")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let mut r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg { near, radius_mm: 0.0, ..Cfg::default() }).unwrap().router;
+        let at = |name: &str| r.sc.pads.iter().position(|p| p.ref_ == name).unwrap();
+        let (d, c) = (at("D"), at("C"));
+        assert!(r.near_not.is_empty() && r.room.is_empty());
+        r.near_not.push((d, c, "the way on F.Cu is held by X".to_string()));
+        r.room.push(d);
+        let j = r.jobs.iter().position(|j| j.kind.name == super::NET.name).unwrap();
+        assert_eq!(r.lift(j), vec![j]);
+        r.route_job(j);
+        assert!(r.jobs[j].done && r.jobs[j].open.is_empty());
+        assert!(r.near_not.is_empty(), "{:?}", r.near_not);
+        assert!(r.room.is_empty(), "{:?}", r.room);
+    }
 }
