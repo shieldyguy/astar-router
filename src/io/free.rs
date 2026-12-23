@@ -282,12 +282,13 @@ fn extras(verb: &str, sc_in: &Scene, sc3: &Scene, nets: &[String], again: &[bool
         let how = if again[k] { format!(": astar move --again {} on that board lays the net again", n) } else { String::new() };
         let same = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) <= 1e-3;
         // (a loop more than the board came with: those closed by track it came without are named. Where
-        // none is, every piece of every loop is track the board came with, and what closes one is a pad
-        // or a via that stands where none did)
+        // none is, that is what is known and said. What made one more of track the board came with is
+        // not looked for: a pad or a via that joins such track where none did, or a pad gone from the
+        // inside of a way round that was no loop while it stood there)
         let had = was.as_ref().map_or(0, |w| w.loops.len());
         if is.loops.len() > had {
             let list: Vec<String> = is.loops.iter().filter(|l| l.fresh).map(|l| format!("{:.1} mm round within {:.2},{:.2} and {:.2},{:.2}, closed at {:.2},{:.2}@{}", l.len, l.bbox.0, l.bbox.1, l.bbox.2, l.bbox.3, l.at.0, l.at.1, sc3.layers[l.layer])).collect();
-            let by = if list.is_empty() { "none closed by track the board came without: a pad or a via joins track the board came with where none did".to_string() } else { format!("closed by track the board came without: {}", list.join("; ")) };
+            let by = if list.is_empty() { "none closed by track the board came without".to_string() } else { format!("closed by track the board came without: {}", list.join("; ")) };
             out.push(format!("astar: {}: {} has {} loop(s) where the board came with {}; {}{}", verb, n, is.loops.len(), had, by, how));
         }
         // (a stretch of a piece the board came with was there; one of a piece it came without is said,
@@ -2251,7 +2252,7 @@ mod tests {
         under.copper.vias.push(OldVia { net: sig, x: 5.0, y: 5.0, size: 0.45, drill: 0.2, span: None, locked: false });
         let mut sc = under.clone();
         sc.copper.vias.push(OldVia { net: sig, x: 9.0, y: 5.0, size: 0.45, drill: 0.2, span: None, locked: false });
-        assert_eq!(said(&under, &sc, false), ["astar: move: SIG has 1 loop(s) where the board came with 0; none closed by track the board came without: a pad or a via joins track the board came with where none did"]);
+        assert_eq!(said(&under, &sc, false), ["astar: move: SIG has 1 loop(s) where the board came with 0; none closed by track the board came without"]);
         // track on the track, at one place and at two; the net named where it can be laid again
         let mut sc = came.clone();
         line(&mut sc, &[(11.0, 5.0), (13.0, 5.0)]);
