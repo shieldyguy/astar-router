@@ -13,6 +13,7 @@ scene of the board, the plan laid on the bare board, KiCad's DRC), then on the r
   turn; the first picked is also turned 90 degrees about its own place.
 
     tests/corpus_moves.py OUTDIR [NAME ...] [--step 0.3] [--budget 60]
+    tests/corpus_moves.py --units      (how astar's refusals are read, with no board)
 
 A row a move (OUTDIR/moves.jsonl, and a table): astar's exit, the lift that closed it (the least, legs, whole
 nets), rounds, seconds beside the board's own route time, the nets and copper before and after, whether the
@@ -20,8 +21,9 @@ board written is whole (a move by nothing on it exits 0 and writes it back to th
 asks), and KiCad's DRC of the board written against the routed board it started from, counted as the corpus
 gate counts (tests/judge.py): the errors between things that had none, and the unconnected items.
 Exit 1 for what is a fault of the move and not of the step picked: an exit of 2 on a board the route read, an
-exit other than 0, 1 and 4, a board written that is not whole, or one with an error or an unconnected item
-KiCad did not find on the routed board. A courtyard KiCad finds on another's is the step's own where astar's own
+exit other than 0, 1 and 4, a board written that is not whole, one with an error or an unconnected item
+KiCad did not find on the routed board, or astar's word after the route that what moved stands too near what
+stayed. Only the place astar refuses before the route (the part on its neighbour's pads) is the step's. A courtyard KiCad finds on another's is the step's own where astar's own
 line names it (`X's courtyard is N mm into Y's, which it was not before the move`), and is counted apart.
 $ASTAR names the binary (else target/release/astar), $KICAD_CLI KiCad's. Each board's routed copy is
 corpus/out/NAME/ as the gate leaves it; the moved boards and astar's lines are OUTDIR/NAME/.
@@ -35,8 +37,8 @@ import judge as J
 import run as R
 
 WAYS = (("+x", 1, 0), ("+y", 0, 1), ("-x", -1, 0), ("-y", 0, -1))
-PLACE = ("would stand on another part's pads", "stands too near what stayed")      # astar's words for a place it refuses
-KIND = ("on another part's pads", "too near what stayed")
+PLACE = "would stand on another part's pads"      # astar's words for a place it refuses, before the route (free.rs begin)
+NEAR = "stands too near what stayed"              # its words after the route (free.rs unwritten): a fault of the move
 JOINED = re.compile(r"\d+ of \d+ nets joined")
 WHY = ("is left open", "stands within", "in pieces", "is not whole at", "the board as it would be written", "is locked")
 
@@ -153,12 +155,13 @@ def one(astar, routed, base, folder, tag, ref, args):
     row = {"tag": tag, "ref": ref, "args": args, "exit": rc, "s": round(secs, 2), "last": (panic or (said or lines or [""])[-1])[:300],
            "way": None, "rounds": int(lifted.group(2)) if lifted else None, "nets": int(lifted.group(1)) if lifted else None,
            "copper": [float(m.group(2)), int(m.group(3)), float(m.group(4)), int(m.group(5))] if m else None, "panic": bool(panic),
-           "place": next((k for w, k in zip(PLACE, KIND) if w in log), None) if rc == 1 else None,
+           "place": None, "near_after": None,
            "yards": [l for l in lines if "courtyard is" in l and "which it was not before the move" in l][:4]}
     if rc != 0:
         # what stood in the way, in astar's own words: the lines that name it, then its last line
         named = [l.replace("astar: move: ", "") for l in lines if any(w in l for w in WHY)]
         row["why"] = ("; ".join(named[:3]) or row["last"])[:300]
+        row["place"], row["near_after"] = refusal(rc, log)
         return row
     row["way"] = "whole" if "routed again with every net whole" in log else "legs" if "routed again with the nets it unsettles lifted whole" in log else "least"
     # whole: a move by nothing on the board written exits 0 and writes it back to the byte
@@ -183,9 +186,47 @@ def one(astar, routed, base, folder, tag, ref, args):
     return row
 
 
+def refusal(rc, log):
+    """(place, near): the place astar refused before the route, as the step's own ("on another part's pads"
+    and the lines that name the pads), else None; and what moved standing too near what stayed after the
+    route, a fault of the move (the lines that name it), else None. A place is refused with exit 1; what
+    stands too near after the route is said with exit 1, or 4 where the move's own check finds more."""
+    if rc == 0:
+        return None, None
+    named = "; ".join(l.replace("astar: move: ", "").strip() for l in log.split("\n") if "stands within" in l)[:300]
+    if rc == 1 and PLACE in log:
+        return "on another part's pads" + (f": {named}" if named else ""), None
+    if NEAR in log:
+        return None, named or NEAR
+    return None, None
+
+
+def units():
+    """corpus_moves.py --units: the refusals are read as astar writes them (src/io/free.rs)"""
+    src = open(os.path.join(ROOT, "src", "io", "free.rs")).read()
+    assert PLACE in src and NEAR in src, "astar's words are not in src/io/free.rs"
+    begin = "P1.1 stands within 0.2 mm of pad Q3.1\nastar: move: P1 would stand on another part's pads there: o.kicad_pcb is not written\n"
+    assert refusal(1, begin) == ("on another part's pads: P1.1 stands within 0.2 mm of pad Q3.1", None), refusal(1, begin)
+    after = "P1.1 stands within 0.2 mm of a track of b at 5.55,2.00@F.Cu\nastar: move: P1 moved: ...; 0 pad(s) open, and what moved stands too near what stayed: o.kicad_pcb is not written\n"
+    for rc in (1, 4):
+        place, near = refusal(rc, after)
+        assert place is None and near == "P1.1 stands within 0.2 mm of a track of b at 5.55,2.00@F.Cu", (rc, place, near)
+        row = {"exit": rc, "place": place, "near_after": near}
+        assert any("too near what stayed" in x for x in faults(row)), faults(row)
+    both = "astar: move: P1 moved: ...; 2 pad(s) open, and what moved stands too near what stayed: o.kicad_pcb is not written\n"
+    assert refusal(1, both) == (None, NEAR), refusal(1, both)
+    assert refusal(1, "astar: move: P1 moved: ...; 1 pad(s) open: o.kicad_pcb is not written\n") == (None, None)
+    assert refusal(0, after) == (None, None)
+    assert not faults({"exit": 1, "place": "on another part's pads", "near_after": None})
+    print("ok   corpus moves: the place refused before the route is the step's, what stands too near after it a fault")
+    return 0
+
+
 def faults(row):
     """what in a row is a fault of the move, not of the step picked"""
     f = []
+    if row.get("near_after"):
+        f.append(f"what moved stands too near what stayed, after the route ({row['near_after']})")
     if row.get("panic"):
         f.append("a panic")
     if row["exit"] == 2:
@@ -293,6 +334,8 @@ def line(b, m):
 
 
 def main():
+    if sys.argv[1:] == ["--units"]:
+        return units()
     ap = argparse.ArgumentParser()
     ap.add_argument("outdir")
     ap.add_argument("names", nargs="*")
@@ -335,7 +378,8 @@ def main():
     print(f"{len(ms)} moves ({role('two pads')} of a part of two pads, {role('more than two')} of more than two, {role('the other side')} on the other side, {role('through-hole')} with a through-hole pad, "
           f"{role('turned')} turned): {len(closed)} closed ({sum(m['way'] == 'least' for m in closed)} with the least lifted, {sum(m['way'] == 'legs' for m in closed)} at legs, "
           f"{sum(m['way'] == 'whole' for m in closed)} at whole nets); {sum(m['exit'] == 4 for m in ms)} not closed, by astar's own check (exit 4); "
-          f"{sum(m['exit'] == 1 and not m.get('place') for m in ms)} with a pad left open (exit 1); "
+          f"{sum(m['exit'] == 1 and not m.get('place') and not m.get('near_after') for m in ms)} with a pad left open (exit 1); "
+          f"{sum(m['exit'] == 1 and bool(m.get('near_after')) for m in ms)} with what moved too near what stayed after the route (exit 1, a fault); "
           f"{sum(m['exit'] == 1 and bool(m.get('place')) for m in ms)} whose place astar refused, every way tried; {sum(m['exit'] not in (0, 1, 4) for m in ms)} other exits")
     print(f"the move by nothing: {sum(m['whole'] == 'the same bytes' for m in zs)} of {len(zs)} exit 0 with the board back to the byte; median {med([m['s'] for m in zs])} s, "
           f"a move {med([m['s'] for m in ms])} s, the board's own route {med([b['route_s'] for b in moved if b['route_s'] is not None])} s")
