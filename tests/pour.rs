@@ -176,20 +176,49 @@ fn the_drops_of_a_hosted_net_are_legal() {
     assert_eq!(checked.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
 }
 
+/// The plane scene (`plane_relief.json`) with a fourth neighbour's pin, of no net, where the last spoke
+/// of J1.2's relief ran: no spoke is left, and whatever else the route lays the pin needs two tracks.
+fn relief_with_a_fourth_pin() -> J {
+    let text = std::fs::read_to_string(format!("{}/tests/scenes/plane_relief.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut j = astar::json::parse(&text).unwrap();
+    let J::Obj(top) = &mut j else { panic!() };
+    let J::Arr(pads) = &mut top.iter_mut().find(|(k, _)| k == "pads").unwrap().1 else { panic!() };
+    pads.push(astar::json::parse(r#"{"ref": "J1", "num": "5", "net": "", "at": [11.42, 7.42], "fp": [11.42, 7.42], "size": [1.7, 1.7], "tht": true, "drill": 1.0, "spoke_angle": 45, "shape": {"circle": [11.42, 7.42, 0.85]}}"#).unwrap());
+    j
+}
+
 /// A plane meets its net's through-hole pins by reliefs, and KiCad wants two spokes of a relief to
 /// reach the fill. J1.2 is a ground pin whose spokes three neighbours' pins cut (KiCad: one left, a
 /// starved relief). It gets short tracks of its own on the plane's layer, each a different way, which
-/// KiCad counts as spokes; a pin with room all round gets none.
+/// KiCad counts as spokes: as many as make two ways into the fill with the spokes it has left. One
+/// where the last spoke is whole, as on this board, whose route stands no via; two where a via of
+/// another net stands in that one too, or where a fourth neighbour's pin cuts it. A pin with room all
+/// round gets none.
 #[test]
 fn a_plane_pin_with_too_few_spokes_gets_tracks_of_its_own_on_the_plane_layer() {
-    let p = plan("plane_relief.json", &Cfg::default());
-    let stubs: Vec<Vec<f64>> = p.get("nets").arr().iter().filter(|n| n.get("name").s() == Some("GND")).flat_map(|n| n.get("tracks").arr().to_vec()).filter(|t| t.get("layer").s() == Some("In1.Cu")).map(|t| t.get("path").arr()[0].get("line").arr().iter().map(|v| v.f().unwrap()).collect()).collect();
-    assert_eq!(stubs.len(), 2, "{:?}", stubs);
+    let stubs_of = |p: &J| -> Vec<Vec<f64>> {
+        p.get("nets").arr().iter().filter(|n| n.get("name").s() == Some("GND")).flat_map(|n| n.get("tracks").arr().to_vec()).filter(|t| t.get("layer").s() == Some("In1.Cu")).map(|t| t.get("path").arr()[0].get("line").arr().iter().map(|v| v.f().unwrap()).collect()).collect()
+    };
     let way = |s: &Vec<f64>| {
         let (dx, dy) = (s[2] - s[0], s[3] - s[1]);
         let l = (dx * dx + dy * dy).sqrt();
         (dx / l, dy / l)
     };
+    // three neighbours, and no via on the board: the last spoke is whole, and one track is laid. (A
+    // route that stands a via by the pin is another board: with the via in the last spoke the pin
+    // needs two, and this case is to be looked at again)
+    let p = plan("plane_relief.json", &Cfg::default());
+    assert!(p.get("nets").arr().iter().all(|n| n.get("vias").arr().is_empty()), "the route of this board stands a via");
+    let stubs = stubs_of(&p);
+    assert_eq!(stubs.len(), 1, "{:?}", stubs);
+    for s in &stubs {
+        assert_eq!((s[0], s[1]), (10.0, 6.0), "from the pin's middle");
+    }
+    // a fourth neighbour's pin, of no net, where the last spoke ran: two tracks, two ways
+    let routed = route(Scene::from_json(&relief_with_a_fourth_pin()).unwrap(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let stubs = stubs_of(&astar::json::parse(&routed.plan()).unwrap());
+    assert_eq!(stubs.len(), 2, "{:?}", stubs);
     for s in &stubs {
         assert_eq!((s[0], s[1]), (10.0, 6.0), "from the pin's middle");
     }
@@ -204,4 +233,63 @@ fn a_plane_pin_with_too_few_spokes_gets_tracks_of_its_own_on_the_plane_layer() {
     let routed = route(Scene::from_json(&j).unwrap(), &Cfg::default()).unwrap();
     let free = astar::json::parse(&routed.plan()).unwrap();
     assert!(free.get("nets").arr().iter().all(|n| n.get("tracks").arr().iter().all(|t| t.get("layer").s() != Some("In1.Cu"))));
+}
+
+/// A scene with a plan's copper as the board's own: each net's tracks and vias, with its net.
+fn carrying(scene: &J, plan: &J) -> Scene {
+    let mut j = scene.clone();
+    let with_net = |x: &J, net: &str| {
+        let J::Obj(o) = x else { panic!() };
+        J::Obj(o.iter().cloned().chain(std::iter::once(("net".to_string(), J::Str(net.to_string())))).collect())
+    };
+    let J::Obj(top) = &mut j else { panic!() };
+    let J::Obj(copper) = &mut top.iter_mut().find(|(k, _)| k == "copper").unwrap().1 else { panic!() };
+    for (key, of) in [("tracks", "tracks"), ("vias", "vias")] {
+        let J::Arr(own) = &mut copper.iter_mut().find(|(k, _)| k == key).unwrap().1 else { panic!() };
+        for n in plan.get("nets").arr() {
+            own.extend(n.get(of).arr().iter().map(|x| with_net(x, n.get("name").s().unwrap())));
+        }
+    }
+    Scene::from_json(&j).unwrap()
+}
+
+/// A board that was routed carries the tracks that run gave a starved relief, and they are spokes as
+/// they were when they were laid: a route of that board lays none again. (Counted as the run's own
+/// tracks only, each read of such a board laid them once more on top, and a part moved by nothing on
+/// it wrote a board that differed.) The plane scene of the test above with its fourth pin, where the
+/// relief needs two tracks on any route, with its plan's copper as the board's own.
+#[test]
+fn a_board_that_carries_its_relief_tracks_is_given_none_again() {
+    let scene = relief_with_a_fourth_pin();
+    let routed = route(Scene::from_json(&scene).unwrap(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let first = astar::json::parse(&routed.plan()).unwrap();
+    let gnd = first.get("nets").arr().iter().find(|n| n.get("name").s() == Some("GND")).unwrap();
+    assert_eq!(gnd.get("tracks").arr().iter().filter(|t| t.get("layer").s() == Some("In1.Cu")).count(), 2, "the scene's relief gets its two tracks");
+    assert_eq!(gnd.get("tracks").arr().len(), 2, "and GND has no other track");
+    let again = route(carrying(&scene, &first), &Cfg::default()).unwrap();
+    assert!(again.open_nets().is_empty());
+    let p = astar::json::parse(&again.plan()).unwrap();
+    for n in p.get("nets").arr() {
+        assert!(n.get("tracks").arr().is_empty() && n.get("vias").arr().is_empty(), "{} is laid copper on a board that is joined: {:?}", n.get("name").s().unwrap_or(""), astar::json::write(n.get("tracks")));
+    }
+    // and with one of the two taken off the board, the one that is missing is laid, another way than
+    // the one that stands
+    let mut one = first.clone();
+    let J::Obj(top) = &mut one else { panic!() };
+    let J::Arr(nets) = &mut top.iter_mut().find(|(k, _)| k == "nets").unwrap().1 else { panic!() };
+    let J::Obj(gnd) = nets.iter_mut().find(|n| n.get("name").s() == Some("GND")).unwrap() else { panic!() };
+    let J::Arr(tracks) = &mut gnd.iter_mut().find(|(k, _)| k == "tracks").unwrap().1 else { panic!() };
+    let stood = tracks.remove(0);
+    let stands = tracks[0].get("path").arr()[0].get("line").nums();
+    let p = astar::json::parse(&route(carrying(&scene, &one), &Cfg::default()).unwrap().plan()).unwrap();
+    let laid: Vec<Vec<f64>> = p.get("nets").arr().iter().filter(|n| n.get("name").s() == Some("GND")).flat_map(|n| n.get("tracks").arr().to_vec()).map(|t| t.get("path").arr()[0].get("line").nums()).collect();
+    assert_eq!(laid.len(), 1, "one spoke is missing and one track is laid: {:?} (taken off: {})", laid, astar::json::write(&stood));
+    let way = |s: &[f64]| {
+        let (dx, dy) = (s[2] - s[0], s[3] - s[1]);
+        let l = (dx * dx + dy * dy).sqrt();
+        (dx / l, dy / l)
+    };
+    let (a, b) = (way(&laid[0]), way(&stands));
+    assert!(a.0 * b.0 + a.1 * b.1 < 0.7, "laid {:?} on the way of the one that stands, {:?}", laid[0], stands);
 }

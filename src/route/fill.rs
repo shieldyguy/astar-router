@@ -9,7 +9,7 @@
 use super::{Router, Track};
 use crate::field::{DynObj, Field, Kind, ALL_LAYERS};
 use crate::geom::{hypot, Shape};
-use crate::scene::{Zone, ZonePads};
+use crate::scene::{PathPiece, Zone, ZonePads};
 use std::collections::HashMap;
 
 /// The job that holds a plane net's relief tracks (`Router::make_relief_jobs`).
@@ -585,10 +585,26 @@ impl Router {
                 let (x, y) = self.f.node_near(p.0, p.1);
                 pm.comp[l * per + y * w + x] as usize
             };
-            // (a plane net's tracks are its drops', a job each)
-            for t in self.jobs.iter().filter(|o| if plane { o.net == net } else { std::ptr::eq(*o, &self.jobs[j]) }).flat_map(|o| o.tracks.iter()) {
+            // (the net's tracks, whichever job holds them: a plane net's are its drops', a job each, and
+            // in a move a pad's way down into a pour stands as that pad's own job)
+            for t in self.jobs.iter().filter(|o| o.net == net).flat_map(|o| o.tracks.iter()) {
                 for &p in &t.pts {
                     things[piece_at(t.layer as usize, p)] += 1;
+                }
+            }
+            // The net's tracks the board came with and keeps (`Scene::copper`), each by its layer and the
+            // points of its middle line, count as the run's own do: a board routed before carries the
+            // tracks an earlier run gave its reliefs, and a read of it lays none of them again.
+            let stands: Vec<(usize, Vec<(f64, f64)>)> = self.sc.copper.tracks.iter().filter(|t| t.net == net && !t.drawn).map(|t| {
+                let end = |p: &PathPiece| match p {
+                    PathPiece::Line(v) => ((v[0], v[1]), (v[2], v[3])),
+                    PathPiece::Arc(v) => ((v[0], v[1]), (v[4], v[5])),
+                };
+                (t.layer, t.path.first().map(|p| end(p).0).into_iter().chain(t.path.iter().map(|p| end(p).1)).collect())
+            }).collect();
+            for (tl, pts) in &stands {
+                for &p in pts {
+                    things[piece_at(*tl, p)] += 1;
                 }
             }
             if plane {
@@ -617,8 +633,9 @@ impl Router {
                 let (mut manual, mut leaves) = (0, false);
                 // (which way each such track leaves: one more is laid another way, never on top of one)
                 let mut ways: Vec<(f64, f64)> = Vec::new();
-                for t in self.jobs.iter().filter(|o| o.net == net).flat_map(|o| o.tracks.iter()).filter(|t| pad.tht || t.layer as usize == l) {
-                    for s in t.pts.windows(2) {
+                let laid = self.jobs.iter().filter(|o| o.net == net).flat_map(|o| o.tracks.iter()).map(|t| (t.layer as usize, &t.pts));
+                for (_, pts) in laid.chain(stands.iter().map(|(tl, pts)| (*tl, pts))).filter(|t| pad.tht || t.0 == l) {
+                    for s in pts.windows(2) {
                         let far = if pad.shape.dist(s[0].0, s[0].1) <= g / 2.0 {
                             s[1]
                         } else if pad.shape.dist(s[1].0, s[1].1) <= g / 2.0 {

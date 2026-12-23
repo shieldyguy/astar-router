@@ -491,6 +491,7 @@ impl Router {
             rip_mm: self.cfg.rip_mm,
             hard: u64::MAX,
             cap: u64::MAX,
+            priced: false,
             shut: false,
             down: false, full: false,
             what: if self.cfg.verbose { format!("bypass {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[b].ref_, self.sc.pads[b].num) } else { String::new() },

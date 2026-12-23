@@ -184,6 +184,9 @@ mod tests {
         };
         // One layer. M's track runs down x = 5 across the straight way from A to T (y = 5), so A's track
         // to T goes over the top of M's upper pad, and there through Q, a pad of N that stands above it.
+        // (The route lays the pair's track before it joins any net, straight, and M goes round it. So
+        // both are lifted and M is laid first, as a round lays nets again: over the pad is then the
+        // cheaper way for A's track than through M's.)
         let pads = [pad("M1", "M", 5.0, 3.55), pad("M2", "M", 5.0, 7.5), pad("A", "N", 2.0, 5.0), pad("T", "N", 10.0, 5.0), pad("Q", "N", 5.0, 2.65)];
         let text = format!(
             r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
@@ -202,6 +205,11 @@ mod tests {
         assert!(r.open_nets().is_empty());
         let job = |r: &crate::route::Router, name: &str| (0..r.jobs.len()).find(|&j| r.sc.nets[r.jobs[j].net as usize].name == name).unwrap();
         let (jm, jn) = (job(&r, "M"), job(&r, "N"));
+        r.lift(jm);
+        r.lift(jn);
+        r.route_job(jm);
+        r.route_job(jn);
+        assert!(r.jobs[jm].done && r.jobs[jn].done && r.open_nets().is_empty());
         let q = r.sc.pads.iter().position(|p| p.ref_ == "Q").unwrap();
         // (the track went through Q, and is laid as two that end in it: no third piece of copper to Q)
         let in_q = |r: &crate::route::Router, n: crate::route::Node| r.sc.pads[q].shape.dist(r.f.wx(n.2 as usize), r.f.wy(n.1 as usize)) <= 0.0;

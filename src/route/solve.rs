@@ -18,6 +18,11 @@ pub(crate) struct Ask {
     /// node expansions before the search may go through other nets' copper, and in all
     pub(crate) hard: u64,
     pub(crate) cap: u64,
+    /// a way through other nets' copper is taken where it costs less, its price in, than the way clear
+    /// of them (`search::Query::priced`): a link of a net and a near pair's way, in a route that lays
+    /// the whole board (`Router::whole`). The rounds settle a link with the nets it meets; a near way
+    /// found through other copper is not laid (`lay_near`)
+    pub(crate) priced: bool,
     /// the target cannot get out without lifting: let the search lift from its first step
     pub(crate) shut: bool,
     /// the net has copper to go down into that its pads reach only by a via (a pour on a layer with no
@@ -159,6 +164,7 @@ impl Router {
             plane_goal: ask.plane_goal,
             soft: (ask.shut || insist) && !self.strict,
             then_soft: !self.strict,
+            priced: ask.priced,
             hard_pops: ask.hard,
             rip_cell: (ask.rip_mm * price * 1000.0 * self.cfg.pitch / 0.5).min(4.0e6) as u32,
             via_cost: (ask.via_mm * 1000.0) as u32,
@@ -196,7 +202,7 @@ impl Router {
                 self.search.pops - p0,
                 match &out {
                     // (found in the second phase; and whether the first ran dry, or only ran long)
-                    Outcome::Found(p, c, lifting) => format!("{} nodes, cost {}{}", p.len(), c, if !*lifting { "" } else if self.search.dry { " (may clash: no way found clear of other nets' copper as it lies)" } else { " (may clash)" }),
+                    Outcome::Found(p, c, lifting) => format!("{} nodes, cost {}{}", p.len(), c, if !*lifting { String::new() } else if self.search.dry { " (may clash: no way found clear of other nets' copper as it lies)".into() } else if self.search.beat != 0 { format!(" (may clash: the way clear of other nets' copper costs {})", self.search.beat) } else { " (may clash)".into() }),
                     Outcome::Exhausted => "no way".into(),
                     Outcome::Capped => "stopped at the limit".into(),
                 }
@@ -377,7 +383,7 @@ mod tests {
                 r.search.mark_target(&r.f, l, a.y as usize, a.x as usize);
             }
         }
-        Ask { net: r.sc.pads[from].net, sources, tbox: (0, 0, 0, 0), tlayers: 1, plane_goal: None, own_vias: vec![], own_pads: vec![], via_mm: 1.0, rip_mm: 1.0, hard: 100, cap: 100, shut: false, down: false, full: false, what: String::new() }
+        Ask { net: r.sc.pads[from].net, sources, tbox: (0, 0, 0, 0), tlayers: 1, plane_goal: None, own_vias: vec![], own_pads: vec![], via_mm: 1.0, rip_mm: 1.0, hard: 100, cap: 100, priced: false, shut: false, down: false, full: false, what: String::new() }
     }
 
     #[test]

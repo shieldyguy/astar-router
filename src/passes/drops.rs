@@ -200,6 +200,7 @@ impl Router {
             rip_mm: self.cfg.rip_drop_mm,
             hard: 20_000,
             cap: 200_000,
+            priced: false,
             shut: false,
             down: false, full: false,
             what: if self.cfg.verbose { format!("drop {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[p].ref_, self.sc.pads[p].num) } else { String::new() },

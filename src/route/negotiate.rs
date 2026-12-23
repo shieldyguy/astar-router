@@ -68,11 +68,17 @@ impl Router {
         path
     }
 
-    /// Route everything once, each net taking the best path it can find, through another net's copper
-    /// where that is much the shorter way. Then, round after round, route again every net that stands in
-    /// another's copper, with such clashes dearer each round and dearer still where nets have clashed
-    /// before, until none is left. Which of two nets gives way is settled by price: the one with the
-    /// cheaper way round.
+    /// Route everything once, each net taking the best path it can find. Where the whole board is laid
+    /// (`whole`), a link of a net goes through another net's copper where that way costs less, its
+    /// price in, than the way clear of it (`search::Query::priced`), so a short link is not laid as a
+    /// ring because another net's track was laid on its straight way first; in a route begun from
+    /// standing copper, only where no way is clear of it. Then, round after round, route again every
+    /// net that stands in another's copper, with such clashes dearer each round and dearer still where
+    /// nets have clashed before, until none is left. Which of two nets gives way is settled by price:
+    /// the one with the cheaper way round.
+    ///
+    /// The stated near pairs are laid before any net is joined (`near_first`): a net joined first may
+    /// be joined across the lane between a pair's two pads, and the pair's only clear way is then a ring.
     ///
     /// The history: every node where a net stands in another's copper costs every search one more
     /// present price for each round a net has stood so there (`wear`), at the day's price and at the
@@ -88,15 +94,15 @@ impl Router {
         let duo = |r: &Router, j: usize| !pair(r, j) && r.duos.iter().any(|d| !d.off && (d.p == r.jobs[j].net || d.n == r.jobs[j].net));
         let order: Vec<usize> = (0..n).filter(|&j| pair(self, j)).chain((0..n).filter(|&j| duo(self, j))).chain((0..n).filter(|&j| !pair(self, j) && !duo(self, j))).collect();
         self.pair_first = self.jobs.iter().any(|j| j.stood || j.rest.is_some());
+        self.whole = !self.pair_first;
         // (how many of those come before the nets)
         let head = (0..n).filter(|&j| pair(self, j) || duo(self, j)).count();
         for (i, &j) in order.iter().enumerate() {
             if self.out_of_time() {
                 break;
             }
-            // (a route begun from standing copper lays the other stated pairs next, before it joins any
-            // net: `near_first`)
-            if i == head && self.pair_first {
+            // (the other stated pairs next, before any net is joined: `near_first`)
+            if i == head {
                 for &q in &order[head..] {
                     self.near_first(q);
                 }
@@ -136,6 +142,13 @@ impl Router {
                 bad = (0..n).filter(|&j| !self.jobs[j].locked && self.jobs[j].refills < 3 && self.pour_stale(j)).collect();
                 for &j in &bad {
                     self.jobs[j].refills += 1;
+                }
+                // (the clashes are settled, and the price of one has done its work: where links weigh the
+                // way through another net against the way clear of it (`whole`), the price goes back to 1,
+                // and the round that lays these raises it once, as every round does. At the last round's
+                // price no way through is ever the cheaper, and a pad whose way down was taken goes far)
+                if !bad.is_empty() && self.whole {
+                    self.pressure = 1.0;
                 }
             }
             bad.sort_by_key(|&j| (place[j], j));

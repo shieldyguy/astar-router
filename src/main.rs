@@ -85,6 +85,13 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
          --tracks NET: the net is wired as a net though the board draws no pour of it (a ground)
          --once: a board that stays open is not routed again whole with the pad-exit rules firmer and then
                       without the style rules (the seconds on boards not kept): what is open is astar free's
+         --rip MM:    what a way through another net's copper costs, in mm of track for each 0.5 mm of it (8; a via
+                      three times that a layer), --pressure X times more each round (1.4), and once more for each
+                      round nets have met at the place. In a route of the whole board a net's link takes the way
+                      through where that costs less than the way clear of other copper, and the net that stood
+                      there is laid again: of two nets on one straight way, the one whose way round costs less
+                      goes round. A move, and any route begun from copper that stands, goes through what stands
+                      only where no way is clear of it
          --closed LAYER: no track is laid on the layer (--closed In2.Cu); the pours on it are fill all the same,
                       and a pad of a poured net goes down to its pour by a via. The run says how many such pads
                       are joined and names the others (astar: closed: ...)
