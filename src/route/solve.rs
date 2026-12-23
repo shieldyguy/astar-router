@@ -224,6 +224,16 @@ impl Router {
     /// has the whole board to try at a search's pace.
     pub(crate) fn walled_in(&self, ask: &Ask) -> bool {
         let f = &self.f;
+        let mut seen = vec![0u64; f.w * f.h * f.nl / 64 + 1];
+        let from: Vec<usize> = ask.sources.iter().filter(|s| (s.0 as usize) < f.nl).map(|&(l, y, x, _)| f.idx(l as usize, y as usize, x as usize)).collect();
+        !self.reach_of(ask, &from, true, &mut seen)
+    }
+
+    /// The flood of `walled_in` from these nodes, each node it comes to marked in `seen`. With `goal`
+    /// it ends, true, where it comes to a target, or for a connection down to a plane to a via site;
+    /// without, it runs out and is false.
+    fn reach_of(&self, ask: &Ask, from: &[usize], goal: bool, seen: &mut [u64]) -> bool {
+        let f = &self.f;
         let (w, h, nl, per) = (f.w, f.h, f.nl, f.w * f.h);
         let net = ask.net;
         // (every node a search may stand on: down to where the grid is sure there is no room, for the
@@ -235,11 +245,9 @@ impl Router {
         let plane = ask.plane_goal.map(|p| p as usize);
         let keep = self.keeps.get(&net);
         let off = |n: usize| keep.map_or(false, |k| k.off(n / per, f.wx((n % per) % w), f.wy((n % per) / w)));
-        let mut seen = vec![0u64; per * nl / 64 + 1];
         let mut todo: Vec<usize> = Vec::new();
-        for &(l, y, x, _) in &ask.sources {
-            let i = f.idx(l as usize, y as usize, x as usize);
-            if (l as usize) < nl && seen[i >> 6] & (1 << (i & 63)) == 0 {
+        for &i in from {
+            if seen[i >> 6] & (1 << (i & 63)) == 0 {
                 seen[i >> 6] |= 1 << (i & 63);
                 todo.push(i);
             }
@@ -251,8 +259,8 @@ impl Router {
             if x < 1 || y < 1 || x + 1 >= w || y + 1 >= h {
                 continue;
             }
-            if plane.is_none() && self.search.is_target(i) {
-                return false;
+            if goal && plane.is_none() && self.search.is_target(i) {
+                return true;
             }
             if self.costs.step[l][0] != 0 {
                 for nd in 0..8 {
@@ -265,8 +273,8 @@ impl Router {
             }
             let own = ask.own_vias.iter().any(|&(vx, vy)| vx as usize == x && vy as usize == y) || ask.own_pads.iter().any(|&(pl, vx, vy)| pl as usize == l && vx as usize == x && vy as usize == y);
             if own || site(k) {
-                if plane.is_some() {
-                    return false;
+                if goal && plane.is_some() {
+                    return true;
                 }
                 for l2 in (0..nl).filter(|&l2| l2 != l && self.costs.step[l2][0] != 0) {
                     let n = l2 * per + k;
@@ -277,7 +285,79 @@ impl Router {
                 }
             }
         }
-        true
+        false
+    }
+
+    /// Whose copper shuts a connection in, where the board itself leaves it no way (`walled_in`): the
+    /// nets with track or a via the board came with on the rim of the lesser of its two grounds, the
+    /// nodes a track of the net may stand on that the flood reaches from its sources and those it
+    /// reaches from `targets`. The net with the most of the rim first.
+    ///
+    /// A rim node is a neighbour of the ground on which no track of the net may stand for what stays
+    /// there. It is a net's own where the nearest thing that stays is that net's (`Cell::sn1`), and
+    /// its track or via where a track or a via of the net that the board came with is as near the
+    /// node as any pad of the net. A rim of pads, edges, keep-outs and pours alone gives no net.
+    pub(crate) fn shut_by(&self, ask: &Ask, targets: &[usize]) -> Vec<u16> {
+        let f = &self.f;
+        let (w, h, per) = (f.w, f.h, f.w * f.h);
+        let net = ask.net;
+        let (wide, t_low, t_low_nom) = (self.wide(net), self.t_low(net), self.t_low_nom(net));
+        let ground = |from: &[usize]| {
+            let mut seen = vec![0u64; per * f.nl / 64 + 1];
+            self.reach_of(ask, from, false, &mut seen);
+            let count: u32 = seen.iter().map(|m| m.count_ones()).sum();
+            (count, seen)
+        };
+        let from: Vec<usize> = ask.sources.iter().filter(|s| (s.0 as usize) < f.nl).map(|&(l, y, x, _)| f.idx(l as usize, y as usize, x as usize)).collect();
+        let (a, b) = (ground(&from), ground(targets));
+        let seen = if a.0 <= b.0 { a.1 } else { b.1 };
+        let has = |n: usize| seen[n >> 6] & (1 << (n & 63)) != 0;
+        // (the rim, each node once, by the net of what stays nearest it)
+        let mut rim: std::collections::BTreeMap<u16, Vec<usize>> = std::collections::BTreeMap::new();
+        let mut on_rim = vec![0u64; seen.len()];
+        for i in (0..per * f.nl).filter(|&i| has(i)) {
+            let (l, k) = (i / per, i % per);
+            let (x, y) = (k % w, k / w);
+            if x < 1 || y < 1 || x + 1 >= w || y + 1 >= h {
+                continue;
+            }
+            for nd in 0..8 {
+                let n = l * per + ((y as i32 + DY[nd]) as usize) * w + (x as i32 + DX[nd]) as usize;
+                if !has(n) && on_rim[n >> 6] & (1 << (n & 63)) == 0 && !self.may_stand(net, wide, t_low, t_low_nom, n) {
+                    on_rim[n >> 6] |= 1 << (n & 63);
+                    let k = f.cells[n].sn1;
+                    if k != 0 && k != net {
+                        rim.entry(k).or_default().push(n);
+                    }
+                }
+            }
+        }
+        let pt = |a: (f64, f64), p0: (f64, f64), p1: (f64, f64)| crate::geom::seg_seg_dist2(a, a, p0, p1).sqrt();
+        let mut by: Vec<(usize, u16)> = Vec::new();
+        for (k, nodes) in rim {
+            let tracks: Vec<&crate::scene::OldTrack> = self.sc.copper.tracks.iter().filter(|t| t.net == k && !t.drawn).collect();
+            let vias: Vec<&crate::scene::OldVia> = self.sc.copper.vias.iter().filter(|v| v.net == k).collect();
+            if tracks.is_empty() && vias.is_empty() {
+                continue;
+            }
+            let own = nodes.iter().filter(|&&n| {
+                let (l, at) = (n / per, (f.wx((n % per) % w), f.wy((n % per) / w)));
+                let of_track = tracks.iter().filter(|t| t.layer == l).flat_map(|&t| t.path.iter().map(move |q| (t.width, q))).map(|(width, q)| match q {
+                    crate::scene::PathPiece::Line(v) => pt(at, (v[0], v[1]), (v[2], v[3])),
+                    // (an arc by its two chords: near enough to say which of two things is the nearer)
+                    crate::scene::PathPiece::Arc(v) => pt(at, (v[0], v[1]), (v[2], v[3])).min(pt(at, (v[2], v[3]), (v[4], v[5]))),
+                } - width / 2.0);
+                let of_via = vias.iter().filter(|v| v.span.map_or(true, |s| s.0 <= l && l <= s.1)).map(|v| crate::geom::hypot(at.0 - v.x, at.1 - v.y) - v.size / 2.0);
+                let copper = of_track.chain(of_via).fold(f64::MAX, f64::min);
+                let pad = self.sc.nets[k as usize].pads.iter().filter(|&&p| self.pad_layers(p).contains(&l)).map(|&p| self.sc.pads[p].shape.dist(at.0, at.1)).fold(f64::MAX, f64::min);
+                copper < f64::MAX && copper <= pad
+            }).count();
+            if own > 0 {
+                by.push((own, k));
+            }
+        }
+        by.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        by.into_iter().map(|x| x.1).collect()
     }
 }
 

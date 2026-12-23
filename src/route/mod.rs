@@ -33,6 +33,7 @@ pub use negotiate::PASS;
 pub use net::NET;
 pub use exact::{StaticIndex, StaticObj};
 pub(crate) use solve::Ask;
+pub(crate) use duo::carried;
 
 use crate::estimate::Stackup;
 use crate::field::{Dist, Field, Kind, TICK};
@@ -103,6 +104,9 @@ pub struct Router {
     pub(crate) kin_at: HashMap<Node, (f64, f64)>,
     /// the rounds are running (`negotiate::run`): not the first laying, the strict pass or the mending
     pub(crate) in_rounds: bool,
+    /// the routing is ended where it stands, as one out of its time is: a pair is shut in by track
+    /// of a net the move that asked for the routing can take up (`Scene::lifts`, `route_duo`)
+    pub(crate) halt: bool,
     /// the last pass: no clash may be made
     pub(crate) strict: bool,
     /// per net: every via it has, as nodes (x, y)
@@ -856,6 +860,7 @@ impl Router {
             hit_jobs: Vec::new(),
             kin_at: HashMap::new(),
             in_rounds: false,
+            halt: false,
             strict: false,
             net_vias: vec![Vec::new(); nn],
             net_tht: vec![Vec::new(); nn],

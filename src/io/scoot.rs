@@ -1434,6 +1434,7 @@ pub fn move_parts(rd: &Read, sc: &Scene, names: &[String], how: &Shift) -> Resul
 }
 
 /// What a window lift took off the board.
+#[derive(Clone)]
 pub struct Lifted {
     /// the board's text with the copper lifted
     pub text: String,
