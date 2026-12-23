@@ -1204,7 +1204,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         let r = &routed.router;
         r.near_not.iter().map(|(b, t, why)| (pad_name(&r.sc, *b), pad_name(&r.sc, *t), r.sc.nets[r.sc.pads[*b].net as usize].name.clone(), why.clone())).collect()
     };
-    lines.extend(pair_lines(&sc_in, &sc3, cfg, &|p: &str| is_moved(p), &not));
+    lines.extend(pair_lines(&sc_in, &sc3, cfg, &|p: &str| is_moved(p), &|n: &str| again_nets.iter().chain(again_of.iter()).any(|a| a == n), &not));
     // (a pair's line is said of a pair the move opened: one a net of which it lifted)
     let opened: Vec<String> = sc.pairs.iter().filter(|p| [p.p, p.n].iter().any(|&k| nets.contains(&sc.nets[k as usize].name))).flat_map(|p| [p.p, p.n]).map(|k| format!("astar: pair: {} and its mate:", sc.nets[k as usize].name)).collect();
     lines.extend(routed.lines(true).iter().filter(|l| opened.iter().any(|o| l.starts_with(o.as_str()))).cloned());
@@ -1359,9 +1359,11 @@ fn pair_lies(sc: &Scene, a: &str, b: &str) -> Option<(usize, usize, usize, Optio
 /// What a move leaves a stated pair of a moved pad as, a line a pair, where that is worse than the pair
 /// came: joined through more vias, or with another net's copper between its two pads where there was
 /// none (`pair_lies`; `sc0` the board as it came). And the stated near pairs a way was looked for for
-/// and none laid (`not`: the pad, its mate, their net, why), a moved pad's or not: in the pair's one
-/// line.
-fn pair_lines(sc0: &Scene, sc: &Scene, cfg: &Cfg, moved: &dyn Fn(&str) -> bool, not: &[(String, String, String, String)]) -> Vec<String> {
+/// and none laid (`not`: the pad, its mate, their net, why), in the pair's one line, where the call
+/// is about the pair: one with a moved pad, one of a net named to be laid again (`again`), or one the
+/// board came with joined on its layer with no via between. A pair of none of these is looked at
+/// because copper changed beside it, and is as the board came: the call says nothing of it.
+fn pair_lines(sc0: &Scene, sc: &Scene, cfg: &Cfg, moved: &dyn Fn(&str) -> bool, again: &dyn Fn(&str) -> bool, not: &[(String, String, String, String)]) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen: Vec<(&str, &str)> = Vec::new();
     let same = |x: &(String, String, String, String), a: &str, b: &str| (x.0 == a && x.1 == b) || (x.0 == b && x.1 == a);
@@ -1389,9 +1391,13 @@ fn pair_lines(sc0: &Scene, sc: &Scene, cfg: &Cfg, moved: &dyn Fn(&str) -> bool, 
             out.push(format!("astar: move: the stated pair {}={} ({}): {}", a, b, sc.nets[k].name, said.join("; ")));
         }
     }
-    // (and those the lines above did not say: a pair with no moved pad, or one the board leaves open)
+    // (and those the lines above did not say, where the call is about the pair: a moved pad's that the
+    // board leaves open, one of a net named to be laid again, one that came with a track of its own)
     for (_, x) in not.iter().enumerate().filter(|(i, _)| !used.contains(i)) {
-        out.push(format!("astar: move: the stated pair {}={} ({}): {}", x.0, x.1, x.2, unlaid(x)));
+        let came = || pair_lies(sc0, &x.0, &x.1).map_or(false, |p| p.2 == 0);
+        if moved(&x.0) || moved(&x.1) || again(&x.2) || came() {
+            out.push(format!("astar: move: the stated pair {}={} ({}): {}", x.0, x.1, x.2, unlaid(x)));
+        }
     }
     out
 }
@@ -2178,7 +2184,7 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::{extras, net_legs, plane_drops, runs_from, shared};
+    use super::{extras, net_legs, pair_lines, plane_drops, runs_from, shared};
     use crate::scene::{Keepout, OldTrack, OldVia, PathPiece, Scene, FORBID_COPPER};
 
     /// A pad of a poured net with a track to a through via beside it: its way down to the pour.
@@ -2276,6 +2282,28 @@ mod tests {
 
     /// Four pads on an H of track: each pad's two pieces to the bar are its leg, the bar is the net's.
     /// A net of two pads has no leg.
+    #[test]
+    fn a_near_pair_laid_no_track_is_said_only_where_the_call_is_about_it() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/pour_bottom.json")).unwrap();
+        let came = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+        let sig = came.nets.iter().position(|m| m.name == "SIG").unwrap() as u16;
+        let cfg = crate::Cfg { near: vec![("A.1".to_string(), "B.1".to_string())], ..crate::Cfg::default() };
+        // a way was looked for for A.1's own track to B.1, where copper changed beside it, and none laid
+        let not = [("A.1".to_string(), "B.1".to_string(), "SIG".to_string(), "the way on F.Cu is held by X".to_string())];
+        let line = "astar: move: the stated pair A.1=B.1 (SIG): no track of its own is laid: the way on F.Cu is held by X";
+        let said = |sc0: &Scene, moved: bool, again: bool| pair_lines(sc0, &came, &cfg, &|_| moved, &|_| again, &not);
+        // neither pad moved, its net not named, and the board came without a track of the pair's own:
+        // it is as it came, and the call says nothing of it
+        assert!(said(&came, false, false).is_empty(), "{:?}", said(&came, false, false));
+        // a moved pad's pair, and one of a net named to be laid again
+        assert_eq!(said(&came, true, false), [line]);
+        assert_eq!(said(&came, false, true), [line]);
+        // and one the board came with joined on its layer by a track, which it has not now
+        let mut had = came.clone();
+        had.copper.tracks.push(OldTrack { net: sig, layer: 0, width: 0.2, path: vec![PathPiece::Line([3.0, 5.0, 17.0, 5.0])], locked: false, drawn: false });
+        assert_eq!(said(&had, false, false), [line]);
+    }
+
     #[test]
     fn a_pads_leg_is_the_copper_the_rest_of_its_net_does_without() {
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/pour_bottom.json")).unwrap();

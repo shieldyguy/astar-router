@@ -226,8 +226,11 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   (`pair_lies`): its two pads joined through more vias than before (none where tracks of the net on
   the pads' layer join them), or another net's track or via on the straight line between the two
   pads on that layer where there was none. A near pair a way was looked for for and none laid is
-  said in that line, once, with why (`Router::near_not`): `no track of its own is laid: ...`; a
-  route from nothing says nothing of it. A differential pair's line (`astar: pair: ...`) is a move's
+  said in that line, once, with why (`Router::near_not`): `no track of its own is laid: ...`, where
+  the move is about the pair: one with a moved pad, one of a net named with `--again`, or one the
+  board came with joined on its layer with no via between. Another pair looked at because copper
+  changed beside it is as the board came, and nothing is said of it; a
+  route from nothing says nothing of any. A differential pair's line (`astar: pair: ...`) is a move's
   only for a pair it opened, one with a net among those it laid again.
   Fixed, and only cut where a moved pad stood or now stands: the rest of such a net's copper (what
   joins two pads: a bypass pair's track, a tie), the copper of a net with a tap, and of a pair or a
