@@ -23,9 +23,44 @@ impl Router {
     /// Draw again every job that has a stub or an end laid as found, and the `last` time
     /// every job. Its vias stay where they are; its tracks are lifted and laid from its paths, in the
     /// order they were found.
+    ///
+    /// The last time, every job is first drawn in its final shape with its stubs at their narrowest,
+    /// and then each stub is made as wide as there is room for where it lies (`Router::widen`). A stub
+    /// widened while its neighbours still stood as they were found takes room a neighbour's final shape
+    /// needs, and that neighbour is then put back as it was, narrowest stubs and all.
     pub(crate) fn redraw(&mut self, last: bool) {
-        // (from the last time on a stub is drawn as wide as there is room for: `commit`)
-        self.settled |= last;
+        self.redraw_jobs(last);
+        if !last || self.settled {
+            return;
+        }
+        // (from here on a stub is drawn as wide as there is room for: `commit`)
+        self.settled = true;
+        for j in 0..self.jobs.len() {
+            let net = self.jobs[j].net;
+            // (a pair's own run is no stub: it keeps the pair's width, and its gap with it)
+            let run = self.jobs[j].trunk.as_ref().map(|t| (t.track.layer, t.track.pts.clone()));
+            let own = |t: &super::Track| run.as_ref().map_or(false, |r| r.0 == t.layer && r.1 == t.pts);
+            if self.jobs[j].stood || !self.wide(net) || !self.jobs[j].tracks.iter().any(|t| !own(t) && t.width < self.sc.nets[net as usize].width - 1e-9) {
+                continue;
+            }
+            let mut tracks = std::mem::take(&mut self.jobs[j].tracks);
+            let (objs, vias): (Vec<u32>, Vec<u32>) = std::mem::take(&mut self.jobs[j].objs).into_iter().partition(|&id| self.f.objs[id as usize].kind == Kind::Track);
+            self.f.set_locked(&objs, false);
+            self.f.remove_objs(&objs);
+            self.jobs[j].objs = vias;
+            for t in tracks.iter_mut().filter(|t| !own(t)) {
+                self.widen(net, t);
+            }
+            self.stand(j, &tracks);
+            self.jobs[j].tracks = tracks;
+            if self.jobs[j].locked {
+                let objs = self.jobs[j].objs.clone();
+                self.f.set_locked(&objs, true);
+            }
+        }
+    }
+
+    fn redraw_jobs(&mut self, last: bool) {
         for j in 0..self.jobs.len() {
             if !(self.jobs[j].rough || last) || self.jobs[j].paths.is_empty() {
                 continue;
@@ -45,7 +80,17 @@ impl Router {
             // (a pair's run is no path: it stands as it was laid)
             self.stand_trunk(j);
             // the nodes where one path of the job ends on another: they stay where they are
-            let joints: Vec<super::Node> = paths.iter().flat_map(|p| [p.0[0], p.0[p.0.len() - 1]]).collect();
+            // (and those where a path of another job of the net ends on this one, in a net with legs)
+            let mut joints: Vec<super::Node> = paths.iter().flat_map(|p| [p.0[0], p.0[p.0.len() - 1]]).collect();
+            if self.jobs[j].pad.is_some() || !self.deps[j].is_empty() {
+                let net = self.jobs[j].net;
+                if !self.pours.contains_key(&net) && self.sc.nets[net as usize].plane.is_none() && self.sc.nets[net as usize].pads.iter().any(|p| self.drop_of.contains_key(p)) {
+                    for &v in &self.deps[j] {
+                        joints.extend(self.jobs[v].paths.iter().flat_map(|p| [p.0[0], p.0[p.0.len() - 1]]));
+                    }
+                    self.kin_at = self.kin(j).feet;
+                }
+            }
             for (path, from, to) in &paths {
                 // pulled tight against the board as it stands (a path kept as it was found through
                 // another net's copper has its wiggles taken out once that copper has gone), stretch by
@@ -62,7 +107,9 @@ impl Router {
                 if drawn.is_empty() {
                     drawn = path.clone();
                 }
-                self.commit(j, &drawn, *from, *to);
+                // (and no further along the standing copper it starts or ends on than a join goes)
+                let (a, b) = self.between(self.jobs[j].net, &mut drawn, &joints);
+                self.commit(j, &drawn, if a { None } else { *from }, if b { None } else { *to });
             }
             // (the rule itself, less the half micron KiCad's own check allows: what the field let stand)
             let net = self.jobs[j].net;
@@ -80,6 +127,7 @@ impl Router {
                 let objs = self.jobs[j].objs.clone();
                 self.f.set_locked(&objs, true);
             }
+            self.kin_at.clear();
         }
     }
 }
@@ -121,6 +169,58 @@ mod tests {
         assert!(!r.jobs[j].rough);
         assert_eq!(drawn(&r), before);
     }
+    /// A near track that runs through a pad of its net is the tracks that end in that pad
+    /// (`Router::near_pieces`). Drawn again once what bent it that way has gone, each is pulled tight
+    /// between its own ends, and the pad is still on them. (As one track it was pulled straight from
+    /// end to end, off a pad it had only lain on, while the plan called the net joined.)
+    #[test]
+    fn a_near_track_through_a_pad_of_its_net_keeps_the_pad_when_it_is_drawn_again() {
+        let pad = |r: &str, net: &str, x: f64, y: f64| {
+            let h = 0.3;
+            format!(
+                r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+                x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h
+            )
+        };
+        // One layer. M's track runs down x = 5 across the straight way from A to T (y = 5), so A's track
+        // to T goes over the top of M's upper pad, and there through Q, a pad of N that stands above it.
+        let pads = [pad("M1", "M", 5.0, 3.55), pad("M2", "M", 5.0, 7.5), pad("A", "N", 2.0, 5.0), pad("T", "N", 10.0, 5.0), pad("Q", "N", 5.0, 2.65)];
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 12, 0]}}, {{"line": [12, 0, 12, 10]}}, {{"line": [12, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "M"}}, {{"name": "N"}}],
+ "pads": [{}],
+ "keepouts": [{{"layers": ["B.Cu"], "poly": [[0, 0], [12, 0], [12, 10], [0, 10]], "forbid": ["tracks", "vias"]}}],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+            pads.join(", ")
+        );
+        let json = crate::json::parse(&text).unwrap();
+        let sc = Scene::from_json(&json).unwrap();
+        let cfg = Cfg { near: vec![("A.1".to_string(), "T.1".to_string())], radius_mm: 0.0, ..Cfg::default() };
+        let mut r = route(sc, &cfg).unwrap().router;
+        assert!(r.open_nets().is_empty());
+        let job = |r: &crate::route::Router, name: &str| (0..r.jobs.len()).find(|&j| r.sc.nets[r.jobs[j].net as usize].name == name).unwrap();
+        let (jm, jn) = (job(&r, "M"), job(&r, "N"));
+        let q = r.sc.pads.iter().position(|p| p.ref_ == "Q").unwrap();
+        // (the track went through Q, and is laid as two that end in it: no third piece of copper to Q)
+        let in_q = |r: &crate::route::Router, n: crate::route::Node| r.sc.pads[q].shape.dist(r.f.wx(n.2 as usize), r.f.wy(n.1 as usize)) <= 0.0;
+        let ends: Vec<crate::route::Node> = r.jobs[jn].paths.iter().flat_map(|p| [p.0[0], p.0[p.0.len() - 1]]).collect();
+        assert_eq!(r.jobs[jn].paths.len(), 2, "{:?}", r.jobs[jn].paths);
+        assert_eq!(ends.iter().filter(|&&n| in_q(&r, n)).count(), 2, "{:?}", ends);
+        // M's copper is taken away, and everything is drawn again: the straight way from A to T is free
+        let objs = std::mem::take(&mut r.jobs[jm].objs);
+        r.f.set_locked(&objs, false);
+        r.f.remove_objs(&objs);
+        r.jobs[jm].tracks.clear();
+        r.jobs[jm].paths.clear();
+        r.redraw(true);
+        let plan = crate::check::plan::Plan::from_json(&crate::json::parse(&crate::report::plan::plan_json(&r, "", 0.0, 0.0)).unwrap()).unwrap();
+        let report = crate::check::check(&r.sc, &plan, &crate::check::scene_planes(&json, &r.sc));
+        let of_n: Vec<String> = report.findings.iter().filter(|f| f.net == "N").map(|f| f.to_string()).collect();
+        assert!(of_n.is_empty(), "{:?}", of_n);
+    }
+
     /// An end drawn on its pad's own line stands a little off the nodes its path was found on. Copper
     /// laid since may be at its clearance from that line and nearer than that to the nodes. Drawn again,
     /// the end would go back on its nodes (its own line is no longer clear by the margin a new drawing

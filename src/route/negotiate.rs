@@ -13,9 +13,18 @@ pub const PASS: Pass = Pass {
 };
 
 fn route(r: &mut Router) {
+    r.make_pair_jobs();
     r.make_net_jobs();
     r.make_relief_jobs();
+    r.stand_warm();
+    // (the pads named to be laid again: their own jobs' copper comes up, and the first round lays them)
+    for p in r.sc.again.clone() {
+        if let Some(&j) = r.drop_of.get(&p) {
+            r.lift(j);
+        }
+    }
     r.run();
+    r.unstand();
 }
 
 impl Router {
@@ -64,19 +73,50 @@ impl Router {
     /// another's copper, with such clashes dearer each round and dearer still where nets have clashed
     /// before, until none is left. Which of two nets gives way is settled by price: the one with the
     /// cheaper way round.
+    ///
+    /// The history: every node where a net stands in another's copper costs every search one more
+    /// present price for each round a net has stood so there (`wear`), at the day's price and at the
+    /// first day's alike, so a place two nets keep clashing over grows dearer than the settled copper
+    /// that hems it in, and one of them goes through that copper instead, which is then routed again.
     pub fn run(&mut self) {
         let t = Instant::now();
         let n = self.jobs.len();
-        for j in 0..n {
+        // (the stated bypass pairs before any other copper of any net: `bypass`)
+        let pair = |r: &Router, j: usize| r.jobs[j].kind.name == super::bypass::PAIR.name;
+        // (then the differential pairs, before any plane drop or via of another net: the pair is the net
+        // that cares where it runs, and what comes after stands clear of it)
+        let duo = |r: &Router, j: usize| !pair(r, j) && r.duos.iter().any(|d| !d.off && (d.p == r.jobs[j].net || d.n == r.jobs[j].net));
+        let order: Vec<usize> = (0..n).filter(|&j| pair(self, j)).chain((0..n).filter(|&j| duo(self, j))).chain((0..n).filter(|&j| !pair(self, j) && !duo(self, j))).collect();
+        self.pair_first = self.jobs.iter().any(|j| j.stood || j.rest.is_some());
+        // (how many of those come before the nets)
+        let head = (0..n).filter(|&j| pair(self, j) || duo(self, j)).count();
+        for (i, &j) in order.iter().enumerate() {
             if self.out_of_time() {
                 break;
             }
+            // (a route begun from standing copper lays the other stated pairs next, before it joins any
+            // net: `near_first`)
+            if i == head && self.pair_first {
+                for &q in &order[head..] {
+                    self.near_first(q);
+                }
+            }
+            // (a job whose copper the board came with is laid already: `warm`)
+            if self.jobs[j].stood {
+                continue;
+            }
             self.route_job(j);
         }
+        self.pair_first = false;
+        self.in_rounds = true;
+        // (a leg is routed again where its net is in the order of a round, not after every net)
+        let place: Vec<usize> = (0..n).map(|j| if self.jobs[j].kind.name == super::net::LEG.name { self.net_job(self.jobs[j].net).unwrap_or(j) } else { j }).collect();
         let mut round = 0;
         // (how many rounds have had each set of jobs to route again)
         let mut seen: HashMap<Vec<usize>, u32> = HashMap::new();
         loop {
+            // (a pair's track a net was laid through gives way: `bypass`)
+            self.yield_pairs();
             let mut bad: Vec<usize> = Vec::new();
             for j in 0..n {
                 let retry = !self.jobs[j].done || (self.for_room(j) && self.jobs[j].tries < 3);
@@ -98,9 +138,41 @@ impl Router {
                     self.jobs[j].refills += 1;
                 }
             }
+            bad.sort_by_key(|&j| (place[j], j));
             if self.cfg.verbose {
                 let open = (0..n).filter(|&j| !self.jobs[j].open.is_empty()).count();
                 eprintln!("round {}: {} jobs to route again ({} with a pad open), {:.2} s, {} expanded", round, bad.len(), open, t.elapsed().as_secs_f64(), self.search.pops);
+                if bad.len() <= 8 {
+                    // (few enough to name: which nets keep each other going)
+                    let names: Vec<String> = bad.iter().map(|&j| format!("{} {}{}", self.jobs[j].kind.name, self.sc.nets[self.jobs[j].net as usize].name, if self.clashing(j) { "" } else { " (not clashing)" })).collect();
+                    eprintln!("  again: {}", names.join(", "));
+                    // (and where: each stretch of a job's own paths that stands in another's copper, from
+                    // its first node to its last as the path runs, and the jobs it clashes with)
+                    for &j in bad.iter().filter(|&&j| self.clashing(j)) {
+                        let with: Vec<String> = self.pairs.iter().filter(|p| p.0 == j || p.1 == j).map(|p| if p.0 == j { p.1 } else { p.0 }).map(|q| format!("{} {}", self.jobs[q].kind.name, self.sc.nets[self.jobs[q].net as usize].name)).collect();
+                        let (w, h) = (self.f.w, self.f.h);
+                        // (a stretch: its layer, its first node, its last, how many nodes)
+                        let mut runs: Vec<(usize, (usize, usize), (usize, usize), usize)> = Vec::new();
+                        let mut seen: Vec<usize> = Vec::new();
+                        for &ci in &self.jobs[j].clash_cells {
+                            if seen.contains(&ci) {
+                                continue;
+                            }
+                            seen.push(ci);
+                            let (l, x, y) = (ci / (w * h), ci % w, (ci / w) % h);
+                            match runs.last_mut() {
+                                Some(r) if r.0 == l && r.2 .0.abs_diff(x) <= 1 && r.2 .1.abs_diff(y) <= 1 => {
+                                    r.2 = (x, y);
+                                    r.3 += 1;
+                                }
+                                _ => runs.push((l, (x, y), (x, y), 1)),
+                            }
+                        }
+                        let at = |p: (usize, usize)| format!("({:.1}, {:.1})", self.f.wx(p.0), self.f.wy(p.1));
+                        let places: Vec<String> = runs.iter().map(|r| if r.3 == 1 { format!("{} {}", self.sc.layers[r.0], at(r.1)) } else { format!("{} {} to {} ({} nodes)", self.sc.layers[r.0], at(r.1), at(r.2), r.3) }).collect();
+                        eprintln!("    {} {} clashes with {}{}", self.jobs[j].kind.name, self.sc.nets[self.jobs[j].net as usize].name, with.join(", "), if places.is_empty() { String::new() } else { format!(": its own paths in other copper at {}", places.join("; ")) });
+                    }
+                }
             }
             // rounds that come back to the same jobs to route again are going round in a circle (nets
             // that each want another's place, whatever a clash costs by now; the same set every round, or
@@ -134,7 +206,8 @@ impl Router {
                 } else {
                     self.stats.rips += 1;
                 }
-                for v in self.lift(j) {
+                // (a job that stands on the board's own copper gives way by its stretch: `tear`)
+                for v in self.give(j) {
                     if v != j && !bad[k..].contains(&v) {
                         bad.push(v);
                     }
@@ -147,6 +220,7 @@ impl Router {
             }
         }
         self.stats.rounds = round;
+        self.in_rounds = false;
         // no clash may stay: of what still clashes, the smaller nets first, each routed again touching
         // nothing; a net that then finds no way is left open and said so
         self.strict = true;
@@ -157,22 +231,7 @@ impl Router {
                 break;
             }
             bad.sort_by_key(|&j| self.jobs[j].nodes);
-            let mut again = self.lift(bad[0]);
-            again.sort();
-            for v in again {
-                self.route_job(v);
-            }
-        }
-        // a pair that stands side by side with a pad of its own still open is given up: its two nets are
-        // routed again as two nets, touching nothing
-        for di in 0..self.duos.len() {
-            let (Some(pj), Some(nj)) = (self.net_job(self.duos[di].p), self.net_job(self.duos[di].n)) else { continue };
-            if self.duos[di].off || self.jobs[pj].trunk.is_none() || !(self.for_room(pj) || self.for_room(nj)) || self.out_of_time() {
-                continue;
-            }
-            self.duos[di].off = true;
-            self.duos[di].said = "routed as two nets: side by side, it left a pad of its own with no way to it".to_string();
-            let mut again = self.lift(pj);
+            let mut again = self.give(bad[0]);
             again.sort();
             for v in again {
                 self.route_job(v);
@@ -217,10 +276,14 @@ impl Router {
     pub fn lock_job(&mut self, j: usize) {
         self.jobs[j].locked = true;
         self.f.set_locked(&self.jobs[j].objs, true);
+        if let Some(r) = &self.jobs[j].rest {
+            self.f.set_locked(&r.objs, true);
+        }
     }
 
     /// Lift a job's copper, and with it every finished job whose track ends on it. Returns every job
-    /// lifted. A locked job is refused: it is not lifted, nor is anything lifted on its account.
+    /// lifted. A locked job is refused: it is not lifted, nor is anything lifted on its account. What
+    /// stands of the board's own copper of its net comes up with it (`tear`).
     pub(crate) fn lift(&mut self, j: usize) -> Vec<usize> {
         let tl = Instant::now();
         let mut all: Vec<usize> = Vec::new();
@@ -230,6 +293,7 @@ impl Router {
                 continue;
             }
             all.push(j);
+            self.drop_rest(j);
             let net = self.jobs[j].net as usize;
             let objs = std::mem::take(&mut self.jobs[j].objs);
             self.f.remove_objs(&objs);
@@ -252,7 +316,10 @@ impl Router {
             self.jobs[j].loose.clear();
             self.jobs[j].pour_pads.clear();
             self.jobs[j].pour_ends.clear();
+            self.jobs[j].pour_leans.clear();
             self.jobs[j].done = false;
+            self.jobs[j].stood = false;
+            self.near_early.retain(|_, e| e.0 != j);
             for v in std::mem::take(&mut self.deps[j]) {
                 // (a job with copper; or a drop that has none because old copper joins its pad to this one's)
                 if self.jobs[v].done && (!self.jobs[v].objs.is_empty() || self.jobs[v].pad.map_or(false, |p| self.old.of_pad.contains_key(&p))) {
@@ -281,24 +348,37 @@ impl Router {
         let h = self.held(net);
         let narrow = self.narrow_nodes(net, path);
         let mut hit: Vec<(u32, u16)> = Vec::new();
+        // (what stands at one node: every node of the path that is in another net's copper is a clash
+        // cell, and wears, not only the first node to meet each net: the whole of a place two nets keep
+        // clashing over grows dear, and the settled copper beside it, which has no wear, is then the
+        // cheaper to go through, so it is lifted and laid again in its turn)
+        let mut here: Vec<(u32, u16)> = Vec::new();
+        let merge = |hit: &mut Vec<(u32, u16)>, here: &mut Vec<(u32, u16)>| {
+            for h in here.drain(..) {
+                if !hit.contains(&h) {
+                    hit.push(h);
+                }
+            }
+        };
         for (i, &(l, y, x)) in path.iter().enumerate() {
             let (l, y, x) = (l as usize, y as usize, x as usize);
             let is_via = (i > 0 && path[i - 1].0 as usize != l) || (i + 1 < path.len() && path[i + 1].0 as usize != l);
             if is_via && !self.net_vias[net as usize].contains(&(x as u16, y as u16)) && !self.net_tht[net as usize].contains(&(x as u16, y as u16)) {
                 // (another net's via whose hole is too near, though its copper is not)
                 if self.f.holes[y * self.f.w + x] != 0 {
-                    let before = hit.len();
-                    self.f.holes_near(y, x, net, &mut hit);
-                    if hit.len() > before {
+                    self.f.holes_near(y, x, net, &mut here);
+                    if !here.is_empty() {
                         self.jobs[j].clash_cells.push(self.f.idx(0, y, x));
                     }
+                    merge(&mut hit, &mut here);
                 }
                 let tv = if self.via_is_small(net, x, y) { self.t_via_s } else { self.t_via_of(net) };
                 for ll in 0..self.f.nl {
                     let ci = self.f.idx(ll, y, x);
                     if ddist(&self.f.cells[ci], net) < tv {
-                        self.f.foreign_near(ll, y, x, net, tv as f64 * TICK + 1e-6, &mut hit);
+                        self.f.foreign_near(ll, y, x, net, tv as f64 * TICK + 1e-6, &mut here);
                         self.jobs[j].clash_cells.push(ci);
+                        merge(&mut hit, &mut here);
                     }
                 }
             }
@@ -308,26 +388,30 @@ impl Router {
             let (t_min, half) = if h.wide && !narrow[i] { (h.t_nom, h.half_nom) } else { (h.t_min, h.half) };
             if self.costs.step[l][0] != 0 && ddist(&self.f.cells[ci], net) < t_min {
                 let at = (self.f.wx(x), self.f.wy(y));
-                let before = hit.len();
                 let mut pieces = 0;
                 for k in [i.wrapping_sub(1), i + 1] {
                     if let Some(&(l2, y2, x2)) = path.get(k) {
                         if l2 as usize == l {
                             pieces += 1;
-                            self.tight().routed_hits(&self.f, at, (self.f.wx(x2 as usize), self.f.wy(y2 as usize)), half, net, l, &mut hit);
+                            self.tight().routed_hits(&self.f, at, (self.f.wx(x2 as usize), self.f.wy(y2 as usize)), half, net, l, &mut here);
                         }
                     }
                 }
                 if pieces == 0 {
-                    self.tight().routed_hits(&self.f, at, at, half, net, l, &mut hit);
+                    self.tight().routed_hits(&self.f, at, at, half, net, l, &mut here);
                 }
-                if hit.len() > before {
+                if !here.is_empty() {
                     self.jobs[j].clash_cells.push(ci);
                 }
+                merge(&mut hit, &mut here);
             }
         }
+        self.hit_jobs.clear();
         for (job, _) in hit {
             let v = job as usize;
+            if v != j && !self.hit_jobs.contains(&v) {
+                self.hit_jobs.push(v);
+            }
             if v != j && !self.pairs.contains(&(j, v)) {
                 self.pairs.push((j, v));
             }

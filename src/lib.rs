@@ -15,6 +15,7 @@
 //! error (`Routed::open_nets`, `Routed::exit_code`). docs/hooks.md is how a track adds to a run.
 
 pub mod check;
+pub mod estimate;
 pub mod field;
 pub mod finish;
 pub mod geom;

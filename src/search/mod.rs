@@ -13,7 +13,7 @@
 mod cost;
 mod queue;
 
-pub use cost::{Costs, Price, Term, TermId, SEVERAL, SEVERAL_NETS};
+pub use cost::{Costs, Front, Price, Term, TermId, SEVERAL, SEVERAL_NETS};
 
 use crate::field::{ddist, sdist, Dist, Field, NO_DIR};
 use queue::{Entry, Queue};
@@ -76,6 +76,9 @@ pub struct Query<'a> {
     pub tight: &'a crate::route::exact::Tight<'a>,
     /// nets whose routed copper this search may not go through (`Router::mend`)
     pub shun: &'a [u16],
+    /// when not empty: at every cell, how far copper is that this search may not go through (the one
+    /// locked track a way was found through, `Router::solve`), in ticks
+    pub shut: &'a [Dist],
     pub t_nom: Dist,
     /// the net keeps its width (`route::stub`): a step is taken at the net's own width, measured like
     /// the narrowest (`t_low_nom`, `half_nom`), and narrower only in a stub: onto a node of `stub` (the
@@ -107,8 +110,6 @@ pub struct Query<'a> {
     pub hard_pops: u64,
     /// what standing in another net's copper costs, per node
     pub rip_cell: u32,
-    /// charge that price flat, not more where nets have clashed before
-    pub flat: bool,
     pub via_cost: u32,
     /// what a plane drop pays to end on a via or a pad its net already has, in place of a via of its own
     pub share_cost: u32,
@@ -135,6 +136,16 @@ pub struct Query<'a> {
     /// and two vias of one path keep this many steps apart
     pub via_steps: u8,
     pub max_pops: u64,
+    /// Some((box, length)): the way from the box to the target's box may be no longer than `length` (in
+    /// `Costs::h_orth` a node), so no node outside the two is stood on that is further than that from
+    /// them together: the ellipse every such way lies in
+    pub reach: Option<((i32, i32, i32, i32), u64)>,
+    /// a stub may stand in a pin's front (`cost::Front`) where it is no wider than the pin: asked only
+    /// when the board leaves the net no way without it (`Router::solve`)
+    pub front_neck: bool,
+    /// the net is wider than the board's own track: the fronts bar it (`cost::Front`). A net at the
+    /// board's width is what a pin is left with, and no front bars it
+    pub front_bar: bool,
 }
 
 pub enum Outcome {
@@ -165,6 +176,11 @@ pub struct Search {
     how: Vec<u8>,
     queue: Queue,
     aside: Vec<Aside>,
+    /// a front has refused a step since this was last cleared (`Router::solve`)
+    pub front_shut: bool,
+    /// the last search's first phase ran dry: it tried every node it could reach without touching
+    /// another net's routed copper, and none was a goal
+    pub dry: bool,
     tmark: Vec<u64>,
     tlist: Vec<usize>,
     /// goals that cost `Query::dear_cost` to end on
@@ -190,6 +206,8 @@ impl Search {
             how: Vec::new(),
             queue: Queue::new(bshift),
             aside: Vec::new(),
+            front_shut: false,
+            dry: false,
             tmark: vec![0; (f.w * f.h * f.nl) / 64 + 1],
             tlist: Vec::new(),
             dmark: vec![0; (f.w * f.h * f.nl) / 64 + 1],
@@ -275,6 +293,7 @@ impl Search {
         self.used = 0;
         self.queue.clear();
         self.aside.clear();
+        self.dry = false;
 
         let nl = f.nl;
         let net = q.net;
@@ -294,6 +313,14 @@ impl Search {
             } else {
                 hh
             }
+        };
+
+        // (how far a node is from a box, as the straightest way on the grid goes)
+        let away = |b: (i32, i32, i32, i32), x: i32, y: i32| -> u64 {
+            let dx = if x < b.0 { b.0 - x } else if x > b.2 { x - b.2 } else { 0 } as u64;
+            let dy = if y < b.1 { b.1 - y } else if y > b.3 { y - b.3 } else { 0 } as u64;
+            let (mn, mx) = if dx < dy { (dx, dy) } else { (dy, dx) };
+            mn * c.h_diag + (mx - mn) * c.h_orth
         };
 
         // (the search may stand only on nodes that have all eight neighbours: the grid's outermost nodes
@@ -328,6 +355,18 @@ impl Search {
             }
         }
         let wide = q.t_nom > q.t_min;
+        // the fronts this search may stand in: those of the pads it starts on (here) or ends on (asked
+        // when a step first comes to one). 0: not asked yet, 1: open, 2: shut
+        let mut front_open = vec![0u8; c.fronts.len()];
+        if q.front_bar && !c.fronts.is_empty() {
+            for &(l, y, x, _) in q.sources {
+                let i = ((l as usize * f.h + y as usize) * f.w + x as usize) as u32;
+                let k = c.front_home.partition_point(|e| e.0 < i);
+                for e in c.front_home[k..].iter().take_while(|e| e.0 == i) {
+                    front_open[e.1 as usize] = 1;
+                }
+            }
+        }
         // the cost terms' prices for this net, by price class
         let tolls = c.price_table(q.toll_mul);
         let mut soft = q.soft;
@@ -347,6 +386,7 @@ impl Search {
                     break;
                 }
                 soft = true;
+                self.dry = popped.is_none();
                 weight.set(q.weight256_soft);
                 let mut rest: Vec<Entry> = Vec::new();
                 if let Some(e) = popped {
@@ -471,6 +511,13 @@ impl Search {
                     // search stands on is always on the grid)
                     let nx = (x as i32 + DX[nd]) as usize;
                     let ny = (y as i32 + DY[nd]) as usize;
+                    if let Some((sb, lim)) = q.reach {
+                        // (the length is between the two boxes: a node in either is on no part of it)
+                        let (a, b) = (away(sb, nx as i32, ny as i32), away(q.tbox, nx as i32, ny as i32));
+                        if a != 0 && b != 0 && a + b > lim {
+                            continue;
+                        }
+                    }
                     let ci = layer_base + ny * f.w + nx;
                     debug_assert!(ci < f.cells.len());
                     let cell = unsafe { f.cells.get_unchecked(ci) };
@@ -507,6 +554,32 @@ impl Search {
                             } else if how == IN {
                                 continue;
                             }
+                        }
+                    }
+                    // a track wider than a fine-pitch pad does not stand in front of that pad's end, unless
+                    // it starts or ends on that pad (`cost::Front`). A node in the copper of a pad of the net's
+                    // own is that pad, which the board put there, and no track in a front: a capacitor that
+                    // stands in front of a chip's pins is reached and left across its own copper
+                    if q.front_bar && !own && c.in_front.get(ci >> 6).map_or(false, |w| w & (1 << (ci & 63)) != 0) {
+                        // (at the net's own width, in a stub too: a neck is not a way along the row. The
+                        // middle of the front of a pad the search starts or ends on is that pin's way
+                        // out, and open whatever the pins beside it are)
+                        let (mut shut, mut way) = (false, false);
+                        for k in c.fronts_at(ci, to.0, to.1, if narrow && q.front_neck { q.half } else { q.half_nom }) {
+                            let k = k as usize;
+                            if front_open[k] == 0 {
+                                let ends = c.fronts[k].stands.contains(&net) || c.fronts[k].home.iter().any(|&i| (self.tmark[i as usize >> 6] | self.dmark[i as usize >> 6]) & (1 << (i & 63)) != 0);
+                                front_open[k] = if ends { 1 } else { 2 };
+                            }
+                            if front_open[k] == 2 {
+                                shut = true;
+                            } else if c.fronts[k].off(to.0, to.1) <= c.fronts[k].half.max(f.pitch * 0.5) + 1e-9 {
+                                way = true;
+                            }
+                        }
+                        if shut && !way {
+                            self.front_shut = true;
+                            continue;
                         }
                     }
                     let dd = ddist(cell, net);
@@ -622,8 +695,11 @@ impl Search {
                         if cell.dn1 != net && q.shun.contains(&cell.dn1) {
                             continue;
                         }
+                        if !q.shut.is_empty() && q.shut[ci] < if narrow || !wide || !q.held { q.t_min } else { q.t_nom } {
+                            continue;
+                        }
                         // through another net's copper: the price, more where nets have clashed before
-                        ng = ng.saturating_add(q.rip_cell.saturating_mul(if q.flat { 1 } else { 1 + wear[ci] as u32 }));
+                        ng = ng.saturating_add(q.rip_cell.saturating_mul(1 + wear[ci] as u32));
                         if !soft {
                             if q.then_soft {
                                 self.aside.push(Aside { g: ng, x: nx as u16, y: ny as u16, l: l as u8, par: nd as u8, since: since.saturating_add(1), how: nhow });
@@ -722,8 +798,11 @@ impl Search {
                         if f.cells[ci].dn1 != net && q.shun.contains(&f.cells[ci].dn1) {
                             ok = false;
                         }
+                        if !q.shut.is_empty() && q.shut[ci] < t_via {
+                            ok = false;
+                        }
                         crosses = true;
-                        pen = pen.saturating_add(q.rip_cell.saturating_mul(3).saturating_mul(if q.flat { 1 } else { 1 + wear[ci] as u32 }));
+                        pen = pen.saturating_add(q.rip_cell.saturating_mul(3).saturating_mul(1 + wear[ci] as u32));
                     }
                 }
                 // nor may its hole stand too near another net's via's (one of its own net is `via_gap2`'s):

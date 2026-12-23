@@ -123,9 +123,31 @@ pub fn plan_json(r: &Router, note: &str, read_s: f64, total_s: f64) -> String {
         })
         .collect();
     let skipped: Vec<String> = r.cfg.skip.iter().map(|s| quote(s)).collect();
+    let opt = |v: Option<f64>| v.map_or("null".to_string(), |v| format!("{:.3}", v));
+    let bypass: Vec<String> = pairs(r)
+        .iter()
+        .map(|x| {
+            format!(
+                "\n  {{\"cap\": {}, \"pin\": {}, \"net\": {}, \"pin_at\": [{}, {}], \"pin_layer\": {}, \"cap_at\": [{}, {}], \"cap_layer\": {}, \"laid\": {}, \"mm\": {}, \"nh\": {}, \"gap\": {}, \"reach\": {}, \"other\": {}, \"by\": {}, \"pour\": {}, \"gnd_nh\": {}, \"why\": {}}}",
+                quote(&x.cap), quote(&x.pin), quote(&x.net), num(x.pin_at.0), num(x.pin_at.1), quote(&x.pin_layer), num(x.cap_at.0), num(x.cap_at.1), quote(&x.cap_layer),
+                x.why.is_none(), opt(x.mm), opt(x.nh), opt(x.gap), opt(x.reach), quote(&x.other), x.via.as_ref().map_or("null".to_string(), |w| quote(w)), x.pour.map_or("null".to_string(), |b| b.to_string()), opt(x.gnd), x.why.as_ref().map_or("null".to_string(), |w| quote(w))
+            )
+        })
+        .collect();
+    // each net with a track and no pour: its length against the straight way, and what stands on that way
+    let in_way: Vec<String> = super::inway::rows(r)
+        .iter()
+        .filter(|x| !x.way.is_empty())
+        .map(|x| {
+            let way: Vec<String> = x.way.iter().map(|b| format!("{{\"what\": {}, \"net\": {}, \"pad\": {}, \"at\": [{}, {}], \"mm\": {:.2}}}", quote(b.what), quote(&b.net), b.pad.as_ref().map_or("null".to_string(), |p| quote(p)), num(b.at.0), num(b.at.1), b.mm)).collect();
+            format!("\n  {{\"net\": {}, \"mm\": {:.2}, \"straight\": {:.2}, \"round\": {:.2}, \"detours\": {}, \"way\": [{}]}}", quote(&x.net), x.mm, x.straight, x.round, x.detours(), way.join(", "))
+        })
+        .collect();
     let _ = write!(
         o,
-        "],\n \"moves\": [],\n \"notes\": [{}],\n \"timing_s\": {{\"read\": {:.4}, \"build\": {:.4}, \"route\": {:.4}, \"round\": {:.4}, \"total\": {:.4},\n   \"passes\": {{{}}}}},\n \"summary\": {{\"router\": \"astar\", \"note\": {}, \"pitch\": {}, \"grid\": [{}, {}], \"track_mm\": {:.1}, \"vias\": {}, \"fences\": {}, \"corners\": {}, \"rounded\": {}, \"routings\": {}, \"rounds\": {}, \"rerouted\": {}, \"searches\": {}, \"expanded\": {}, \"skipped\": [{}]}}\n}}\n",
+        "],\n \"bypass\": [{}],\n \"in_the_way\": [{}],\n \"moves\": [],\n \"notes\": [{}],\n \"timing_s\": {{\"read\": {:.4}, \"build\": {:.4}, \"route\": {:.4}, \"round\": {:.4}, \"total\": {:.4},\n   \"passes\": {{{}}}}},\n \"summary\": {{\"router\": \"astar\", \"note\": {}, \"pitch\": {}, \"grid\": [{}, {}], \"track_mm\": {:.1}, \"vias\": {}, \"fences\": {}, \"corners\": {}, \"rounded\": {}, \"routings\": {}, \"rounds\": {}, \"rerouted\": {}, \"searches\": {}, \"expanded\": {}, \"skipped\": [{}]}}\n}}\n",
+        bypass.join(","),
+        in_way.join(","),
         notes.join(","),
         read_s,
         r.stats.build_s,
@@ -152,6 +174,81 @@ pub fn plan_json(r: &Router, note: &str, read_s: f64, total_s: f64) -> String {
     o
 }
 
+/// A stated bypass pair as the run left it.
+pub struct Pair {
+    pub cap: String,
+    pub pin: String,
+    pub net: String,
+    pub pin_at: (f64, f64),
+    pub pin_layer: String,
+    pub cap_at: (f64, f64),
+    pub cap_layer: String,
+    /// the track as laid, mm between the two pads' copper and that length's nH; the gap between the
+    /// pads and the longest a track between them may be, mm; the other way that length was measured
+    /// against (none of these for a pair that had no job)
+    pub mm: Option<f64>,
+    pub nh: Option<f64>,
+    pub gap: Option<f64>,
+    pub reach: Option<f64>,
+    pub other: String,
+    /// the nearer capacitor of the same pin its track goes to, where it does not go to the pin
+    pub via: Option<String>,
+    /// its net has a pour under both pads (none: unknown, the pair had no job)
+    pub pour: Option<bool>,
+    /// what the capacitor's ground pad adds to the loop, nH (`Router::ground_side`)
+    pub gnd: Option<f64>,
+    /// why it has no track of its own, where it has none
+    pub why: Option<String>,
+}
+
+/// Every stated bypass pair (`Cfg::bypass`) whose two pads are on the board, in the order stated.
+pub fn pairs(r: &Router) -> Vec<Pair> {
+    let find = |name: &str| r.sc.pads.iter().position(|p| format!("{}.{}", p.ref_, p.num) == *name);
+    let mut out = Vec::new();
+    for (c, p) in &r.cfg.bypass {
+        let (Some(cap), Some(pin)) = (find(c), find(p)) else { continue };
+        let net = r.sc.pads[cap].net;
+        let open = r.jobs.iter().any(|j| j.net == net && (j.open.contains(&cap) || j.open.contains(&pin)));
+        let (a, b) = (&r.sc.pads[cap], &r.sc.pads[pin]);
+        let across = a.back != b.back && !a.tht && !b.tht;
+        // (not among the near pairs to join: the board came with the two joined on their layer)
+        let came = !across && !r.old.near.iter().any(|x| x.0 == cap) && !r.old.tapped.contains(&cap);
+        let wanted = r.sc.nets[net as usize].wanted();
+        let why = if (r.bypass_ok.contains(&cap) || came) && !open && wanted {
+            None
+        } else if !wanted {
+            Some("its net is not routed in this run".to_string())
+        } else if across {
+            Some("the two are on opposite sides of the board".to_string())
+        } else if open {
+            Some(format!("its net {} is open at one of the two", r.sc.nets[net as usize].name))
+        } else {
+            Some(r.bypass_why.get(&cap).cloned().unwrap_or_else(|| "its capacitor is a tapped pin's pad".to_string()))
+        };
+        let f = r.bypass_fig.get(&cap).filter(|_| !across);
+        let side = |p: &crate::scene::Pad| r.sc.layers[if p.back { r.sc.layers.len() - 1 } else { 0 }].clone();
+        out.push(Pair {
+            cap: c.clone(),
+            pin: p.clone(),
+            net: r.sc.nets[net as usize].name.clone(),
+            pin_at: (b.x, b.y),
+            pin_layer: side(b),
+            cap_at: (a.x, a.y),
+            cap_layer: side(a),
+            mm: f.and_then(|f| f.mm).filter(|_| why.is_none()),
+            nh: if across { Some(r.across(cap, pin).1) } else { f.and_then(|f| f.nh).filter(|_| why.is_none()) },
+            gap: if across { Some(r.across(cap, pin).0) } else { f.map(|f| f.gap) },
+            gnd: r.ground_side(cap),
+            reach: f.map(|f| f.reach).filter(|x| *x < f64::MAX),
+            other: f.map_or(String::new(), |f| f.other.clone()),
+            pour: f.map(|f| f.pour),
+            via: f.and_then(|f| f.to).filter(|_| why.is_none()).map(|q| format!("{}.{}", r.sc.pads[q].ref_, r.sc.pads[q].num)),
+            why,
+        });
+    }
+    out
+}
+
 /// The run in one line, and with `verbose` what lies behind it.
 pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -> Vec<String> {
     let open = r.open_nets();
@@ -174,7 +271,7 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
         {
             let rest = total_s - read_s - r.stats.build_s.max(0.0) - r.stats.route_s;
             if rest > 0.2 && rest > total_s * 0.1 {
-                format!(", {:.3} on boards not kept", rest)
+                format!(", {:.3} {}", rest, if r.cfg.once { "in the other passes" } else { "on boards not kept" })
             } else {
                 String::new()
             }
@@ -207,35 +304,35 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
             out.push(format!("astar: closed: {}.{} ({}) at {:.2},{:.2} is not joined to its pour on {}", pad.ref_, pad.num, r.sc.nets[pad.net as usize].name, pad.x, pad.y, name));
         }
     }
-    // the stated bypass pairs: how many are joined, and each that is not, with why
-    if !r.cfg.bypass.is_empty() {
-        let find = |name: &str| r.sc.pads.iter().position(|p| format!("{}.{}", p.ref_, p.num) == *name);
-        let mut not: Vec<String> = Vec::new();
-        for (c, p) in &r.cfg.bypass {
-            let (Some(cap), Some(pin)) = (find(c), find(p)) else { continue };
-            let net = r.sc.pads[cap].net;
-            let open = r.jobs.iter().any(|j| j.net == net && (j.open.contains(&cap) || j.open.contains(&pin)));
-            let (a, b) = (&r.sc.pads[cap], &r.sc.pads[pin]);
-            let across = a.back != b.back && !a.tht && !b.tht;
-            // (not among the near pairs to join: the board came with the two joined on their layer)
-            let came = !across && !r.old.near.iter().any(|x| x.0 == cap) && !r.old.tapped.contains(&cap);
-            if (r.bypass_ok.contains(&cap) || came) && !open && r.sc.nets[net as usize].wanted() {
-                continue;
-            }
-            let why = if !r.sc.nets[net as usize].wanted() {
-                "its net is not routed in this run".to_string()
-            } else if across {
-                "the two are on opposite sides of the board".to_string()
-            } else if open {
-                format!("its net {} is open at one of the two", r.sc.nets[net as usize].name)
-            } else {
-                r.bypass_why.get(&cap).cloned().unwrap_or_else(|| "its capacitor is a tapped pin's pad".to_string())
-            };
-            not.push(format!("astar: bypass: {}={} ({}) has no track of its own from pin to capacitor: {}", c, p, r.sc.nets[net as usize].name, why));
+    // the nets laid longer than their straight way by more than going round what stands in it accounts
+    // for, the longest against its straight way first
+    let mut way: Vec<super::inway::Row> = super::inway::rows(r).into_iter().filter(|x| x.detours()).collect();
+    way.sort_by(|a, b| (b.mm / b.straight).partial_cmp(&(a.mm / a.straight)).unwrap());
+    if !way.is_empty() {
+        out.push(format!(
+            "astar: in the way: {} net(s) are laid longer than the straight way between their pads by more than going round the copper on that way accounts for, {:.0} mm over in all; the worst, {}: {:.1} mm for {:.1}. The plan's \"in_the_way\" has each with what stands in its way{}",
+            way.len(),
+            way.iter().map(|x| x.over()).sum::<f64>(),
+            way[0].net,
+            way[0].mm,
+            way[0].straight,
+            if verbose { "" } else { "; -v says them" }
+        ));
+    }
+    if verbose {
+        for x in &way {
+            out.push(x.line());
         }
-        let n = r.cfg.bypass.len();
+    }
+    // the stated bypass pairs: how many are joined, and each that is not, with why
+    let rows = pairs(r);
+    if !rows.is_empty() {
+        let not: Vec<&Pair> = rows.iter().filter(|x| x.why.is_some()).collect();
+        let n = rows.len();
         out.push(format!("astar: bypass: {} of {} stated pairs are joined pin to capacitor by a track of their own on their layer, the net going on from the capacitor{}", n - not.len(), n, if not.is_empty() { "" } else { "; in the others the pin is a pad like any, joined as its net is:" }));
-        out.extend(not);
+        for x in not {
+            out.push(format!("astar: bypass: {}={} ({}) has no track of its own from pin to capacitor: {}", x.cap, x.pin, x.net, x.why.as_ref().unwrap()));
+        }
     }
     let stubs = r.notes.iter().filter(|n| n.kind == "stub").count();
     if stubs > 0 {

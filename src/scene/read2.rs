@@ -539,6 +539,6 @@ impl Scene {
         }
 
         let existing_copper = copper.tracks.len() + copper.vias.len() + copper.zones.len();
-        Ok(Scene { version: 2, layers, rules, nets, pads, holes, outline, keepouts, existing_copper, stackup, classes, class_pairs, copper, parts, pairs, matches, groups, taps, near })
+        Ok(Scene { version: 2, layers, rules, nets, pads, holes, outline, keepouts, existing_copper, stackup, classes, class_pairs, copper, parts, pairs, matches, groups, taps, near, warm: Vec::new(), seeded: Vec::new(), again: Vec::new(), tear: false, rim: Vec::new() })
     }
 }

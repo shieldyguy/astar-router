@@ -201,6 +201,8 @@ fn a_run_finds_fault_with_its_own_plan() {
     // B left out and not said; and A laid across B
     let (_, faults) = astar::check::of_run(&scene_json, &sc, &plan(&[net("A", &[track("F.Cu", A)], &[]), g()], ""));
     assert_eq!(faults, 1);
+    // (counted by kind, as a move says them of a level its own check fails)
+    assert_eq!(astar::check::of_run_by_kind(&scene_json, &sc, &plan(&[net("A", &[track("F.Cu", A)], &[]), g()], "")).2, "1 open-unsaid");
     let (said, faults) = astar::check::of_run(&scene_json, &sc, &plan(&[net("A", &[track("F.Cu", &[(2.0, 2.0), (18.0, 6.0)])], &[]), net("B", &[track("F.Cu", B)], &[]), g()], ""));
     assert!(faults >= 1 && said[0].contains("ITS OWN CHECK FINDS FAULT") && said.iter().any(|l| l.contains("short")), "{:?}", said);
 }

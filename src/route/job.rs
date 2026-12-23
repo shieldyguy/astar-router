@@ -82,6 +82,9 @@ pub struct Job {
     pub vias: Vec<(u16, u16)>,
     /// those of its vias that are the small one
     pub small: Vec<(u16, u16)>,
+    /// the pads over a piece of the net's pour whose link to the rest found no way with the net's own
+    /// via and was laid as any track is (`Ask::full`)
+    pub small_links: Vec<usize>,
     /// how many nodes its copper runs through
     pub nodes: usize,
     /// the nodes (field indices) where its copper was laid through another net's
@@ -102,12 +105,18 @@ pub struct Job {
     pub blockers: Vec<(u16, (f64, f64))>,
     /// its copper is locked (`Router::lock_job`): the job is never lifted, so never routed again
     pub locked: bool,
+    /// its copper is the board's own, stood for it before the route (`Scene::warm`), and it has not
+    /// been lifted since
+    pub stood: bool,
     /// old copper of the net that no pad stands on and that could not be joined to the rest: where
     pub loose: Vec<(f64, f64)>,
     /// a net with a pour: per pad, the group the pour had it in when the job was routed (`fill`)
     pub pour_pads: Vec<u32>,
     /// and the fill its copper leans on: (the node, the group the fill there was in)
     pub pour_ends: Vec<(u32, u32)>,
+    /// In a poured net's own job: the fill cells where its pads' own jobs stood when it was routed, each
+    /// joining its pad to the net (`Router::pour_stale`).
+    pub pour_leans: Vec<u32>,
     /// times it was routed again in the rounds because its pour's fill had been cut
     pub refills: u32,
     /// the nodes of its paths whose copper is drawn off the node (`ends`): the node, where the copper is
@@ -122,11 +131,14 @@ pub struct Job {
     pub ends: (u32, u32),
     /// the net's half of its pair's run side by side, where it is in one (`duo`): the job's first track
     pub trunk: Option<super::duo::Trunk>,
+    /// What stands of the board's own copper of its net, once that has given way in part (`tear`). It is
+    /// not among the job's tracks, vias and objects, which are then only what the route laid to join it.
+    pub rest: Option<super::tear::Rest>,
 }
 
 impl Job {
     pub fn new(kind: JobKind, net: u16, pad: Option<usize>) -> Job {
-        Job { kind, net, pad, objs: vec![], tracks: vec![], vias: vec![], small: vec![], nodes: 0, clash_cells: vec![], done: false, open: vec![], tries: 0, walled: vec![], walled_loose: 0, blockers: vec![], locked: false, loose: vec![], pour_pads: vec![], pour_ends: vec![], refills: 0, moved: vec![], paths: vec![], rough: false, ends: (0, 0), trunk: None }
+        Job { kind, net, pad, pour_leans: vec![], objs: vec![], tracks: vec![], vias: vec![], small: vec![], small_links: vec![], nodes: 0, clash_cells: vec![], done: false, open: vec![], tries: 0, walled: vec![], walled_loose: 0, blockers: vec![], locked: false, stood: false, loose: vec![], pour_pads: vec![], pour_ends: vec![], refills: 0, moved: vec![], paths: vec![], rough: false, ends: (0, 0), trunk: None, rest: None }
     }
 }
 

@@ -24,6 +24,9 @@ pub(crate) struct Ask {
     /// tracks): a via that lands in it costs what a plane drop's does, and ending on a node marked dear
     /// (`Search::mark_dear`), other copper the net has, costs what sharing does
     pub(crate) down: bool,
+    /// only the net's own via is laid, never the board's smaller one (a link between two pieces of a
+    /// rail's pour is the rail)
+    pub(crate) full: bool,
     pub(crate) what: String,
 }
 
@@ -31,12 +34,78 @@ impl Router {
     /// Find one connection: without touching other nets' copper if that can be found soon, else through
     /// it at a price (the clash is settled in the rounds that follow). A net that finds no way at the
     /// price of the day is laid at the first day's price: a net left out moves nobody, a net laid through
-    /// another makes the two of them settle it.
+    /// another makes the two of them settle it. At either price a node costs more for every round nets
+    /// have clashed on it (`Router::wear`), so a net that insists goes through the copper beside a place
+    /// that is fought over, not through the place again.
     ///
     /// When the search that insists finds no way either, the board is asked whether it leaves one at all
     /// (`walled_in`): `Router::no_way` then says that the pad is shut in by what stays, and not by the
     /// other nets or by the search's own limit.
     pub(crate) fn solve(&mut self, ask: &Ask) -> Option<(Vec<(u8, u16, u16)>, bool)> {
+        self.search.front_shut = false;
+        let got = self.solve_once(ask);
+        // A way that runs through copper that stays (a bypass pair's track, `bypass`) is taken only
+        // where there is none that does not: it is looked for again with that copper shut, and only it
+        // (the rest of its net's copper moves like any)
+        if let Some((path, true)) = &got {
+            let kept = self.kept_in(ask.net, path);
+            if !kept.is_empty() {
+                if self.shut.is_empty() {
+                    self.shut = vec![crate::field::FAR; self.f.cells.len()];
+                }
+                for &j in &kept {
+                    for &o in &self.jobs[j].objs {
+                        let (shut, cells) = (&mut self.shut, &mut self.shut_cells);
+                        self.f.obj_cells(o, |ci, d| {
+                            if shut[ci] == crate::field::FAR {
+                                cells.push(ci as u32);
+                            }
+                            shut[ci] = shut[ci].min(d);
+                        });
+                    }
+                }
+                self.shut_on = true;
+                let round = self.solve_once(ask);
+                self.shut_on = false;
+                for ci in self.shut_cells.drain(..) {
+                    self.shut[ci as usize] = crate::field::FAR;
+                }
+                if round.is_some() {
+                    return round;
+                }
+                self.no_way = false;
+            }
+        }
+        if got.is_some() || !self.no_way || !self.search.front_shut {
+            return got;
+        }
+        // The board leaves no way while the net keeps out of the fronts of the pins it does not start
+        // or end on (`search::Front`): a pin shut in by parts in front of it has only the way past its
+        // neighbours' ends, and takes it in a stub no wider than those pins
+        self.front_neck = true;
+        let got = self.solve_once(ask);
+        self.front_neck = false;
+        got
+    }
+
+    /// The jobs whose locked copper of this run a path of `net` runs through.
+    fn kept_in(&self, net: u16, path: &[(u8, u16, u16)]) -> Vec<usize> {
+        let reach = self.t_min(net) as f64 * crate::field::TICK + 1e-6;
+        let mut who: Vec<usize> = Vec::new();
+        let mut hit: Vec<(u32, u16)> = Vec::new();
+        for &(l, y, x) in path {
+            hit.clear();
+            self.f.foreign_near(l as usize, y as usize, x as usize, net, reach, &mut hit);
+            for &(job, _) in &hit {
+                if self.jobs.get(job as usize).map_or(false, |j| j.locked) && !who.contains(&(job as usize)) {
+                    who.push(job as usize);
+                }
+            }
+        }
+        who
+    }
+
+    fn solve_once(&mut self, ask: &Ask) -> Option<(Vec<(u8, u16, u16)>, bool)> {
         self.no_way = false;
         let mut last = Outcome::Exhausted;
         for insist in [false, true] {
@@ -74,6 +143,7 @@ impl Router {
             half: self.w_min(net) / 2.0,
             tight: &tight,
             shun: &self.shun,
+            shut: if self.shut_on { &self.shut } else { &[] },
             t_nom: self.t_nom(net),
             held: self.wide(net),
             t_low_nom: self.t_low_nom(net),
@@ -81,7 +151,7 @@ impl Router {
             stub: if stubs { self.stubs.get(net as usize).map_or(&[][..], |z| &z[..]) } else { &[] },
             t_via: self.t_via_of(net),
             t_via_fixed: if self.t_via_of(net) > self.kinds[kind].t { self.t_via_of(net) } else { 0 },
-            t_via_s: if self.kinds[kind].small { self.t_via_s } else { 0 },
+            t_via_s: if self.kinds[kind].small && !ask.full { self.t_via_s } else { 0 },
             small_cost: (ask.via_mm * 500.0) as u32,
             sources: &ask.sources,
             tbox: ask.tbox,
@@ -91,19 +161,22 @@ impl Router {
             then_soft: !self.strict,
             hard_pops: ask.hard,
             rip_cell: (ask.rip_mm * price * 1000.0 * self.cfg.pitch / 0.5).min(4.0e6) as u32,
-            flat: insist,
             via_cost: (ask.via_mm * 1000.0) as u32,
             share_cost: (self.cfg.share_mm * 1000.0) as u32,
             fill_cost: if ask.down { ((self.cfg.plane_via_mm * 1000.0) as u32).max(1) } else { 0 },
             dear_cost: if ask.down { ((self.cfg.share_mm * 1000.0) as u32).max(1) } else { 0 },
             toll_mul: ((self.sc.nets[net as usize].width / self.sc.rules.track).round() as u32).clamp(1, 8),
             weight256: (self.cfg.weight * 256.0).round() as u64,
-            weight256_soft: (self.cfg.weight_soft * 256.0).round() as u64,
+            // (a search that pays nothing to go through other copper is as sure of its way as one that touches none)
+            weight256_soft: ((if ask.rip_mm == 0.0 { self.cfg.weight } else { self.cfg.weight_soft }) * 256.0).round() as u64,
             own_vias: &ask.own_vias,
             own_pads: &ask.own_pads,
             via_gap2: self.kinds[kind].gap2,
             via_steps: self.via_steps,
             max_pops: ask.cap,
+            reach: self.reach,
+            front_neck: self.front_neck,
+            front_bar: self.sc.nets[net as usize].width > self.sc.rules.track + 1e-9,
         };
         let p0 = self.search.pops;
         let ts = Instant::now();
@@ -122,7 +195,8 @@ impl Router {
                 ask.sources.len(),
                 self.search.pops - p0,
                 match &out {
-                    Outcome::Found(p, c, lifting) => format!("{} nodes, cost {}{}", p.len(), c, if *lifting { " (may clash)" } else { "" }),
+                    // (found in the second phase; and whether the first ran dry, or only ran long)
+                    Outcome::Found(p, c, lifting) => format!("{} nodes, cost {}{}", p.len(), c, if !*lifting { "" } else if self.search.dry { " (may clash: no way found clear of other nets' copper as it lies)" } else { " (may clash)" }),
                     Outcome::Exhausted => "no way".into(),
                     Outcome::Capped => "stopped at the limit".into(),
                 }
@@ -156,7 +230,7 @@ impl Router {
         // net's own width, and for its narrowest where a stub may be)
         let (wide, t_low, t_low_nom) = (self.wide(net), self.t_low(net), self.t_low_nom(net));
         let (sites, small) = self.sites_of(ask);
-        let small_too = self.t_via_s != 0 && self.kind(net).small && self.t_via_of(net) == self.kind(net).t;
+        let small_too = !ask.full && self.t_via_s != 0 && self.kind(net).small && self.t_via_of(net) == self.kind(net).t;
         let site = |k: usize| sites[k >> 6] & (1 << (k & 63)) != 0 || (small_too && small.get(k >> 6).map_or(false, |m| m & (1 << (k & 63)) != 0));
         let plane = ask.plane_goal.map(|p| p as usize);
         let keep = self.keeps.get(&net);
@@ -222,7 +296,7 @@ mod tests {
                 r.search.mark_target(&r.f, l, a.y as usize, a.x as usize);
             }
         }
-        Ask { net: r.sc.pads[from].net, sources, tbox: (0, 0, 0, 0), tlayers: 1, plane_goal: None, own_vias: vec![], own_pads: vec![], via_mm: 1.0, rip_mm: 1.0, hard: 100, cap: 100, shut: false, down: false, what: String::new() }
+        Ask { net: r.sc.pads[from].net, sources, tbox: (0, 0, 0, 0), tlayers: 1, plane_goal: None, own_vias: vec![], own_pads: vec![], via_mm: 1.0, rip_mm: 1.0, hard: 100, cap: 100, shut: false, down: false, full: false, what: String::new() }
     }
 
     #[test]

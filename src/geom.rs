@@ -20,6 +20,13 @@ pub fn hypot(a: f64, b: f64) -> f64 {
     (a * a + b * b).sqrt()
 }
 
+/// The shortest track across `a` by `b`: track runs along the board and at 45 degrees, so the lesser
+/// of the two is crossed on the diagonal and the rest straight.
+pub fn run(a: f64, b: f64) -> f64 {
+    let (a, b) = (a.abs(), b.abs());
+    a.max(b) + (std::f64::consts::SQRT_2 - 1.0) * a.min(b)
+}
+
 fn orient(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
     (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
 }

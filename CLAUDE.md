@@ -50,7 +50,11 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   (`astar: bypass: C43.1=U9.19 (+3V3) has no track of its own from pin to capacitor: the way on F.Cu is
   held by GND`; the two on opposite sides; its net open). A pad is named REF.NUM as the board has it. A pair the
   board came with joined by a track is steered the same: the net goes on from the capacitor's pad. A via
-  the board came with stays where it is. On a
+  the board came with stays where it is. A stated pair (`--near`, `--bypass`) is laid its track only
+  where no copper that stands joins its two pads already: one island of the board's own copper, each
+  pad's own way down that stands, or the tracks of the net's pairs laid before it. A net's copper is a
+  tree. A pair's track that runs through a pad of its net is laid as the tracks that end in that pad.
+  On a
   345-net board with 52 pairs stated: 44 with a track of their own, the via nearer the capacitor at 44
   of 47, in 15 s, no net lost.
 - Copper the board already has is joined as KiCad counts it: whatever copper of a net overlaps is one,
@@ -100,6 +104,183 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   not written and the exit is 1: scoot that neighbour first (a line names its net and the place as
   `X,Y@LAYER`, which is what `--net` and `--at` take). Taps and near runs are not known to it: one
   it cuts comes back as a plain track. Refill and judge the board it writes, as after a route.
+- Parts moved on a routed board, the copper round them laid again (a prototype, on its branch):
+
+      astar move IN.kicad_pcb -o OUT.kicad_pcb --part REF[,REF ...] --to X,Y[,ROT]
+      astar move IN.kicad_pcb -o OUT.kicad_pcb --part REF[,REF ...] [--by DX,DY] [--turn DEG] [--about X,Y]
+
+  Several parts are one move. `--to` puts the first part at X,Y (at ROT degrees, KiCad's angle) and the
+  others keep their places against it; `--by` slides them and `--turn` turns them together about
+  `--about` (the middle of their places). A via in a pad goes with its pad, and a moved pad's own way
+  down to its net's plane or pour (a track and a via beside the pad, below) comes up whole, via and
+  all, and is laid again where the pad now is.
+  What comes up is the least that closes, of three lifts, and the move says where it needed more.
+  The least is the copper at the moved pads and no more. Of a moved pad's own net, whether it can be
+  laid again whole or its copper is fixed (a plane, a pour, a tap, a pair, a locked piece): the track
+  that stood on the pad where it stood, by its middle line in the pad's own shape (a via there stays),
+  and the track the pad now stands on or touches, as far as the clearance from the pad: left, it would
+  join the pad off its middle or by its rim, and the pad's way is laid from its middle. A via of its
+  own net beside the pad, where it stood or where it stands, is not in its way: it stays, and the
+  pad is joined to the net's copper as that lies. A pad set down on the rim of such a via (the via's
+  copper on the pad, its middle off it) is joined to its net's copper by a track from the pad's
+  middle, to that via or to other copper of the net: KiCad
+  reads the overlap as a joint, the route does not (`Scene::rim`, `route/old.rs`). Where that track
+  cannot be laid the board is routed as KiCad reads it, and the move says the pad is joined by the
+  rim alone. Of
+  any other net: its copper in a circle about the pad's middle, the pad's half diagonal and the
+  board's clearance in radius, a track by its middle line and a via by its copper (for the nets that
+  can be laid again whole the circle is wider by half their widest track), on the pad's own layers (a
+  track on the far side of the board from a pad on one side stays). A track that stays past the
+  circle can still be nearer the pad than its clearance, a wide one of a net whose copper is fixed or
+  one of a class that asks more than the board's clearance: it is not lifted, the move says the pad
+  stands too near it, and nothing is written. What a cut leaves on no pad comes
+  up with it. Every net then stands as it lies, its copper its own job's (`route/warm.rs`), and each
+  net cut is joined again by its job from what stands of it: the standing ends are the ends of what
+  is laid, so the net keeps its order. A net that stands gives way only where a net is laid through
+  it, and only by that stretch (`route/tear.rs`): its copper nearer the new copper than the two nets'
+  clearance comes up, a straight piece cut there, an arc or a via whole, and its job joins it again;
+  left a pad open for want of room, it is lifted whole the next time. A net the run states a tap, a
+  near pair or a bypass pair on, and a pair, are cut at the pads like the rest and joined again, and
+  give way to nothing. A join is the copper between the two things it joins: drawn, it starts where
+  it last leaves the standing copper it starts on and ends where it first comes onto the standing
+  copper it ends on (`route/old.rs`, `between`; a net with a pour ends on pads and vias, and its
+  joins are left whole). When the route is done, what ends on nothing is taken back to its last joint
+  (`io/scoot.rs`, `trim_moved`: `trim_tails`, by KiCad's own count of a dangling end, and what
+  dangled as the board came stays). The trim knows what stood through the lifts. Track the route
+  laid along track of its own net, middle line on middle line, is not written, nor a piece a second
+  time. An end the cut left on nothing is held by what joins it (a track that ends there, a track's
+  middle line, a pad's copper, a via where the track is nearest its middle), not by copper that only
+  comes within its reach: a stub the cut left beside the new track goes, and a cut end that goes on
+  past a via's middle goes back to it. A net goes the long way with a moved pad on its straight
+  way where the pad stood on the straight way between its pads and its track is longer than going
+  round what stands on that way accounts for (`report::inway`): with more than the least lifted it
+  is laid again, one of the nets the move is for. Of those a net went round the pad where its own
+  copper or its pair mate's passes the place the pad stood, on the pad's layers, with no room between
+  the two for a track of its own (its width and two clearances). Such a net is not laid again by the
+  least: a line names it and the pad, with its length on the board written, and
+  `astar move --again NET` on that board lays it again.
+  Where the least leaves a pad open the move is routed again with more lifted, and a line says so.
+  The route then starts from
+  the board as it lies (`route/warm.rs`): every net with no pour, plane, tap or pair keeps its copper as
+  its own job's, laid. Routed in the first round, whole, are the nets the move unsettles: the moved pads' own,
+  those whose copper the pads now stand on or nearer than the clearance, those that went the long way
+  round a moved pad (`in the way`), and any the board came with open. From there the rounds are the
+  route's own: a net laid again may go through a standing net's copper where that is much the shorter
+  way, and that net is then lifted whole and routed again. A net nothing presses is not touched: its
+  copper is written back to the byte, and a move by nothing writes the board back as it was read.
+  Of a net with a plane or a pour, the copper from one pad down to it (a track and a through via
+  outside the pad, on that pad alone; a bypass capacitor's via stub is such) stands as that pad's own
+  job and gives way the same, a pad at a time: lifted, the pad is routed down again alone.
+  Of a standing net with no pour and three pads or more, each pad's leg stands as that pad's own job
+  (`io/free.rs`, `net_legs`): the copper from the pad that the rest of the net does without, to the
+  first branch or the next pad. A net laid through a leg lifts that one connection: the pad is routed
+  again to whatever of its net stands, in its net's place in the round, and the rest of the net is
+  written back to the byte. A leg that finds no free way gives way as its net: the net's own job is
+  lifted and the net laid whole. Lifting the rest of a net lifts the legs that end on it.
+  A move that does not close with legs is routed again with every net whole, and a line says so: a
+  move that closes with whole nets closes. `tests/moves.py BOARD MOVES.txt OUTDIR` runs a set of
+  moves on one routed board (`tests/moves/4x4.txt`), one line a move, and reads each board written
+  back by a move by nothing: run it after a change to the move's engine.
+  A pair laid again is laid first, as in a route from nothing: what stands in its line is lifted at
+  once and routed again round it. With `--laid-first` so are the nets the move is for (the moved pads' own, and those
+  that go the long way with a moved pad on their straight way): each is searched through standing copper at no price, and what
+  it runs through is lifted and routed again round it. That board is kept where it closes with no
+  stated pair lost and no more track than the board had before the move; else the move is routed
+  again with nothing laid first, and the board with less track is kept. The move says which.
+  `--again NET|REF.NUM[,...]` names connections to lay again, with a move or with no `--part` at all
+  (nothing moves, the rest stands; a place or a turn with no `--part` is refused, and a part named
+  twice is one part). A net with no pour, plane, tap, pair or locked copper is routed in
+  the first round, and one half of a differential pair takes its mate with it. A pad is laid again
+  alone: its leg, or its way down to its net's plane, lifted before the first round; its way down into
+  a pour lifted off the board and laid by its net's job. A pad with no leg of its own takes its net
+  whole; one on fixed copper that other pads share has that copper cut at the pad as under a moved
+  pad. The per-net lines say what each cost.
+  In a poured net's own job a pad with a way down of its own is joined by the piece of fill that way
+  ends in: a pour cut in two between such pads is linked again.
+  A stated pair the board came without a track for is looked for a way only where the move is: at the
+  moved pads, where they stood and where they stand, at a pad named to be laid again, and where copper
+  is lifted before the first round. One whose pads stand joined is laid none there either. The tracks
+  found are laid before any net is joined again (`net::near_first`: a route begun from copper that
+  stands lays its near pairs' tracks after the bypass pairs' and the differential pairs, each on its
+  net's job, and that job takes them as laid in its turn): a net the move cut is joined round them,
+  not across the lane between a pair's two pads. A route from nothing lays a net's near pairs in that
+  net's own turn. A pair the
+  move gives room is said, not laid (`a gain to be had`):
+  `astar move --again NET` on the board written lays that net again, the pair's track with it.
+  What the copper that changed has that a tree has not, and the board came without, is said the same
+  way, a line a net, and the board is written all the same (`io/loops.rs`, read off tracks, vias and
+  pads; a pour or a plane joins nothing there): more loops than the net came with (a second way between
+  two places of it, through a via to another layer or with board inside it that the net's copper does
+  not cover, where a circle as wide as the fab's floor of clearance fits, the board's clearance where
+  it states no floor: a narrower hole is none on the board as made); track laid on track of its own
+  (two tracks along each other with their copper overlapping, or a way round with no such board inside
+  it); a via with no track and no pad of its net on it. A way round no longer than pi times its
+  track's width is how tracks meet, and nothing is said of it. `astar free` says the same of its board.
+  A moved part's courtyard left further into another's than the board came with is said too, a line a
+  pair, with how far (the least move of one that parts them) and how far it was. Courtyards are read
+  as KiCad's check reads them (`num::ground`, `num::into`): the ground inside what a footprint draws
+  on a courtyard layer, by the lines' middles, a stepped outline as it is drawn and not its hull or
+  its box; front against front and back against back; 0.01 mm into each other passes, since the
+  check draws each in by 0.005 mm before it compares two. `astar free --move` says the same.
+  A stated pair (near, bypass, tap) of a moved pad left worse than it came is said, a line a pair
+  (`pair_lies`): its two pads joined through more vias than before (none where tracks of the net on
+  the pads' layer join them), or another net's track or via on the straight line between the two
+  pads on that layer where there was none. A near pair a way was looked for for and none laid is
+  said in that line, once, with why (`Router::near_not`): `no track of its own is laid: ...`, where
+  the move is about the pair: one with a moved pad, one of a net named with `--again`, or one the
+  board came with joined on its layer with no via between. Another pair looked at because copper
+  changed beside it is as the board came, and nothing is said of it; a
+  route from nothing says nothing of any. A differential pair's line (`astar: pair: ...`) is a move's
+  only for a pair it opened, one with a net among those it laid again.
+  A move that closes with the least lifted and cuts one half of a pair the board carries laid side
+  by side joins that half again as a net alone: the board still carries track of the pair, and the
+  pair's line is `the board carries track of it already: no pair is laid, and what is open of it is
+  routed as two nets`. `astar move --again HALF` on the board written lifts both halves, where both
+  are nets `--again` lays again whole, and lays the pair side by side where its two tracks have a
+  way between copper that stays. The track of a net the run states a near or bypass pair on stays;
+  where such tracks shut the way between the pair's pads the line is `routed as two nets, not as a
+  pair: the two tracks side by side find no way on LAYER from its pads to its pads`, and names none
+  of them. When the nets that shut it in are named beside it, `--again HALF,NET,...`, each a net
+  `--again` lays again whole, they are laid again with it, and the pair is laid side by side where
+  its two tracks then have a way (move 1 of `tests/moves/4x4.txt`:
+  `--again USB_DP,MCU_SAI_FS_A,MCU_SAI_SD_A` on the board it writes).
+  Fixed, and only cut where a moved pad stood or now stands: the rest of such a net's copper (what
+  joins two pads: a bypass pair's track, a tie), the copper of a net with a tap, and of a pair or a
+  net with no pour that the run states a near or bypass pair on unless the move unsettles it (then, with more than the least lifted, it
+  is routed whole in the first round with its pairs' jobs, a pair as a pair with its mate). `--reach MM` sets the circle about
+  a pad that the cut takes: where the pad is, of every net alike, its own with the others; where it
+  was, in place of the pad's own shape, and there of the pad's own net alone, as without it. The route's flags are
+  `astar route`'s, and `--plan` writes the patch's plan, its `bypass` rows for the pairs of the nets it
+  laid. A pad left open, a part on another part's pads, or one too near what stays: the lines say
+  which, OUT is not written, exit 1. What astar's own check finds in the copper a move laid is said
+  beside the pads left open, counted by kind (`0 pad(s) open, and its own check finds 1 clearance`),
+  in the move's last line and in the line of a level that does not close. A level that does not
+  close, and is not the last the move tries, says its line and the move goes on to the next; the
+  exit is that of the level the move ends on, 4 where its own check finds a fault in the copper
+  laid or the board as it would be written is not whole (`the board as it would be written has NET
+  in pieces: ...`, or `... is not whole at NET: ...`). A locked part is refused. `astar: move: for NET: ...` comes first, for the nets the move is for: track and vias against the straight way between its pads, before and after. `astar: move: NET: ...` says of each other net laid again its track and vias before and
+  after and which of its stated pairs kept, lost or gained a track, then the sum. A net cut and
+  joined again that comes back with more vias, or one cut at the moved pads that comes back longer
+  by more than those pads account for, ends its line with
+  `astar move --again NET on that board lays the net again`: what a pad accounts for is the way
+  round it where it is set down on the net's copper or nearer than its clearance (half the outline
+  of the pad's box grown by that clearance and half the net's track), and for a pad of the net's own
+  the track from where it stood to where it stands (`geom::run`); a net no longer than that and a
+  step aside and back on the grid is the same track drawn again. A moved pad
+  that stands on none of the place it stood has its net joined from the copper that stood there:
+  one line names those nets with the same command, less those a line above names, those whose
+  copper is fixed and those no longer than their straight way as track runs it (`inway::Row::run`:
+  the legs of the tree over the net's pads that is shortest in straight lines, each along the board
+  and at 45 degrees; between two pads no track is shorter, among three or more a track can be, by a
+  branch off another track or by joining the pads in another order). A last
+  line counts the pieces of track and the vias the board came with that the board written has not,
+  and says what was cut at the pads, what gave way, what was laid again whole, what the rounds
+  lifted and what was routed first, each only where it names a net, then the rounds and the time;
+  `-v` says where it went. On a
+  345-net board: 4.3 s for a move by nothing, 5.8 to 7.4 s for one that closes with the least, and
+  about 2.3 s more for one that is routed again with more lifted. Most of it is the route's three
+  reads of the whole board (as it came, as lifted, as written), about 1.2 s each. Refill and judge as
+  after a route.
 - Pads the route left shut in, freed (a prototype, on its branch):
 
       astar free IN.kicad_pcb -o OUT.kicad_pcb [--pin REF.NUM[,REF.NUM ...]] [--reach MM]
@@ -122,6 +303,12 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   where the time went. Refill and judge as after a route.
 - Every `X,Y` and `DX,DY` (`--through`, `--at`, `--by`) is in mm in KiCad's own frame, as the board
   file has it: X to the right, Y down. `--by 0,1` moves down.
+- A net laid the long way round says what stands on its straight way: `astar: in the way: ...` counts the
+  nets with a track and no pour that are longer than the shortest tree over their pad centres by more
+  than going round the other nets' copper on that tree accounts for; `-v` gives a line a net (its
+  length, the straight way, each track, via or pad of another net on it and where), the longest against
+  its straight way first. The plan's `in_the_way` has every such net and its blockers, `detours` true
+  for the ones counted. Nothing is done about them.
 - A net left open says what is in its way: `astar: open: NET: ...` names the pad or keep-out that shuts
   a pad in, or the nets whose copper the nearest way runs through, with the place.
 - **Pours are drawn on the board before the route.** A net's pour is a zone on the board: any layer, the
@@ -153,8 +340,10 @@ Read its notes on stderr: it says what it ignored, but the exit code does not ch
   not widened. A net lays its class's via (size and drill), the board's where its class says none. An
   exposed pad gets one via in itself, with no paste window over it.
 - **A differential pair runs side by side on its pads' layer** between the two parts both nets have a
-  pad on, at the pair's width and gap. One that cannot is routed as two plain nets and named
-  (`astar: pair: ...`); `--skip pairs` does that for all. No length matching, no impedance.
+  pad on, at the pair's width and gap. One that cannot be laid so, or that the board carries track
+  of already, is routed as two plain nets and named with why (`astar: pair: ...`); `--skip pairs`
+  does that for all. A pair that is laid stays a pair: a pad of its nets that then finds no way is
+  left open and said, and the run is not given up to join it. No length matching, no impedance.
 - **Custom rules (`.kicad_dru`) with a condition are not read.** Without one, clearance and the least
   track, via, hole and ring are. A rule not read that asks no more than is kept anyway is a note; one
   that may ask more makes the run exit 5.

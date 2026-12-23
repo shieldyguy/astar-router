@@ -1,5 +1,6 @@
 //! What a run has to say for itself: its counts, its open nets, the plan.
 
+pub mod inway;
 pub mod plan;
 
 use crate::route::Router;
@@ -53,6 +54,12 @@ impl Router {
             own.dedup();
             let own: Vec<String> = own.iter().map(|v| crate::json::num(*v)).collect();
             self.note("small via", 0, None, format!("{} of {} vias are {} mm on a {} mm hole, the least the board allows, where the {} mm via did not fit", small, all, crate::json::num(size), crate::json::num(drill), own.join(" or ")));
+        }
+        // a piece of a pour joined to the rest of its rail by a link that could not keep to the rail's via
+        let links: Vec<(u16, usize)> = self.jobs.iter().flat_map(|j| j.small_links.iter().map(move |&p| (j.net, p))).collect();
+        for (net, p) in links {
+            let text = format!("the piece of its pour under {}.{} is joined to the rest by a link that found no way with the net's own via: it is laid as any track of the net is, with the board's smaller via where only that fits", self.sc.pads[p].ref_, self.sc.pads[p].num);
+            self.note("pour link", net, None, text);
         }
         // the pairs: laid side by side, or routed as two nets and why
         let said: Vec<(u16, String)> = self.duos.iter().filter(|d| !d.said.is_empty()).map(|d| (d.p, d.said.clone())).chain(self.duo_notes.iter().cloned()).collect();

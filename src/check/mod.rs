@@ -134,14 +134,21 @@ impl Report {
 /// The check a run makes of its own plan before it says how it went: the lines to print, and how many
 /// of the findings are faults (everything but a net the plan itself says is open).
 pub fn of_run(scene_json: &crate::json::J, sc: &Scene, plan_text: &str) -> (Vec<String>, usize) {
+    let (lines, faults, _) = of_run_by_kind(scene_json, sc, plan_text);
+    (lines, faults)
+}
+
+/// `of_run`, and its faults counted by kind as its first line counts them, "3 clearance, 1 short":
+/// empty where there is none.
+pub fn of_run_by_kind(scene_json: &crate::json::J, sc: &Scene, plan_text: &str) -> (Vec<String>, usize, String) {
     let plan = match crate::json::parse(plan_text).map_err(|e| e.to_string()).and_then(|j| Plan::from_json(&j).map_err(|e| e.to_string())) {
         Ok(p) => p,
-        Err(e) => return (vec![format!("astar: its own check could not read the plan it wrote: {}", e)], 1),
+        Err(e) => return (vec![format!("astar: its own check could not read the plan it wrote: {}", e)], 1, "a plan it could not read".to_string()),
     };
     let r = check(sc, &plan, &scene_planes(scene_json, sc));
     let faults: Vec<&Finding> = r.findings.iter().filter(|f| f.kind != "open").collect();
     if faults.is_empty() {
-        return (Vec::new(), 0);
+        return (Vec::new(), 0, String::new());
     }
     let mut by: Vec<(&str, usize)> = Vec::new();
     for f in &faults {
@@ -150,12 +157,13 @@ pub fn of_run(scene_json: &crate::json::J, sc: &Scene, plan_text: &str) -> (Vec<
             None => by.push((f.kind, 1)),
         }
     }
-    let mut lines = vec![format!("astar: ITS OWN CHECK FINDS FAULT WITH THIS PLAN: {}. This is a fault in astar, not in the board.", by.iter().map(|(k, n)| format!("{} {}", n, k)).collect::<Vec<_>>().join(", "))];
+    let by_kind = by.iter().map(|(k, n)| format!("{} {}", n, k)).collect::<Vec<_>>().join(", ");
+    let mut lines = vec![format!("astar: ITS OWN CHECK FINDS FAULT WITH THIS PLAN: {}. This is a fault in astar, not in the board.", by_kind)];
     lines.extend(faults.iter().take(8).map(|f| format!("astar:   {}", f)));
     if faults.len() > 8 {
         lines.push(format!("astar:   and {} more (astar check SCENE PLAN lists them)", faults.len() - 8));
     }
-    (lines, faults.len())
+    (lines, faults.len(), by_kind)
 }
 
 struct Sets(Vec<u32>);
@@ -725,7 +733,11 @@ pub fn check(sc: &Scene, plan: &Plan, planes: &[(u16, usize)]) -> Report {
                         Piece::Arc(v) => arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), CHORD),
                     };
                     for p in pts {
-                        let d = own.iter().map(|q| q.shape.dist(p.0, p.1)).fold(f64::MAX, f64::min);
+                        // (the neck at a pad narrower than the net's track is narrow by the pad's
+                        // geometry, as far as `route::neck_end` says, the formula `Router::commit` draws
+                        // by, however far the stub reach goes: what it has past the stub's reach and step
+                        // is taken off the distance)
+                        let d = own.iter().map(|q| q.shape.dist(p.0, p.1) - if pad_width(&q.shape) < asks - EPS { (crate::route::neck_end(asks, slack) - (stub + slack)).max(0.0) } else { 0.0 }).fold(f64::MAX, f64::min);
                         if d > worst.0 {
                             worst = (d, p);
                         }
@@ -902,4 +914,16 @@ pub fn command(args: &[String]) -> i32 {
     }
     eprintln!("astar check: {} findings ({}); {} of {} nets joined", rep.findings.len(), rep.tally(), rep.joined, rep.nets);
     1
+}
+
+/// A pad's width: across its length where it has one, else its least extent (`Router::pad_width`).
+fn pad_width(s: &crate::geom::Shape) -> f64 {
+    match s {
+        crate::geom::Shape::Poly { pts, r } if pts.len() == 4 => (pts[1].0 - pts[0].0).hypot(pts[1].1 - pts[0].1).min((pts[2].0 - pts[1].0).hypot(pts[2].1 - pts[1].1)) + 2.0 * r,
+        crate::geom::Shape::Capsule { r, .. } | crate::geom::Shape::Circle { r, .. } => 2.0 * r,
+        s => {
+            let b = s.bbox();
+            (b.2 - b.0).min(b.3 - b.1)
+        }
+    }
 }

@@ -57,6 +57,15 @@ struct Grown {
 
 pub const NET: JobKind = JobKind { name: "net", pass: "route", route: Router::route_net };
 
+/// One pad of a net with no plane, by itself: the job of a pad whose own copper the board came with
+/// (`route::warm`). In a net with a pour that is the pad's way down into the pour; in one with none, the
+/// pad's leg, the copper the rest of the net does without. Routed, it is the net's tree with every other
+/// pad taken as joined, and in a net with no pour with the copper of the net's other jobs to end on.
+pub const POUR_DROP: JobKind = JobKind { name: "pour drop", pass: "route", route: Router::route_tree };
+
+/// The same in a net with no pour: the pad's leg.
+pub const LEG: JobKind = JobKind { name: "leg", pass: "route", route: Router::route_tree };
+
 impl Router {
     /// One job a net that has no plane: wide nets first (they need the room), then the short before
     /// the long.
@@ -85,10 +94,23 @@ impl Router {
             nets.push((ni, n.width, (x1 - x0) + (y1 - y0)));
         }
         nets.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap().then(a.2.partial_cmp(&b.2).unwrap()));
+        // a pair with no room for its two tracks out of its pads is no pair, whatever is routed: said
+        // here, so that its two nets stand in the order as the nets they are
+        for di in 0..self.duos.len() {
+            self.no_ports(di);
+        }
         // (the pairs before everything else: side by side they need the most room, and the straight way)
         let (first, rest): (Vec<_>, Vec<_>) = nets.into_iter().partition(|&(ni, _, _)| self.duo_of(ni as u16).is_some());
         for (ni, _, _) in first.into_iter().chain(rest) {
             self.add_job(Job::new(NET, ni as u16, None));
+        }
+        // (a pad whose own way down into its net's pour, or whose own leg of a net with none, stands on
+        // the board has a job of its own: `warm`)
+        let own: Vec<(u16, usize)> = self.sc.warm.iter().filter(|w| self.sc.nets[w.0 as usize].plane.is_none()).filter_map(|w| w.1.map(|p| (w.0, p))).collect();
+        for (net, p) in own {
+            if self.net_job(net).is_some() && !self.drop_of.contains_key(&p) {
+                self.add_job(Job::new(if self.pours.contains_key(&net) { POUR_DROP } else { LEG }, net, Some(p)));
+            }
         }
     }
 
@@ -144,9 +166,10 @@ impl Router {
     }
 
     /// A near pair's way (`Scene::near`): from pad `b` to the copper its mates stand in, on their own
-    /// layer. The pad it goes to, the layer, and what the search found (the path, whether it runs
-    /// through other copper).
-    fn near_way(&mut self, net: u16, b: usize, mates: &[usize]) -> Option<(usize, usize, Option<(Vec<Node>, bool)>)> {
+    /// layer: the nearest mate's pad, or a track that stands on those pads on the layer (`on`, the
+    /// nodes of it: `Old::near_on`). The pad it goes to, the layer, and what the search found (the
+    /// path, whether it runs through other copper).
+    fn near_way(&mut self, net: u16, b: usize, mates: &[usize], on: &[Node]) -> Option<(usize, usize, Option<(Vec<Node>, bool)>)> {
         let room = |q: usize| self.sc.pads[b].shape.gap(&self.sc.pads[q].shape);
         let &t = mates.iter().filter(|&&q| self.sc.pads[q].back == self.sc.pads[b].back || self.sc.pads[q].tht).min_by(|&&p, &&q| room(p).partial_cmp(&room(q)).unwrap())?;
         let l = self.pad_layers(b)[0];
@@ -154,12 +177,12 @@ impl Router {
         self.pad_sources(b, &mut sources);
         let (ux, uy) = self.f.node_near(self.sc.pads[b].x, self.sc.pads[b].y);
         let (mut aim, mut best) = (None, i64::MAX);
-        for a in &self.acc[t] {
-            self.search.mark_target(&self.f, l, a.y as usize, a.x as usize);
-            let (dx, dy) = (a.x as i64 - ux as i64, a.y as i64 - uy as i64);
+        for (x, y) in self.acc[t].iter().map(|a| (a.x, a.y)).chain(on.iter().filter(|n| n.0 as usize == l).map(|n| (n.2, n.1))) {
+            self.search.mark_target(&self.f, l, y as usize, x as usize);
+            let (dx, dy) = (x as i64 - ux as i64, y as i64 - uy as i64);
             if dx * dx + dy * dy < best {
                 best = dx * dx + dy * dy;
-                aim = Some((a.x, a.y));
+                aim = Some((x, y));
             }
         }
         let Some(aim) = aim.filter(|_| !sources.is_empty()) else {
@@ -180,6 +203,7 @@ impl Router {
             cap: 20_000,
             shut: false,
             down: false,
+            full: false,
             what: if self.cfg.verbose { format!("near {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[b].ref_, self.sc.pads[b].num) } else { String::new() },
         };
         let found = self.solve(&ask);
@@ -189,7 +213,7 @@ impl Router {
 
     /// Why a near pair's way (`near_way`) is not one to lay, or None where it is: no way on the layer,
     /// or the nets whose copper holds it.
-    fn near_fault(&self, net: u16, l: usize, found: &Option<(Vec<Node>, bool)>) -> Option<String> {
+    pub(crate) fn near_fault(&self, net: u16, l: usize, found: &Option<(Vec<Node>, bool)>) -> Option<String> {
         let on = &self.sc.layers[l];
         match found {
             None => Some(format!("no way on {} within what the search may try", on)),
@@ -213,12 +237,257 @@ impl Router {
         }
     }
 
+    /// The near pairs of a net's own job (`Scene::near`): a pad that is to stand by another is joined to that
+    /// one's copper on their own layer, at the pad of it whose copper is nearest its own, edge to
+    /// edge. Only by a way that is free and stays on the layer; else it is a pad of the net like any.
+    /// And only where no copper joins the two yet: copper that stands (`Router::joined`), or on their
+    /// layer the pairs' tracks laid before it in this loop. A net's copper is a tree.
+    ///
+    /// What the tracks are in the net's tree: the pad access nodes they draw the stubs of, the links
+    /// they make between the net's pads, and for a bypass pair the pin and the capacitor it goes on from.
+    ///
+    /// `early`: called before any net is joined (`near_first`). The tracks are laid on the job and
+    /// kept (`near_early`); the job's own turn takes them as laid.
+    fn lay_near(&mut self, j: usize, pads: &[usize], early: bool) -> (Vec<(usize, u16, u16)>, Vec<(Link, Link, Vec<Node>)>, Vec<(usize, usize)>) {
+        let net = self.jobs[j].net;
+        if self.jobs[j].pad.is_some() {
+            return (Vec::new(), Vec::new(), Vec::new());
+        }
+        let mut links: Vec<(Link, Link, Vec<Node>)> = Vec::new();
+        // pad access nodes whose stub to the pad's centre these tracks draw
+        let mut stubbed: Vec<(usize, u16, u16)> = Vec::new();
+        // (a pad of the net: where it is among the net's pads)
+        let at_pad = |p: usize| pads.iter().position(|&q| q == p).map(Link::Pad);
+        // (a pad, the capacitor it goes on to the rest of the net from: a bypass pair whose track is laid)
+        let mut by: Vec<(usize, usize)> = Vec::new();
+        // (what the pairs' tracks laid in this loop join on a layer: the layer, the two pads)
+        let mut flat: Vec<(usize, usize, usize)> = Vec::new();
+        // (do those tracks join pad `a` to one of `to` on layer `l`?)
+        let on_layer = |flat: &[(usize, usize, usize)], l: usize, a: usize, to: &[usize]| {
+            let mut with = to.to_vec();
+            loop {
+                let Some(q) = flat.iter().filter(|x| x.0 == l).flat_map(|x| [(x.1, x.2), (x.2, x.1)]).find(|x| with.contains(&x.0) && !with.contains(&x.1)).map(|x| x.1) else { break };
+                with.push(q);
+            }
+            with.contains(&a)
+        };
+        for (k, (b, mates)) in self.old.near.clone().into_iter().enumerate() {
+            let Some(ib) = pads.iter().position(|&p| p == b) else { continue };
+            if self.sc.pads[b].net != net || self.old.tapped.contains(&b) {
+                continue;
+            }
+            // (what the last laying of this net said of the pair, this one says anew or not at all: a
+            // way looked for and not one to lay, `Router::near_not`, and room noted, `Router::room`,
+            // which a bypass pair's own job keeps for it. A pair this laying passes by without looking,
+            // joined by now or not looked for, is left with neither. Of this pair: a pad may stand in
+            // two, and what was said of the other stays)
+            self.near_not.retain(|x| x.0 != b || !mates.contains(&x.1));
+            if !self.bypass_job.contains_key(&k) {
+                self.room.retain(|x| *x != (b, mates[0]));
+            }
+            // (two pads the net's half of a pair's run joins already, `Job::trunk`: no second track between them)
+            if self.jobs[j].trunk.as_ref().map_or(false, |t| t.pads.contains(&b) && mates.iter().any(|q| t.pads.contains(q))) {
+                continue;
+            }
+            // a stated bypass pair has a job of its own, routed before everything (`bypass`): its track
+            // is in the tree from the start, and the pin goes on from the capacitor; where it has none,
+            // there is no way on the layer to look for again
+            if let Some(pj) = self.bypass_job.get(&k).map(|x| x.0) {
+                // (lifted in a round, with this net: laid again first, and the net lifted with it next time)
+                if !early && (!self.jobs[pj].done || self.bypass_job[&k].1.is_none()) {
+                    self.route_job(pj);
+                }
+                let Some((t, path)) = self.bypass_job[&k].1.clone() else { continue };
+                // (what it was joined to: the pin, or the nearer capacitor of the same pin)
+                let mates = self.bypass_to.get(&k).cloned().unwrap_or(mates);
+                // (should the track give way to another net, `bypass::yield_pairs`, this net is laid again)
+                if !self.deps[pj].contains(&j) {
+                    self.deps[pj].push(j);
+                }
+                if !pads.contains(&t) {
+                    continue;
+                }
+                let (first, last) = (path[0], *path.last().unwrap());
+                stubbed.push((b, first.2, first.1));
+                stubbed.push((t, last.2, last.1));
+                // (the tracks it was laid as: one that runs through a pad of the net ends in it)
+                for (from, to, nodes) in self.near_pieces(net, &path, b, t) {
+                    flat.push((self.pad_layers(b)[0], from, to));
+                    if let (Some(a), Some(c)) = (at_pad(from), at_pad(to)) {
+                        links.push((a, c, nodes));
+                    }
+                }
+                by.extend(mates.iter().filter_map(|q| pads.iter().position(|p| p == q)).map(|i| (i, ib)));
+                continue;
+            }
+            let stated = self.cfg.bypass.iter().any(|x| x.0 == pname(&self.sc, b) && mates.iter().any(|&q| x.1 == pname(&self.sc, q)));
+            // (a track laid before any net was joined, `near_first`, is in the tree as it stands)
+            let laid = self.near_early.remove(&k).filter(|e| e.0 == j);
+            let (t, l, path, at_pad_t, fresh) = match laid {
+                Some((_, t, l, path, at_pad_t)) => (t, l, path, at_pad_t, false),
+                None => {
+                    // (a pad the tracks laid before it join to its mate on the layer already: no second way)
+                    if on_layer(&flat, self.pad_layers(b)[0], b, &mates) {
+                        continue;
+                    }
+                    // (nor where copper that stands joins the two: there a way is looked for only for a caller
+                    // that says where copper changed, and one found is noted, not laid; by the net's own job)
+                    let stands = self.joined(b, &mates);
+                    if stands && early {
+                        continue;
+                    }
+                    if stands && stated {
+                        self.bypass_ok.retain(|&c| c != b);
+                        self.bypass_why.insert(b, super::bypass::JOINED.to_string());
+                    }
+                    if stands && self.cfg.pairs_at.is_none() {
+                        continue;
+                    }
+                    // (no way is looked for for a pair the board came without where no copper changed)
+                    if self.pair_skips(b, &mates) {
+                        continue;
+                    }
+                    let on = self.old.near_on.get(k).cloned().unwrap_or_default();
+                    let Some((t, l, found)) = self.near_way(net, b, &mates, &on) else { continue };
+                    // (a way looked for and not one to lay is said, the once: `Router::near_not`)
+                    if stands {
+                        match self.near_fault(net, l, &found) {
+                            None => self.room.push((b, mates[0])),
+                            Some(why) if !stated => self.near_not.push((b, t, why)),
+                            Some(_) => {}
+                        }
+                        continue;
+                    }
+                    if !pads.contains(&t) {
+                        continue;
+                    }
+                    if !stated {
+                        if let Some(why) = self.near_fault(net, l, &found) {
+                            self.near_not.push((b, t, why));
+                        }
+                    }
+                    if stated {
+                        match self.near_fault(net, l, &found) {
+                            Some(why) => {
+                                self.bypass_ok.retain(|&c| c != b);
+                                self.bypass_why.insert(b, why);
+                            }
+                            None => {
+                                self.bypass_why.remove(&b);
+                                if !self.bypass_ok.contains(&b) {
+                                    self.bypass_ok.push(b);
+                                }
+                            }
+                        }
+                    }
+                    let Some((path, false)) = found else { continue };
+                    if path.iter().any(|n| n.0 as usize != l) {
+                        continue;
+                    }
+                    let path = self.shape(net, path);
+                    let last = *path.last().unwrap();
+                    // (a way that ends on a track that stands on the mate, not on the mate's pad: it ends where
+                    // that copper is, and joins the two all the same)
+                    let at_pad_t = self.access_at(t, last.2, last.1).is_some();
+                    (t, l, path, at_pad_t, true)
+                }
+            };
+            let (first, last) = (path[0], *path.last().unwrap());
+            stubbed.push((b, first.2, first.1));
+            if at_pad_t {
+                stubbed.push((t, last.2, last.1));
+            }
+            // (laid as the tracks it is: where it runs through a pad of the net it ends in it, and each
+            // joins its two pads on the layer)
+            let pieces = self.near_pieces(net, &path, b, t);
+            let m = pieces.len();
+            for (q, (from, to, nodes)) in pieces.into_iter().enumerate() {
+                if fresh {
+                    self.commit(j, &nodes, (q == 0).then_some(from), (q + 1 == m && at_pad_t).then_some(to));
+                }
+                flat.push((l, from, to));
+                if let (Some(a), Some(c)) = (at_pad(from), at_pad(to)) {
+                    links.push((a, c, nodes));
+                }
+            }
+            if early {
+                self.near_early.insert(k, (j, t, l, path, at_pad_t));
+            }
+            // a bypass pair (`Cfg::bypass`): the pin, and what stands in its copper, goes on from the capacitor
+            if stated {
+                by.extend(mates.iter().filter_map(|q| pads.iter().position(|p| p == q)).map(|i| (i, ib)));
+            }
+        }
+        (stubbed, links, by)
+    }
+
+    /// In a route begun from standing copper: the stated pairs a net's job has still to lay, laid before
+    /// any net is joined. A net cut by a change is joined again in its turn, and one joined before
+    /// another's pair is laid may be joined across the lane between that pair's two pads; the pair then
+    /// has no way on its layer. From nothing every net is laid in its turn, its pairs with it.
+    pub(crate) fn near_first(&mut self, j: usize) {
+        if self.jobs[j].kind.name != NET.name || self.jobs[j].pad.is_some() || self.jobs[j].stood || self.duo_of(self.jobs[j].net).is_some() {
+            return;
+        }
+        let pads: Vec<usize> = self.sc.nets[self.jobs[j].net as usize].pads.clone();
+        self.lay_near(j, &pads, true);
+    }
+
     /// A net's pads joined into a tree (`route_net`). A net with its half of a pair's run on the board
-    /// already (`Job::trunk`) starts its tree at the two ends of that track.
+    /// already (`Job::trunk`) starts its tree at the two pads that track joins.
     pub(crate) fn route_tree(&mut self, j: usize) {
         let net = self.jobs[j].net;
+        // (a pad's own job: that pad alone is routed, with what old copper joins to it)
+        let only = self.jobs[j].pad;
+        if only.is_none() {
+            self.full_at.retain(|k| k.0 != net);
+        }
+        self.jobs[j].small_links.clear();
         let pads: Vec<usize> = self.sc.nets[net as usize].pads.clone();
         let n = pads.len();
+        // the pads this job does not route: in a pad's own job every pad but that one and those old
+        // copper joins to it; in the net's job the pads that have a job of their own
+        let with_only: Vec<usize> = only.map_or(Vec::new(), |p| self.old.of_pad.get(&p).map_or(vec![p], |&k| self.old.isles[k].pads.clone()));
+        // A net with no pour whose pads have jobs of their own (legs: `warm`). Each job's copper ends on
+        // another's, so what a job takes as joined is what stands: a pad's leg that stands is its pad's
+        // job, and a pad whose leg was lifted is the net's own job's again when that job is routed
+        // (the leg's job is then done, with no copper). A leg is routed against a net job that stands;
+        // where that is not done, or nothing of the net stands to end on, the net's job is routed, whole.
+        // And a leg is one connection only while that connection has a free way: in the rounds a leg
+        // that finds none gives way as its net does, the net's job lifted and the net laid whole (below).
+        let legged = !self.pours.contains_key(&net) && self.sc.nets[net as usize].plane.is_none() && pads.iter().any(|p| self.drop_of.contains_key(p));
+        let stands = |r: &Router, q: usize| r.jobs[q].done && !r.jobs[q].objs.is_empty();
+        if legged {
+            let nj = self.net_job(net);
+            match (only, nj) {
+                (Some(_), Some(nj)) => {
+                    let any = self.jobs[nj].done && (stands(self, nj) || pads.iter().any(|p| self.drop_of.get(p).map_or(true, |&q| q != j && stands(self, q))));
+                    if !any {
+                        self.route_job(nj);
+                        if self.jobs[j].done {
+                            return;
+                        }
+                    }
+                }
+                (None, _) => {
+                    for &p in &pads {
+                        if let Some(&q) = self.drop_of.get(&p) {
+                            if !stands(self, q) {
+                                self.jobs[q].done = true;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // (the pads of legs that are lifted and not yet laid again: nothing ends on them, and they are not this job's)
+        let lifted: Vec<usize> = (0..n).filter(|&i| legged && only.is_some() && self.drop_of.get(&pads[i]).map_or(false, |&q| q != j && !self.jobs[q].done)).collect();
+        let others: Vec<usize> = (0..n).filter(|&i| match only {
+            Some(_) => !with_only.contains(&pads[i]) && !lifted.contains(&i),
+            None if legged => self.drop_of.get(&pads[i]).map_or(false, |&q| q != j && stands(self, q)),
+            None => self.drop_of.get(&pads[i]).map_or(false, |&q| q != j),
+        }).collect();
         // node -> pad, for telling which pad a path ended on
         // (two pads that face each other may have the one node between them: both are kept)
         let mut at: HashMap<(u8, u16, u16), Vec<usize>> = HashMap::new();
@@ -235,7 +504,7 @@ impl Router {
         let mut pad_via: Vec<Option<(u16, u16)>> = vec![None; n];
         for i in 0..n {
             let p = pads[i];
-            if !self.ringed(p) {
+            if !self.ringed(p) || others.contains(&i) {
                 continue;
             }
             let l = self.pad_layers(p)[0];
@@ -304,53 +573,13 @@ impl Router {
         // pad access nodes whose stub to the pad's centre is drawn already
         let mut stubbed: Vec<(usize, u16, u16)> = Vec::new();
         let (fw, per) = (self.f.w, self.f.w * self.f.h);
-        // The near pairs first (`Scene::near`): a pad that is to stand by another is joined to that
-        // one's copper on their own layer, at the pad of it whose copper is nearest its own, edge to
-        // edge. Only by a way that is free and stays on the layer; else it is a pad of the net like any.
-        let mut links: Vec<(Link, Link, Vec<Node>)> = Vec::new();
-        // (a pad, the capacitor it goes on to the rest of the net from: a bypass pair whose track is laid)
-        let mut by: Vec<(usize, usize)> = Vec::new();
-        for (b, mates) in self.old.near.clone() {
-            let Some(ib) = pads.iter().position(|&p| p == b) else { continue };
-            if self.sc.pads[b].net != net || self.old.tapped.contains(&b) {
-                continue;
-            }
-            let stated = self.cfg.bypass.iter().any(|x| x.0 == pname(&self.sc, b) && mates.iter().any(|&q| x.1 == pname(&self.sc, q)));
-            let Some((t, l, found)) = self.near_way(net, b, &mates) else { continue };
-            let Some(it) = pads.iter().position(|&p| p == t) else { continue };
-            if stated {
-                match self.near_fault(net, l, &found) {
-                    Some(why) => {
-                        self.bypass_ok.retain(|&c| c != b);
-                        self.bypass_why.insert(b, why);
-                    }
-                    None => {
-                        self.bypass_why.remove(&b);
-                        if !self.bypass_ok.contains(&b) {
-                            self.bypass_ok.push(b);
-                        }
-                    }
-                }
-            }
-            let Some((path, false)) = found else { continue };
-            if path.iter().any(|n| n.0 as usize != l) {
-                continue;
-            }
-            let path = self.shape(net, path);
-            let (first, last) = (path[0], *path.last().unwrap());
-            stubbed.push((b, first.2, first.1));
-            stubbed.push((t, last.2, last.1));
-            self.commit(j, &path, Some(b), Some(t));
-            links.push((Link::Pad(ib), Link::Pad(it), path));
-            // a bypass pair (`Cfg::bypass`): the pin, and what stands in its copper, goes on from the capacitor
-            if stated {
-                by.extend(mates.iter().filter_map(|q| pads.iter().position(|p| p == q)).map(|i| (i, ib)));
-            }
-        }
+        // The near pairs first (`lay_near`): their tracks are in the tree from the start
+        let (near_stubs, mut links, mut by) = self.lay_near(j, &pads, false);
+        stubbed.extend(near_stubs);
         // The guides next (`guide`): the net taken from one pad to another through its checkpoints, as one
         // track, before anything else of it is routed. A guide that has no way is not laid another way:
         // the net is left as it stands, and the report says which leg and what is in the way.
-        let mine: Vec<usize> = (0..self.guided.len()).filter(|&gi| self.guided[gi].net == net).collect();
+        let mine: Vec<usize> = (0..self.guided.len()).filter(|&gi| self.guided[gi].net == net && only.is_none()).collect();
         for gi in mine {
             let (a, b) = (self.guided[gi].from.clone(), self.guided[gi].to.clone());
             // (an end is a pad of the net, or a place on an island of its old copper)
@@ -400,7 +629,7 @@ impl Router {
         if let Some(pm) = &pour {
             for (k, isle) in self.old.isles.iter().enumerate().filter(|(_, i)| i.net == net) {
                 let mut seen: Vec<u32> = Vec::new();
-                for &(l, y, x) in &isle.nodes {
+                for &(l, y, x) in isle.nodes.iter().chain(isle.through.iter()) {
                     let cell = self.f.idx(l as usize, y as usize, x as usize);
                     let c = pm.comp[cell];
                     if c != 0 && !seen.contains(&c) {
@@ -447,7 +676,9 @@ impl Router {
                         if let Some(k) = isle_of[i] {
                             todo.push(Come::Isle(k));
                         }
-                        // (a near pair's track: the pad at its other end, and a track may end on it)
+                        // (a near pair's track that ends on the pad: the pad at its other end, and a
+                        // track may end on it. One that ran through a pad of the net ends in it,
+                        // `near_pieces`; a pad a track only lies on is a pad like any, with a leg of its own)
                         for (a, b, path) in links.iter().filter(|x| x.0 == Link::Pad(i) || x.1 == Link::Pad(i)) {
                             g.tree.extend(path.iter().copied());
                             todo.push((if *a == Link::Pad(i) { *b } else { *a }).come());
@@ -498,20 +729,75 @@ impl Router {
                 }
             }
         };
-        let trunk_ends: Vec<(Node, (f64, f64))> = self.jobs[j].trunk.as_ref().map_or(Vec::new(), |t| t.ends.to_vec());
+        let trunk_pads: Vec<usize> = self.jobs[j].trunk.as_ref().map_or(Vec::new(), |t| t.pads.iter().filter_map(|q| pads.iter().position(|x| x == q)).collect());
         match (&pour, big, in_fill) {
-            // (a pair's run: the tree is its two ends, and every pad goes to the nearer; no pad is in it yet)
-            _ if !trunk_ends.is_empty() => {
-                for &(node, at) in &trunk_ends {
-                    g.tree.push(node);
-                    for i in 0..n {
-                        g.mind[i] = g.mind[i].min(hypot(self.sc.pads[pads[i]].x - at.0, self.sc.pads[pads[i]].y - at.1));
-                    }
+            // (a pair's track runs from pad to pad: the tree is those two pads, and every other pad goes to the nearer)
+            _ if !trunk_pads.is_empty() => {
+                for &i in &trunk_pads {
+                    take(Come::Pad(i), self, &mut g);
                 }
+                // (and the track itself: another pad of the net is joined to it wherever that is nearest)
+                g.tree.extend(self.jobs[j].trunk.as_ref().map_or(Vec::new(), |t| t.on.iter().map(|o| o.0).collect()));
             }
+            // (a pad's own job: the tree is the rest of the net, taken below)
+            _ if only.is_some() => {}
+            // (a net whose legs stand: the tree is what stands)
+            _ if legged && !others.is_empty() => {}
             (Some(_), Some(grp), None) if size.contains_key(&grp) => take(Come::Fill(grp), self, &mut g),
             _ => take(Come::Pad(seed), self, &mut g),
         }
+        // (the pads that are not this job's are joined as far as it goes: each with its fill and its copper)
+        // (in the net's job a pad whose own job stands in the pour is joined by the piece of fill that job
+        // ends in: with the tree once the tree has that piece, which is linked like any piece it lacks)
+        // (a way down that stands in fill on two layers makes the two pieces one)
+        let mut leans: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n];
+        if let (None, Some(pm)) = (only, &pour) {
+            for &i in &others {
+                let q = self.drop_of[&pads[i]];
+                if self.jobs[q].done {
+                    leans[i] = self.jobs[q].pour_ends.iter().filter_map(|e| {
+                        let c = pm.comp[e.0 as usize] as usize;
+                        (c != 0).then(|| (e.0, pm.comp_group[c]))
+                    }).collect();
+                }
+            }
+        }
+        for &i in others.iter().filter(|&&i| leans[i].is_empty()) {
+            take(Come::Pad(i), self, &mut g);
+        }
+        let mut leant: Vec<u32> = Vec::new();
+        let lean_in = |i: usize, r: &Router, g: &mut Grown, leant: &mut Vec<u32>| {
+            take(Come::Pad(i), r, g);
+            for &(cell, grp) in &leans[i] {
+                leant.push(cell);
+                g.ends.push((cell, grp));
+                take(Come::Fill(grp), r, g);
+            }
+        };
+        loop {
+            let Some(i) = others.iter().copied().find(|&i| !g.joined[i] && leans[i].iter().any(|x| g.taken.contains(&x.1))) else { break };
+            lean_in(i, self, &mut g, &mut leant);
+        }
+        // (the copper of the net's other jobs, in a net with legs: a track may end anywhere on it, and a
+        // pad it lies on is joined by it)
+        let mut kin_owner: HashMap<Node, usize> = HashMap::new();
+        if legged {
+            for i in lifted.iter().copied() {
+                g.joined[i] = true;
+            }
+            let kin = self.kin(j);
+            for &(node, q) in &kin.nodes {
+                g.tree.push(node);
+                kin_owner.insert(node, q);
+            }
+            for p in kin.pads {
+                if let Some(i) = pads.iter().position(|&q| q == p) {
+                    take(Come::Pad(i), self, &mut g);
+                }
+            }
+            self.kin_at = kin.feet;
+        }
+        let ends_before = g.ends.len();
         // the pads the board itself leaves no way to (`Job::walled`): one with no node to stand on, and
         // those a routing before this saw walled in. What stays does not change, so they are not tried
         // again; but a pour's fill does, and a net with one is asked afresh each time.
@@ -529,7 +815,7 @@ impl Router {
         let mut no_link: Vec<u32> = Vec::new();
         // old copper of the net that no pad stands on is part of the net all the same (KiCad counts a
         // track that hangs loose as not joined): each such island is joined like a pad, once the pads are
-        let lone: Vec<usize> = (0..self.old.isles.len()).filter(|&k| self.old.isles[k].net == net && self.old.isles[k].pads.is_empty()).collect();
+        let lone: Vec<usize> = (0..self.old.isles.len()).filter(|&k| only.is_none() && self.old.isles[k].net == net && self.old.isles[k].pads.is_empty()).collect();
         let mut loose: Vec<usize> = Vec::new();
         loop {
             let next = (0..n).filter(|&i| !g.joined[i] && !failed[i]).min_by(|&a, &b| g.mind[a].partial_cmp(&g.mind[b]).unwrap());
@@ -537,6 +823,10 @@ impl Router {
             let isle = if next.is_none() { lone.iter().copied().find(|k| !g.isles.contains(k) && !loose.contains(k)) } else { None };
             if next.is_none() && isle.is_none() {
                 break;
+            }
+            if let Some(u) = next.filter(|&u| leans[u].iter().any(|x| g.taken.contains(&x.1))) {
+                lean_in(u, self, &mut g, &mut leant);
+                continue;
             }
             // The pieces of the net's fill that the tree does not have. A rail poured as regions has a
             // piece under each part, and the pads over a piece go down into that piece. So when the pad
@@ -548,7 +838,7 @@ impl Router {
             let lacks = match (priced, next, &pour) {
                 (true, Some(u), Some(pm)) => {
                     let (x, y) = self.f.node_near(self.sc.pads[pads[u]].x, self.sc.pads[pads[u]].y);
-                    (0..self.f.nl).map(|l| pm.comp[self.f.idx(l, y, x)] as usize).find(|&c| c != 0).map(|c| pm.comp_group[c]).filter(|grp| !g.taken.contains(grp) && !no_link.contains(grp)).map(|grp| (u, grp))
+                    leans[u].first().map(|x| x.1).or_else(|| (0..self.f.nl).map(|l| pm.comp[self.f.idx(l, y, x)] as usize).find(|&c| c != 0).map(|c| pm.comp_group[c])).filter(|grp| !g.taken.contains(grp) && !no_link.contains(grp)).map(|grp| (u, grp))
                 }
                 _ => None,
             };
@@ -597,24 +887,37 @@ impl Router {
                     own_vias: self.net_vias[net as usize].clone(),
                     own_pads: Vec::new(),
                     via_mm: self.cfg.via_mm,
-                    rip_mm: self.cfg.rip_mm,
+                    rip_mm: if self.laid_first(net) { 0.0 } else { self.cfg.rip_mm },
                     hard: 30_000 + (self.f.w * self.f.h) as u64 / 40,
                     cap: 400_000 + (self.f.w * self.f.h) as u64 / 4,
-                    shut: false,
+                    shut: self.laid_first(net),
                     down: true,
+                    full: true,
                     what: if self.cfg.verbose { format!("net {} fill under {}.{}", self.sc.nets[net as usize].name, self.sc.pads[pads[u]].ref_, self.sc.pads[pads[u]].num) } else { String::new() },
                 };
-                let found = self.solve(&ask);
+                // (where the rail's own via finds no way, the link is laid as any track of the net is, with
+                // the board's smaller via where only that fits, and the plan says so: a piece left out
+                // may leave its pads no way at all)
+                let mut found = self.solve(&ask);
+                let small_link = found.is_none() && {
+                    found = self.solve(&Ask { full: false, ..ask });
+                    found.is_some()
+                };
                 self.search.clear_targets();
+                if small_link {
+                    self.jobs[j].small_links.push(pads[u]);
+                }
                 let Some((path, may_clash)) = found else {
                     no_link.push(grp);
                     continue;
                 };
-                let before = self.jobs[j].clash_cells.len();
+                let (before, pairs_before) = (self.jobs[j].clash_cells.len(), self.pairs.len());
                 if may_clash {
                     self.note_clashes(j, &path);
                 }
-                let clashed = self.jobs[j].clash_cells.len() > before;
+                // (a net laid first, `Router::laid_first`: what stands where it runs is lifted, and routed again
+                // round it in the rounds)
+                let clashed = self.jobs[j].clash_cells.len() > before && !self.press(j, net, None, pairs_before, before);
                 let path = if clashed { path } else { self.shape(net, path) };
                 let (first, last) = (path[0], *path.last().unwrap());
                 let mut to = at.get(&last).and_then(|v| v.iter().copied().find(|&i| g.joined[i])).map(|i| pads[i]);
@@ -623,6 +926,12 @@ impl Router {
                         to = None;
                     } else {
                         stubbed.push((p, last.2, last.1));
+                    }
+                }
+                // (the link is the rail: where it changes layer it lays the rail's own via)
+                for k in 1..path.len() {
+                    if !small_link && path[k].0 != path[k - 1].0 {
+                        self.full_at.insert((net, path[k].2 as usize, path[k].1 as usize));
                     }
                 }
                 self.commit(j, &path, None, to);
@@ -735,11 +1044,12 @@ impl Router {
                 own_vias: self.net_vias[net as usize].clone(),
                 own_pads: Vec::new(),
                 via_mm: self.cfg.via_mm,
-                rip_mm: self.cfg.rip_mm,
+                rip_mm: if self.laid_first(net) { 0.0 } else { self.cfg.rip_mm },
                 hard: 30_000 + (self.f.w * self.f.h) as u64 / 40,
                 cap: 400_000 + (self.f.w * self.f.h) as u64 / 4,
-                shut: false,
+                shut: self.laid_first(net),
                 down: priced,
+                full: false,
                 what: match next {
                     _ if !self.cfg.verbose => String::new(),
                     Some(u) => format!("net {} {}.{}", self.sc.nets[net as usize].name, self.sc.pads[pads[u]].ref_, self.sc.pads[pads[u]].num),
@@ -748,6 +1058,12 @@ impl Router {
             };
             let found = self.solve(&ask);
             self.search.clear_targets();
+            // (a leg with no free way, in the rounds: the net whole)
+            let whole = legged && only.is_some() && self.in_rounds;
+            if whole && found.is_none() {
+                self.as_net(j);
+                return;
+            }
             let Some((path, may_clash)) = found else {
                 match (next, isle) {
                     (Some(u), _) => {
@@ -764,12 +1080,24 @@ impl Router {
                 }
                 continue;
             };
-            let before = self.jobs[j].clash_cells.len();
+            let (before, pairs_before) = (self.jobs[j].clash_cells.len(), self.pairs.len());
             if may_clash {
                 self.note_clashes(j, &path);
             }
-            let clashed = self.jobs[j].clash_cells.len() > before;
-            let path = if clashed { path } else { self.shape(net, path) };
+            // (a net laid first, `Router::laid_first`: what stands where it runs is lifted, and routed again
+            // round it in the rounds)
+            let clashed = self.jobs[j].clash_cells.len() > before && !self.press(j, net, None, pairs_before, before);
+            if whole && clashed {
+                self.jobs[j].clash_cells.truncate(before);
+                self.pairs.truncate(pairs_before);
+                self.as_net(j);
+                return;
+            }
+            let mut path = if clashed { path } else { self.shape(net, path) };
+            // (drawn tight it may run on along the standing copper it starts or ends on: `between`)
+            if !clashed {
+                self.between(net, &mut path, &[]);
+            }
             // the far end: on a joined pad's access node the track runs on to that pad's centre (once)
             let last = *path.last().unwrap();
             let mut to = at.get(&last).and_then(|v| v.iter().copied().find(|&i| Some(i) != next && g.joined[i])).map(|i| pads[i]);
@@ -794,6 +1122,15 @@ impl Router {
                 stubbed.push((p, first.2, first.1));
             }
             self.commit(j, &path, from, to);
+            // (in a net with legs: this job stands or falls with the job whose copper or pad its track ends on)
+            if legged {
+                let on_pad = || at.get(&last).and_then(|v| v.iter().copied().find(|&i| Some(i) != next && g.joined[i])).map(|i| self.drop_of.get(&pads[i]).copied().filter(|&q| stands(self, q)).or(self.net_job(net)));
+                if let Some(q) = kin_owner.get(&last).copied().or_else(|| on_pad().flatten()) {
+                    if q != j && !self.deps[q].contains(&j) {
+                        self.deps[q].push(j);
+                    }
+                }
+            }
             // (a path laid through other copper is kept as found, wiggles and all: once that copper has
             // gone it is pulled tight and drawn again, `redraw`)
             self.jobs[j].rough |= clashed;
@@ -824,8 +1161,14 @@ impl Router {
         }
         self.jobs[j].loose = loose.iter().filter_map(|&k| self.old.isles[k].nodes.first().map(|&(_, y, x)| (self.f.wx(x as usize), self.f.wy(y as usize)))).collect();
         if let Some(pm) = &pour {
-            self.jobs[j].pour_pads = pm.pad_group.clone();
-            self.jobs[j].pour_ends = g.ends;
+            // (a pad's own job leans on the fill only where its own track ends in it)
+            if only.is_none() {
+                self.jobs[j].pour_pads = pm.pad_group.clone();
+                self.jobs[j].pour_ends = g.ends;
+                self.jobs[j].pour_leans = leant;
+            } else {
+                self.jobs[j].pour_ends = g.ends.split_off(ends_before);
+            }
         }
         self.jobs[j].open = (0..n).filter(|&i| !g.joined[i]).map(|i| pads[i]).collect();
         // (a pad that came in with the fill or with old copper after all is not walled)
@@ -835,5 +1178,145 @@ impl Router {
         }
         self.jobs[j].walled = walled;
         self.jobs[j].done = true;
+        self.kin_at.clear();
+    }
+
+    /// Leg j gives way as its net: what it has laid is lifted, the net's own job is lifted with every
+    /// leg that ends on it, and the net is laid whole by that job, this pad with it.
+    fn as_net(&mut self, j: usize) {
+        self.kin_at.clear();
+        self.lift(j);
+        if let Some(nj) = self.net_job(self.jobs[j].net) {
+            self.lift(nj);
+            self.route_job(nj);
+        }
+    }
+
+    /// The copper of the other jobs of job j's net that stand, as a track of j may end on it: its nodes
+    /// (each with the job whose it is), where the copper lies when that is off its node, and the pads
+    /// of the net it lies on. A job the route laid gives the nodes of its paths; one that stands as the
+    /// board came (`warm`) the nodes along its tracks' middle lines, as old copper does (`old`).
+    pub(crate) fn kin(&self, j: usize) -> Kin {
+        let net = self.jobs[j].net;
+        let mut kin = Kin { nodes: Vec::new(), feet: HashMap::new(), pads: Vec::new() };
+        let (pitch, t) = (self.f.pitch, self.t_min(net));
+        let mut seen: std::collections::HashSet<Node> = std::collections::HashSet::new();
+        for q in (0..self.jobs.len()).filter(|&q| q != j && self.jobs[q].net == net && self.jobs[q].done && !self.jobs[q].objs.is_empty()) {
+            let job = &self.jobs[q];
+            for &p in &self.sc.nets[net as usize].pads {
+                let (pad, ls) = (&self.sc.pads[p], self.pad_layers(p));
+                if !kin.pads.contains(&p) && job.tracks.iter().any(|t| ls.contains(&(t.layer as usize)) && t.pts.windows(2).any(|s| pad.shape.dist_seg(s[0], s[1]) <= t.width / 2.0 - 1e-6)) {
+                    kin.pads.push(p);
+                }
+            }
+            if !job.paths.is_empty() {
+                for (path, _, _) in &job.paths {
+                    for &node in path {
+                        if self.routable.contains(&(node.0 as usize)) && seen.insert(node) {
+                            kin.nodes.push((node, q));
+                            if let Some(m) = job.moved.iter().rev().find(|m| m.0 == node) {
+                                kin.feet.insert(node, m.1);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            for tr in &job.tracks {
+                if !self.routable.contains(&(tr.layer as usize)) {
+                    continue;
+                }
+                for s in tr.pts.windows(2) {
+                    let (a, b) = (s[0], s[1]);
+                    let len = hypot(b.0 - a.0, b.1 - a.1);
+                    let steps = (len / (pitch / 4.0)).ceil() as usize;
+                    for k in 0..=steps {
+                        let u = if steps == 0 { 0.0 } else { k as f64 / steps as f64 };
+                        let (x, y) = self.f.node_near(a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u);
+                        let node = (tr.layer, y as u16, x as u16);
+                        if seen.contains(&node) {
+                            continue;
+                        }
+                        let (wx, wy) = (self.f.wx(x), self.f.wy(y));
+                        let foot = if len < 1e-9 {
+                            a
+                        } else {
+                            let v = (((wx - a.0) * (b.0 - a.0) + (wy - a.1) * (b.1 - a.1)) / (len * len)).clamp(0.0, 1.0);
+                            (a.0 + (b.0 - a.0) * v, a.1 + (b.1 - a.1) * v)
+                        };
+                        if hypot(wx - foot.0, wy - foot.1) > pitch / 2.0 || crate::field::sdist(&self.f.cells[self.f.idx(tr.layer as usize, y, x)], net) < t {
+                            continue;
+                        }
+                        seen.insert(node);
+                        kin.nodes.push((node, q));
+                        kin.feet.insert(node, foot);
+                    }
+                }
+            }
+            for &(x, y) in &job.vias {
+                for &l in &self.routable {
+                    let node = (l as u8, y, x);
+                    if seen.insert(node) {
+                        kin.nodes.push((node, q));
+                    }
+                }
+            }
+        }
+        kin
+    }
+}
+
+/// The copper of a net's other jobs, for a job of it to end on (`Router::kin`).
+pub(crate) struct Kin {
+    pub nodes: Vec<(Node, usize)>,
+    pub feet: HashMap<Node, (f64, f64)>,
+    pub pads: Vec<usize>,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::route::{route, Cfg};
+    use crate::scene::Scene;
+
+    fn pad(r: &str, x: f64, y: f64) -> String {
+        let h = 0.3;
+        format!(
+            r#"{{"ref": "{r}", "num": "1", "net": "N", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+            x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h
+        )
+    }
+
+    /// What a laying of a net said of a near pair does not outlive a laying that passes the pair by.
+    /// U, D and T in a column, C beside it; U stands by T, C by T, D by C. U's track to T runs through
+    /// D's pad and C's goes to T, so D is joined to C on the layer when its turn comes, and no way is
+    /// looked for for it. A reason and a note for it from a laying before (planted here: a board on
+    /// which one laying finds a reason and the next passes the pair by is not built) are gone once the
+    /// net is laid again.
+    #[test]
+    fn a_pair_passed_by_keeps_nothing_said_of_it_by_the_laying_before() {
+        let pads = [pad("U", 5.0, 2.0), pad("D", 5.0, 4.0), pad("T", 5.0, 7.0), pad("C", 6.3, 5.6)];
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 12, 0]}}, {{"line": [12, 0, 12, 10]}}, {{"line": [12, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "N"}}],
+ "pads": [{}],
+ "keepouts": [{{"layers": ["B.Cu"], "poly": [[0, 0], [12, 0], [12, 10], [0, 10]], "forbid": ["tracks", "vias"]}}],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+            pads.join(", ")
+        );
+        let near: Vec<(String, String)> = [("U.1", "T.1"), ("C.1", "T.1"), ("D.1", "C.1")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let mut r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg { near, radius_mm: 0.0, ..Cfg::default() }).unwrap().router;
+        let at = |name: &str| r.sc.pads.iter().position(|p| p.ref_ == name).unwrap();
+        let (d, c) = (at("D"), at("C"));
+        assert!(r.near_not.is_empty() && r.room.is_empty());
+        r.near_not.push((d, c, "the way on F.Cu is held by X".to_string()));
+        r.room.push((d, c));
+        let j = r.jobs.iter().position(|j| j.kind.name == super::NET.name).unwrap();
+        assert_eq!(r.lift(j), vec![j]);
+        r.route_job(j);
+        assert!(r.jobs[j].done && r.jobs[j].open.is_empty());
+        assert!(r.near_not.is_empty(), "{:?}", r.near_not);
+        assert!(r.room.is_empty(), "{:?}", r.room);
     }
 }

@@ -327,6 +327,24 @@ pub struct Scene {
     /// near pairs: (a pad, the pad it is joined to), as indices into `pads`: the two are joined by a
     /// track on their own layer, with no via between (`route::net`)
     pub near: Vec<(usize, usize)>,
+    /// copper the board came with that is not fixed: (net, its tracks, its vias). It is its net's job's
+    /// own from the start, laid, and gives way like any routed copper (`route::warm`). Not in `copper`.
+    /// Each is a net's (its net job's), or with a pad a plane net's copper from that pad down to its
+    /// plane (the pad's drop's).
+    pub warm: Vec<(u16, Option<usize>, Vec<OldTrack>, Vec<OldVia>)>,
+    /// The nets a warm start is for: each is laid first, as on a board with nothing of the other nets
+    /// routed, and what stands where it runs is lifted and routed again round it (`route::warm`).
+    pub seeded: Vec<u16>,
+    /// Pads whose own job's standing copper (`warm`) is lifted before the first round: laid again.
+    pub again: Vec<usize>,
+    /// Standing copper (`warm`) of a net that is one tree of tracks gives way only where a net is laid
+    /// through it, and what is left standing is joined again by the net's own job (`route::tear`). Such
+    /// a net's copper need not join its pads as it is given: what it does not join, the job does.
+    pub tear: bool,
+    /// Pads a move set down on the rim of copper of their own net: a via's edge, or a track's, lies on
+    /// the pad and no track's middle line or via's middle comes onto it. KiCad reads the two as joined;
+    /// here the overlap is no joint (`route::old`), and the pad's job lays its way from the pad's middle.
+    pub rim: Vec<usize>,
 }
 
 /// A pour drawn the house way (`Scene::draw_pour`): what it keeps from other nets, its least width,
@@ -396,7 +414,8 @@ impl Scene {
         let f = &self.rules.floors;
         // (the floors of track, via, drill and annular ring are used: a stub, the small via)
         say([f.clearance, f.hole_to_hole, f.edge].iter().filter(|v| v.is_some()).count(), "fab floors (of clearance, hole to hole and edge)");
-        say(self.stackup.len(), "stackup layers (thickness, dielectric)");
+        // (the stackup's thicknesses are used: what a bypass pair's track and the vias through the board
+        // come to in nH, `route::stack_of`, `route::bypass`)
         say(self.nets.iter().filter(|n| n.impedance.is_some()).count() + self.classes.iter().filter(|c| c.impedance.is_some()).count() + self.pairs.iter().filter(|p| p.impedance.is_some()).count(), "impedance targets");
         say(self.pairs.iter().filter(|p| p.max_skew.is_some() || p.max_uncoupled.is_some()).count(), "limits of a pair (its skew, its length apart)");
         say(self.matches.len(), "match groups");

@@ -75,6 +75,7 @@ A net is named by its `name`; `""` is no net. An optional key left out takes the
 - `layers` (optional): the whole stackup, top to bottom, copper and what lies between. `type` is `copper`,
   `core`, `prepreg` or `mask`; `thickness` in mm; `epsilon_r`, `loss_tangent`, `material` optional. Its
   copper entries are `copper`, in order.
+  A stated bypass pair's track is priced from it (`src/estimate.rs`, `route::bypass`).
 
 ### `rules`
 
@@ -89,7 +90,8 @@ A net is named by its `name`; `""` is no net. An optional key left out takes the
 - `hole_to_hole` (optional): hole edge to hole edge.
 - `min_spokes` (optional): the fewest spokes a pour's thermal relief may be left with (default 2).
 - `floors` (optional, each key optional): what the fab can make. Nothing is drawn or narrowed below a
-  floor, whatever a class or a flag says.
+  floor, whatever a class or a flag says. A hole in a net's own copper narrower than the floor of
+  clearance is none where `astar move` and `astar free` say what loops a net has (`io/loops.rs`).
 - `layers` (optional): rules that hold on one layer only. A value here replaces the class's on that layer,
   larger or smaller (KiCad's custom rules outrank its classes; only a floor pins them up).
 

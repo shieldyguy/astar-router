@@ -1,6 +1,7 @@
 //! The router: builds the field from the scene, routes every net, lifts and re-routes what is in the way.
 
 pub(crate) mod access;
+mod bypass;
 mod cfg;
 mod copper;
 mod drive;
@@ -9,7 +10,8 @@ mod ends;
 pub(crate) mod exact;
 pub(crate) mod fill;
 pub mod guide;
-mod job;
+pub(crate) mod job;
+mod warm;
 mod lay;
 mod mend;
 mod negotiate;
@@ -19,6 +21,7 @@ mod probe;
 mod redraw;
 pub(crate) mod solve;
 pub mod stub;
+pub(crate) mod tear;
 mod wall;
 
 pub use access::Access;
@@ -31,6 +34,7 @@ pub use net::NET;
 pub use exact::{StaticIndex, StaticObj};
 pub(crate) use solve::Ask;
 
+use crate::estimate::Stackup;
 use crate::field::{Dist, Field, Kind, TICK};
 use crate::geom::Shape;
 use crate::passes::Clock;
@@ -61,6 +65,23 @@ pub(crate) struct ViaKind {
     pub small: bool,
 }
 
+/// A stated bypass pair as its track was measured (`bypass`): the gap between the two pads on their
+/// layer, how long a track may be before the other way is the shorter (`reach`, and `other` says that
+/// way), and the track as its job laid it (`bypass::lay_pair`, before its corners are rounded and its
+/// ends drawn again): its length between the two pads' copper in mm, as the reach is measured
+/// (`bypass::off_pads`), and that length's inductance in nH.
+pub struct PairFig {
+    pub gap: f64,
+    pub reach: f64,
+    pub other: String,
+    pub mm: Option<f64>,
+    pub nh: Option<f64>,
+    /// the nearer capacitor's pad it is joined to, where it is not joined to the pin itself (`bypass::chain`)
+    pub to: Option<usize>,
+    /// the other way goes into a pour of the net under both pads; without one it is two vias and a track
+    pub pour: bool,
+}
+
 pub struct Router {
     pub sc: Scene,
     pub f: Field,
@@ -72,6 +93,16 @@ pub struct Router {
     pub(crate) wear: Vec<u8>,
     /// how dear a clash is now, as a multiple of its first price
     pub(crate) pressure: f64,
+    /// the first round of a route begun from standing copper (`warm`): a pair laid now takes its line
+    /// as the first thing on the board, as it is in a route from nothing, and what stands in it gives way
+    pub(crate) pair_first: bool,
+    /// The jobs whose copper the path last noted ran through (`note_clashes_as`).
+    pub(crate) hit_jobs: Vec<usize>,
+    /// While a job of a net with legs is routed or drawn: where the copper of the net's other jobs lies,
+    /// at the nodes it lies off (`Router::kin`, `Router::copper_at`).
+    pub(crate) kin_at: HashMap<Node, (f64, f64)>,
+    /// the rounds are running (`negotiate::run`): not the first laying, the strict pass or the mending
+    pub(crate) in_rounds: bool,
     /// the last pass: no clash may be made
     pub(crate) strict: bool,
     /// per net: every via it has, as nodes (x, y)
@@ -87,6 +118,8 @@ pub struct Router {
     pub(crate) via_r_s: f64,
     pub(crate) t_via_s: Dist,
     pub(crate) via_ok_s: Vec<u64>,
+    /// the nodes where a net lays only its own via (`Ask::full`): (net, x, y)
+    pub(crate) full_at: std::collections::HashSet<(u16, usize, usize)>,
     pub(crate) plane_sites_s: HashMap<u16, Vec<u64>>,
     /// per net with a plane that a zone of the board draws: the sites of its via that stand inside that
     /// zone. A drop outside it would reach the plane's layer and no copper.
@@ -120,6 +153,28 @@ pub struct Router {
     pub bypass_ok: Vec<usize>,
     /// and of those that are not, why
     pub bypass_why: HashMap<usize, String>,
+    /// what each of those pairs' capacitors was last joined to: its pin, or the nearer capacitor of the
+    /// same pin (`bypass::chain`)
+    pub(crate) bypass_to: HashMap<usize, Vec<usize>>,
+    /// what each of those pairs' tracks was measured against, by the capacitor's pad (`PairFig`)
+    pub bypass_fig: HashMap<usize, PairFig>,
+    /// the stated pairs that have a job of their own (`bypass::PAIR`), by their place in `Old::near`: the
+    /// job, and once its track is laid the pad it came to and the path
+    pub(crate) bypass_job: std::collections::BTreeMap<usize, (usize, Option<(usize, Vec<Node>)>)>,
+    /// The near pairs' tracks laid before any net was joined (`net::near_first`), by pair (`Old::near`):
+    /// the job, the pad it goes to, the layer, the track, and whether it ends on that pad. Taken by the
+    /// job's own turn; gone when the job is lifted.
+    pub(crate) near_early: HashMap<usize, (usize, usize, usize, Vec<Node>, bool)>,
+    /// the stated pairs (the pad, the mate it is stated to stand by) that are laid no track because
+    /// copper that stands joins them to their mates already (`bypass::joined`), and that have a way
+    /// for one now that a route would keep (a bypass pair's no longer, laid, than its reach): looked
+    /// for only where the caller says copper changed (`Cfg::pairs_at`). By the pair: a pad may stand
+    /// in two
+    pub room: Vec<(usize, usize)>,
+    /// the near pairs a way was looked for for and none laid (`net::lay_near`): the pad, the mate it
+    /// would go to, and why (`near_fault`). By the pair, as `room` is. (A bypass pair's reason is in
+    /// `bypass_why`.)
+    pub near_not: Vec<(usize, usize, String)>,
     /// how many of them take a pin into the pad it points at
     pub faced: usize,
     /// the guides: a net taken from one pad to another through checkpoints (`guide`)
@@ -157,10 +212,24 @@ pub struct Router {
     pub(crate) keeps: HashMap<u16, crate::search::Keep>,
     pub(crate) tried: Vec<u16>,
     pub(crate) shun: Vec<u16>,
+    /// while a way is looked for again round a locked track (`solve`): how far that track is at every
+    /// cell, and the cells written; empty otherwise
+    pub(crate) shut: Vec<crate::field::Dist>,
+    pub(crate) shut_cells: Vec<u32>,
+    pub(crate) shut_on: bool,
     /// the rounds and the mending are over: the nets have their ways, and what is drawn now is drawn for good
     pub(crate) settled: bool,
+    /// the stackup as the estimate reads it (`stack_of`)
+    pub(crate) stack: Stackup,
     /// the last connection asked and not found (`solve`): the board itself leaves it no way
     pub(crate) no_way: bool,
+    /// the search under way may lay a stub in a pin's front (`solve`)
+    pub(crate) front_neck: bool,
+    /// while a bypass pair's track is looked for: how long it may be and from where (`search::Query::reach`)
+    pub(crate) reach: Option<((i32, i32, i32, i32), u64)>,
+    /// while a found path is pulled tight (`finish::tight`): the fronts that path stands in. The redrawn
+    /// path stands in no other
+    pub(crate) front_path: std::cell::RefCell<Option<Vec<u32>>>,
     /// per net: the nodes of its stub pockets, sorted (`stub`); empty for a net that is never narrowed
     pub(crate) stubs: Vec<Vec<u32>>,
     /// where nets left open cannot pass at their width (`stub::Pinch`), for the report
@@ -268,6 +337,49 @@ pub fn like(pattern: &str, name: &str) -> bool {
         }
     }
     p[i..].iter().all(|&c| c == '*')
+}
+
+/// The neck: where a track at its net's width `width` would lie on a pad of its net narrower than it,
+/// it is no wider than that pad. A point nearer such a pad's copper than this is in the neck: half the
+/// width, where the full-width track's copper is clear of the pad. What `Router::commit` draws by and
+/// `check` holds a narrow track to.
+pub fn neck(width: f64) -> f64 {
+    width / 2.0
+}
+
+/// How far from such a pad's copper the narrow track may reach: it ends on the first node of the grid
+/// past the neck, a diagonal step further at most.
+pub fn neck_end(width: f64, pitch: f64) -> f64 {
+    neck(width) + pitch * std::f64::consts::SQRT_2
+}
+
+/// The scene's stackup as the estimate reads it (`estimate`): each copper layer's thickness and what
+/// lies between each two. A scene that carries no stackup of its own layers is taken as the plain
+/// board of that many layers (`Stackup::plain`).
+pub(crate) fn stack_of(sc: &Scene) -> Stackup {
+    use crate::scene::StackKind;
+    let mut copper = Vec::new();
+    let mut dielectric: Vec<f64> = Vec::new();
+    for l in &sc.stackup {
+        match l.kind {
+            StackKind::Copper => {
+                copper.push(l.thickness);
+                dielectric.push(0.0);
+            }
+            StackKind::Core | StackKind::Prepreg => {
+                if let Some(d) = dielectric.last_mut() {
+                    *d += l.thickness;
+                }
+            }
+            StackKind::Mask => {}
+        }
+    }
+    dielectric.pop();
+    let plain = Stackup::plain(sc.layers.len());
+    if copper.len() < 2 || copper.len() != sc.layers.len() || copper.iter().chain(dielectric.iter()).any(|&t| !(t > 0.0)) {
+        return plain;
+    }
+    Stackup { copper, dielectric, ..plain }
 }
 
 /// What the settings ask of the nets: which are routed (`--nets`, `--except`, within what the scene asks
@@ -465,7 +577,7 @@ impl Router {
         let i = y * self.f.w + x;
         let bit = |m: &[u64]| m.get(i >> 6).map_or(false, |w| w & (1 << (i & 63)) != 0);
         let k = self.kind(net);
-        let sm = self.t_via_s != 0 && k.small && self.t_via_of(net) == k.t && bit(&self.via_ok_s);
+        let sm = self.t_via_s != 0 && k.small && self.t_via_of(net) == k.t && bit(&self.via_ok_s) && !self.full_at.contains(&(net, x, y));
         if !sm {
             return false;
         }
@@ -504,6 +616,7 @@ impl Router {
 
     /// The field, the exact index and the pads' access nodes of a board; no fence, no job, no copper yet.
     pub fn new(sc: Scene, cfg: Cfg) -> Result<Router, String> {
+        let est = stack_of(&sc);
         check(&sc, &cfg)?;
         let t0 = Instant::now();
         let mut sc = sc;
@@ -739,6 +852,10 @@ impl Router {
             jobs: Vec::new(),
             wear: Vec::new(),
             pressure: 1.0,
+            pair_first: false,
+            hit_jobs: Vec::new(),
+            kin_at: HashMap::new(),
+            in_rounds: false,
             strict: false,
             net_vias: vec![Vec::new(); nn],
             net_tht: vec![Vec::new(); nn],
@@ -748,6 +865,7 @@ impl Router {
             via_r_s,
             t_via_s,
             via_ok_s: Vec::new(),
+            full_at: Default::default(),
             plane_sites_s: HashMap::new(),
             plane_sites: HashMap::new(),
             plane_areas: HashMap::new(),
@@ -764,6 +882,12 @@ impl Router {
             ties: Vec::new(),
             bypass_ok: Vec::new(),
             bypass_why: HashMap::new(),
+            bypass_fig: HashMap::new(),
+            bypass_to: HashMap::new(),
+            bypass_job: std::collections::BTreeMap::new(),
+            near_early: HashMap::new(),
+            room: Vec::new(),
+            near_not: Vec::new(),
             faced: 0,
             guided: Vec::new(),
             tie_pads: Vec::new(),
@@ -783,8 +907,15 @@ impl Router {
             keeps: HashMap::new(),
             tried: Vec::new(),
             shun: Vec::new(),
+            shut: Vec::new(),
+            shut_cells: Vec::new(),
+            shut_on: false,
             settled: false,
+            stack: est,
             no_way: false,
+            front_neck: false,
+            reach: None,
+            front_path: std::cell::RefCell::new(None),
             stubs: Vec::new(),
             pinches: Vec::new(),
             stats: Stats { build_s: 0.0, route_s: 0.0, routings: 0, rips: 0, rounds: 0, fences: 0, corners: 0, rounded: 0, search_s: 0.0, lay_s: 0.0, lift_s: 0.0 },

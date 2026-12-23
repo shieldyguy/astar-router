@@ -16,6 +16,8 @@ pub struct Read {
     pub notes: Vec<String>,
     /// what the board asks that was not read and KiCad may hold the routed board to (`exit::UNSURE`)
     pub doubts: Vec<String>,
+    /// each part's courtyards as KiCad reads them (`Feet::yards`)
+    pub yards: Vec<(String, bool, Vec<Vec<(f64, f64)>>)>,
 }
 
 /// Does a net's name say ground? (`GND`, `/power/GND`, `GNDA`, `AGND`, `VSS`)
@@ -402,7 +404,7 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
         ("pairs", J::Arr(pairs)),
         ("groups", J::Arr(rest.groups)),
     ]);
-    Ok(Read { scene, board: b, notes, doubts })
+    Ok(Read { scene, board: b, notes, doubts, yards: feet.yards })
 }
 
 #[cfg(test)]

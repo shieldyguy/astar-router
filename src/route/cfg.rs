@@ -91,6 +91,18 @@ pub struct Cfg {
     /// a board that stays open is routed the once, not again with the style rules eased (`drive::board`):
     /// for a caller that has its own next move for an open net (`io::free` lifts more)
     pub once: bool,
+    /// where a way is looked for for a stated pair's own track that the board came without (its pads
+    /// are joined as their net is): everywhere (`None`: a route of a board), or only where the bounds of
+    /// the pair's pads, taken together, reach into one of these boxes (x0, y0, x1, y1), the places
+    /// where copper changed: a pair gains room only where a neighbour's copper moved off its lane.
+    /// A pair whose pads copper that stands joins already (`Router::joined`) is laid no track by any
+    /// route; with boxes given it is looked at there, and one with a way now that a route would keep is
+    /// noted (`Router::room`).
+    /// `io::free` gives them: to a read of a board (its read-back, which asks whether the board is
+    /// whole) the bounds of the copper that differs from the board as it came, and none for that board
+    /// itself; to a move's route the moved pads, where they stood and where they stand, and each piece
+    /// of copper lifted before the first round.
+    pub pairs_at: Option<Vec<(f64, f64, f64, f64)>>,
     /// the largest grid the router will build: nodes times layers (12 bytes each, and as much again for the search)
     pub max_cells: usize,
     pub verbose: bool,
@@ -138,6 +150,7 @@ impl Default for Cfg {
             radius_mm: 1.0,
             skip: Vec::new(),
             once: false,
+            pairs_at: None,
             max_cells: 120_000_000,
             verbose: false,
         }

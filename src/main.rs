@@ -39,6 +39,30 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                                                where that leaves no way) and laid again from what moved to the
                                                                cut. Nothing else changes. No way, or what moved stands too near
                                                                what stays: the lines say what, and OUT is not written: exit 1
+       astar move IN.kicad_pcb -o OUT.kicad_pcb --part REF[,REF ...] (--to X,Y[,ROT] | [--by DX,DY] [--turn DEG] [--about X,Y])
+             [--reach MM] [--laid-first] [--again NET|REF.NUM[,...]] [--plan PLAN.json] [astar route's flags]
+       astar move IN.kicad_pcb -o OUT.kicad_pcb --again NET|REF.NUM[,...] [astar route's flags]
+                                                               parts moved on a routed board, several as one: the first to X,Y at
+                                                               ROT with the others keeping their places against it, or all slid by
+                                                               DX,DY and turned DEG about X,Y (the middle of their places). What
+                                                               comes up is the least that closes. First only the copper at the
+                                                               moved pads: of a pad's own net the track that stood on the pad and
+                                                               the track it now stands on or touches, of any other net what the
+                                                               pad now stands on or nearer than the clearance. Each net cut is
+                                                               joined again where it was cut, a moved pad from its middle, and a net
+                                                               that stands gives way only along the stretch a net is laid through.
+                                                               The stated pairs' tracks are laid first, and a net joined round them.
+                                                               Where that leaves a pad open, the nets the move unsettles come up
+                                                               whole, and the move says so. --reach MM cuts a circle of that
+                                                               radius about each moved pad, where it was and where it is, in place
+                                                               of the pad's own shape. The rest of the board is not touched. A pad
+                                                               left open or standing too near: OUT is not written,
+                                                               exit 1. Said, and OUT written all the same: a net with more loops
+                                                               than it came with, track laid on track of its own net, a via with
+                                                               no track and no pad of its net on it, a moved part's courtyard
+                                                               further into another's than it came (as KiCad's check reads them),
+                                                               a stated pair of a moved pad joined through more vias than it came
+                                                               with, or with another net's copper between its two pads
        astar free IN.kicad_pcb -o OUT.kicad_pcb [--pin REF.NUM[,...]] [--move REF --by DX,DY] [--reach MM] [astar route's flags]
                                                                the pads the route leaves shut in, freed: the copper within 2 mm of
                                                                each (then 3) lifted, whichever net's, and that patch routed
@@ -80,8 +104,12 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       PIN gets no via of its own and nothing else of its net starts or ends on PIN or the run
          --near PAD=TO: PAD is joined to the copper TO stands in (TO, and the pads a track or a tie joins to
                       it on that layer) by a track on their own layer with no via: a bypass capacitor at
-                      its pin. It goes to the pad of that copper whose edge is nearest its own. Where the
-                      board joins the two so already, nothing is laid
+                      its pin. It goes to the pad of that copper whose edge is nearest its own, and where
+                      it runs through a pad of its net it is laid as the tracks that end in that pad. Where copper
+                      that stands joins the two already (the board's own, each pad's own way down to the
+                      net's pour, the tracks of the net's pairs laid before it), no track is laid: a net's
+                      copper is a tree. astar move looks at such a pair where copper changed and names
+                      one that has room now (a gain to be had)
          --bypass CAP=PIN: a near pair, CAP to PIN, that is the pin's way to the rest of its net: the track
                       from the pin to its capacitor is laid as --near lays it, and the net goes on from the
                       capacitor's pad, so the via to the net's pour stands at the capacitor and the pin is
@@ -130,6 +158,11 @@ fn main() {
         Some("free") => {
             args.remove(0);
             let (ask, rest) = free_flags(&args);
+            route_command(&rest, false, Cfg::default(), Some(ask))
+        }
+        Some("move") => {
+            args.remove(0);
+            let (ask, rest) = move_flags(&args);
             route_command(&rest, false, Cfg::default(), Some(ask))
         }
         Some("scoot") => std::process::exit(astar::io::cli::scoot_command(&args[1..])),
@@ -245,6 +278,76 @@ fn free_flags(args: &[String]) -> (astar::io::free::Ask, Vec<String>) {
     if ask.moved.as_ref().is_some_and(|(name, by)| name.is_empty() || *by == (0.0, 0.0)) {
         refuse(HOW);
     }
+    (ask, rest)
+}
+
+/// `astar move`: its own flags; what is left is `astar route`'s.
+fn move_flags(args: &[String]) -> (astar::io::free::Ask, Vec<String>) {
+    const HOW: &str = "astar move takes --part REF[,REF ...] and --to X,Y[,ROT] (the first part there, at that angle; the others keep their places against it) or --by DX,DY and --turn DEG [--about X,Y] (slid, and turned about that point or the middle of the parts), --reach MM (a circle of that radius about each moved pad, where it was and where it is, cut in place of the pad's own shape), and --laid-first (the nets the move is for laid first through standing copper, kept only where the board is no worse), and --again NET|REF.NUM[,...] (connections laid again with the rest standing: a net whole, one half of a differential pair with its mate, or one pad's own copper; with no --part nothing moves); mm and degrees as the board file has them";
+    let nums = |v: Option<&String>| -> Vec<f64> { v.map_or(Vec::new(), |s| s.split(',').map(|t| t.parse::<f64>().unwrap_or(f64::NAN)).collect()) };
+    let mut ask = astar::io::free::Ask::default();
+    let mut rest: Vec<String> = Vec::new();
+    let (mut parts, mut to, mut by, mut turn, mut about): (Vec<String>, Option<((f64, f64), Option<f64>)>, Option<(f64, f64)>, f64, Option<(f64, f64)>) = (Vec::new(), None, None, 0.0, None);
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--part" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) if !v.starts_with("--") => parts.extend(v.split(',').filter(|s| !s.is_empty()).map(str::to_string)),
+                    _ => refuse(HOW),
+                }
+            }
+            "--to" => {
+                i += 1;
+                match nums(args.get(i))[..] {
+                    [x, y] if x.is_finite() && y.is_finite() => to = Some(((x, y), None)),
+                    [x, y, r] if x.is_finite() && y.is_finite() && r.is_finite() => to = Some(((x, y), Some(r))),
+                    _ => refuse(HOW),
+                }
+            }
+            a @ ("--by" | "--about") => {
+                i += 1;
+                match nums(args.get(i))[..] {
+                    [x, y] if x.is_finite() && y.is_finite() => *(if a == "--by" { &mut by } else { &mut about }) = Some((x, y)),
+                    _ => refuse(HOW),
+                }
+            }
+            a @ ("--turn" | "--reach") => {
+                i += 1;
+                match args.get(i).and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite()) {
+                    Some(v) if a == "--turn" => turn = v,
+                    Some(v) if v > 0.0 => ask.reach = Some(v),
+                    _ => refuse(HOW),
+                }
+            }
+            "--laid-first" => ask.laid_first = true,
+            "--again" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) if !v.starts_with("--") => ask.again.extend(v.split(',').filter(|s| !s.is_empty()).map(str::to_string)),
+                    _ => refuse(HOW),
+                }
+            }
+            _ => rest.push(args[i].clone()),
+        }
+        i += 1;
+    }
+    let how = match (to, by) {
+        // (nothing moved: what is named is laid again on the board as it lies)
+        (None, None) if parts.is_empty() && !ask.again.is_empty() && turn == 0.0 => astar::io::scoot::Shift::By { by: (0.0, 0.0), turn: 0.0, about: None },
+        (Some((at, rot)), None) if turn == 0.0 && about.is_none() => astar::io::scoot::Shift::To { at, rot },
+        (None, by) if by.is_some() || turn != 0.0 => astar::io::scoot::Shift::By { by: by.unwrap_or((0.0, 0.0)), turn, about },
+        _ => refuse(HOW),
+    };
+    if parts.is_empty() && ask.again.is_empty() {
+        refuse(HOW);
+    }
+    // (a place with no part to go there: nothing would move, and the place would be dropped unsaid)
+    if parts.is_empty() && (to.is_some() || by.is_some() || turn != 0.0 || about.is_some()) {
+        refuse("astar move: --to, --by, --turn and --about say where the parts named by --part go, and no part is named");
+    }
+    ask.shift = Some((parts, how));
     (ask, rest)
 }
 

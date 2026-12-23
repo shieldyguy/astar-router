@@ -90,3 +90,25 @@ fn a_bypass_pair_takes_its_pin_to_the_pour_from_the_capacitor() {
     assert!(said.iter().any(|l| l.starts_with("astar: bypass: 0 of 1 stated pairs")), "{:?}", said);
     assert!(said.iter().any(|l| l.starts_with("astar: bypass: TP1.1=U1.6 (AUX) has no track of its own") && l.ends_with("opposite sides of the board")), "{:?}", said);
 }
+
+#[test]
+fn a_bypass_pair_is_priced_on_six_layers_that_give_no_stackup() {
+    // the same board with two more inner layers and no thicknesses: the estimate takes the plain board
+    // of six layers (`Stackup::plain`), every layer at its own depth, and the pair's track is laid
+    let text = std::fs::read_to_string(format!("{}/tests/scenes/every_field.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let four = r#""copper": ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]"#;
+    assert!(text.contains(four));
+    let text = text.replace(four, r#""copper": ["F.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "B.Cu"]"#);
+    // (and no thicknesses: the stack's own list of layers goes)
+    let (a, b) = (text.find(r#", "layers": [{"name": "F.Mask""#).unwrap(), text.find(r#""name": "B.Mask""#).unwrap());
+    let b = b + text[b..].find("}]").unwrap() + 2;
+    let text = format!("{}{}", &text[..a], &text[b..]);
+    let sc = Scene::from_json(&astar::json::parse(&text).unwrap()).unwrap();
+    assert_eq!((sc.layers.len(), sc.stackup.len()), (6, 0));
+    let mut sc = sc;
+    let vcc = sc.nets.iter().position(|n| n.name == "VCC").unwrap();
+    sc.draw_pour(vcc, 2);
+    let pair = vec![("C1.1".to_string(), "U1.1".to_string())];
+    let r = whole(sc, &Cfg { near: pair.clone(), bypass: pair, ..Cfg::default() });
+    assert!(r.lines(false).iter().any(|l| l.starts_with("astar: bypass: 1 of 1 stated pairs")), "{:?}", r.lines(false));
+}

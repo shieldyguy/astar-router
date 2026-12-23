@@ -67,7 +67,8 @@ fn scene_2_loads_with_every_field() {
     assert!(sc.parts.iter().any(|p| p.fixed) && sc.matches[1].by_time && sc.matches[1].target == Some(25.0));
     assert_eq!(sc.groups[0].parts, [0, 3, 4]);
     assert!(sc.nets.iter().skip(1).all(|n| n.in_scope) && sc.parts.iter().all(|p| p.in_scope));
-    assert_eq!(sc.carried_unused().len(), 7);
+    // (the stackup is used: a bypass pair's track against the vias through the board, `route::bypass`)
+    assert_eq!(sc.carried_unused().len(), 6);
 }
 
 #[test]

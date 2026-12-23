@@ -22,9 +22,12 @@ struct Kept {
     loose: Vec<(f64, f64)>,
     pour_pads: Vec<u32>,
     pour_ends: Vec<(u32, u32)>,
+    pour_leans: Vec<u32>,
     walled: Vec<usize>,
     walled_loose: usize,
     trunk: Option<super::duo::Trunk>,
+    stood: bool,
+    rest: Option<super::tear::Rest>,
 }
 
 /// The board's copper as it stands: every job's, and what the router keeps about it.
@@ -55,9 +58,12 @@ impl Router {
                 loose: j.loose.clone(),
                 pour_pads: j.pour_pads.clone(),
                 pour_ends: j.pour_ends.clone(),
+                pour_leans: j.pour_leans.clone(),
                 walled: j.walled.clone(),
                 walled_loose: j.walled_loose,
                 trunk: j.trunk.clone(),
+                stood: j.stood,
+                rest: j.rest.clone(),
             })
             .collect();
         Board { jobs, deps: self.deps.clone(), net_vias: self.net_vias.clone(), via_owner: self.via_owner.clone() }
@@ -68,6 +74,7 @@ impl Router {
         for &k in touched {
             let objs = std::mem::take(&mut self.jobs[k].objs);
             self.f.remove_objs(&objs);
+            self.drop_rest(k);
         }
         self.pairs.retain(|p| !touched.contains(&p.0) && !touched.contains(&p.1));
         for &k in touched {
@@ -88,10 +95,17 @@ impl Router {
             job.loose = s.loose.clone();
             job.pour_pads = s.pour_pads.clone();
             job.pour_ends = s.pour_ends.clone();
+            job.pour_leans = s.pour_leans.clone();
             job.walled = s.walled.clone();
             job.walled_loose = s.walled_loose;
             job.trunk = s.trunk.clone();
             job.clash_cells.clear();
+            // (copper that stood as the board came stands so again, whole or what was left of it)
+            job.stood = s.stood;
+            if let Some(r) = &s.rest {
+                self.jobs[k].rest = Some(r.clone());
+                self.stand_rest(k);
+            }
         }
         self.deps = was.deps;
         self.net_vias = was.net_vias;
