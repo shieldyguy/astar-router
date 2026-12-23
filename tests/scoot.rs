@@ -1793,3 +1793,20 @@ fn a_part_that_came_too_near_another_moves_where_it_comes_no_nearer() {
     assert!(!Path::new(&out).exists());
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A gap is short where the board's own check finds it short: the route lays to within less of a
+/// clearance than the check lets pass, and what moved is not kept back for that. A track of x passes
+/// P1.1 at its clearance less 0.4 um, and less 1 um.
+#[test]
+fn what_stands_too_near_is_measured_as_the_check_measures_it() {
+    for (short, said) in [(0.0004, false), (0.001, true)] {
+        let y = 5.4 + short;
+        let parts = [("P1", 5.0, 6.0, "a"), ("X1", 2.0, y, "x"), ("X2", 8.0, y, "x")];
+        let ways: [(&str, &[(f64, f64)]); 1] = [("x", &[(2.0, y), (8.0, y)])];
+        let (dir, board) = pads_drawn(&format!("eps-{}", said), &parts, &ways);
+        let lines = astar::io::scoot::pads_stand(&scene(&board), "P1");
+        let want = if said { vec!["P1.1 stands within 0.2 mm of a track of x at 5.00,5.40@F.Cu".to_string()] } else { Vec::new() };
+        assert_eq!(lines, want, "short by {} mm", short);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

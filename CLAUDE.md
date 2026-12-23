@@ -287,7 +287,9 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   which, OUT is not written, exit 1. Each is held to the board as it came: a pad that was open as
   the board came and is open still is named (`PAD at X,Y was open as the board came and is open
   still`, and counted in the last line) and keeps no move back, and a pad no nearer another net's
-  copper or pads than it stood as the board came is not said. What astar's own check finds in the copper a move laid is said
+  copper or pads than it stood as the board came is not said. A gap is short where astar's own check
+  finds it short: the route lays to within less of a clearance than the check lets pass. What astar's
+  own check finds in the copper a move laid is said
   beside the pads left open, counted by kind (`0 pad(s) open, and its own check finds 1 clearance`),
   in the move's last line and in the line of a level that does not close. A level that does not
   close, and is not the last the move tries, says its line and the move goes on to the next; the

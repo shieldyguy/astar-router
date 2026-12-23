@@ -1920,12 +1920,13 @@ pub struct Near {
 }
 
 /// Where a part stands too near what is not its own: its pads against the other nets' copper and the
-/// other parts' pads, one a place.
+/// other parts' pads, one a place. A gap is short where the board's own check finds it short
+/// (`check::EPS`): the route lays to within less of a clearance than that.
 pub fn stands_near(sc: &Scene, part: &str) -> Vec<Near> {
     let mut out = Vec::new();
     let nl = sc.layers.len();
     let mask = |p: &crate::scene::Pad| if p.tht { (1u32 << nl) - 1 } else if p.back { 1 << (nl - 1) } else { 1 };
-    let short = |gap: f64, clr: f64| gap < clr - 1e-4;
+    let short = |gap: f64, clr: f64| gap < clr - crate::check::EPS;
     for (pi, p) in sc.pads.iter().enumerate().filter(|(_, p)| p.ref_ == part) {
         let clr = sc.rules.clearance.max(p.clearance).max(sc.nets[p.net as usize].clearance);
         let name = format!("{}.{}", p.ref_, p.num);
