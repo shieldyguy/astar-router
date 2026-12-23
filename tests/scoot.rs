@@ -1885,6 +1885,24 @@ fn a_lift_reaches_a_track_by_its_copper() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A lift reaches an arc by its copper too, and lifts it whole: an arc 0.6 mm wide whose middle line
+/// passes 0.7 mm from a place comes up in a reach of 0.65 mm; 1 mm off, it stays.
+#[test]
+fn a_lift_reaches_an_arc_by_its_copper() {
+    let parts = [("W1", 2.0, 5.0, "w"), ("W2", 18.0, 5.0, "w")];
+    let (dir, board) = pads_drawn("arc-by-copper", &parts, &[]);
+    let text = std::fs::read_to_string(&board).unwrap();
+    let arc = "\t(arc\n\t\t(start 2 5)\n\t\t(mid 10 6)\n\t\t(end 18 5)\n\t\t(width 0.6)\n\t\t(layer \"F.Cu\")\n\t\t(net \"w\")\n\t\t(uuid \"00000000-0000-4000-8000-000000003100\")\n\t)\n";
+    std::fs::write(&board, format!("{}{})\n", &text[..text.len() - 2], arc)).unwrap();
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    for (y, lifted) in [(6.7, 1), (7.0, 0)] {
+        let l = astar::io::scoot::lift_at(&rd, &sc, &[((10.0, y), 0.65, u32::MAX, None, None)], &[]).unwrap();
+        assert_eq!((l.tracks, l.vias), (lifted, 0), "the place 10,{}", y);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A part of two pads 1.5 mm apart, each 0.6 mm square, at its place and angle on one side of the
 /// board, a net each (`n`: where its ids begin). KiCad writes a footprint's children with the
 /// footprint's angle in theirs, and a part on the back as one on the front but for its layers.
