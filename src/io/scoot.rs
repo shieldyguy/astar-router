@@ -1504,8 +1504,11 @@ pub fn lift_window_sparing(rd: &Read, sc: &Scene, windows: &[(Pt, f64)], spare: 
 
 /// A place a lift reaches round, the layers it reaches on (a bit a layer, the top the first: a track
 /// on another layer stays, and a via whose span holds none of them), and a net whose copper it leaves
-/// there (a pad's own). With a shape (a pad as it stood) the reach is from that shape in place of the
-/// point, and only track comes up: what stood on the pad, by its middle line. A via there stays.
+/// there (a pad's own). The reach is to copper: a via comes up where its own copper is within it, and
+/// a piece of track where its edge is, its middle line within the reach and half its own width; what
+/// is left of the piece has no copper nearer. With a shape (a pad as it stood) the reach is from that
+/// shape in place of the point, and only track comes up: what stood on the pad, by its middle line.
+/// A via there stays.
 pub type Window = (Pt, f64, u32, Option<String>, Option<Shape>);
 
 /// Where along a-b (0 to 1) the line is no further than `r` from a shape: looked for by steps much
@@ -1552,6 +1555,52 @@ pub fn pad_mask(sc: &Scene, p: usize) -> u32 {
     } else {
         1
     }
+}
+
+/// How far past its half diagonal (`corner`) a lift round pad `p`, set down at `at`, must reach so that
+/// no other net's track or via it stands too near stays: the most that any such copper within its own
+/// ask of the pad asks of it, by the measure `stands_near` takes (the check's: the rule between the two
+/// nets on the layers they share, and the pad's own clearance), and never less than the board's
+/// clearance, the reach the lift had before.
+pub fn asks_round(sc: &Scene, p: usize, at: (f64, f64), corner: f64) -> f64 {
+    let rules = crate::check::rules::Rules::new(sc);
+    let pad = &sc.pads[p];
+    let pm = pad_mask(sc, p);
+    let need = |net: u16, common: u32| rules.between(pad.net, net, common).max(pad.clearance);
+    let to_seg = |a: (f64, f64), b: (f64, f64)| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len2 = dx * dx + dy * dy;
+        let u = if len2 < 1e-18 { 0.0 } else { (((at.0 - a.0) * dx + (at.1 - a.1) * dy) / len2).clamp(0.0, 1.0) };
+        hypot(a.0 + u * dx - at.0, a.1 + u * dy - at.1)
+    };
+    let mut most = sc.rules.clearance;
+    for t in sc.copper.tracks.iter().filter(|t| (t.net != pad.net || pad.net == 0) && pm >> t.layer & 1 == 1) {
+        let n = need(t.net, 1 << t.layer);
+        if n <= most {
+            continue;
+        }
+        let near = t.path.iter().any(|piece| {
+            let pts = match piece {
+                PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
+                PathPiece::Arc(v) => crate::geom::arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.005),
+            };
+            pts.windows(2).any(|w| to_seg(w[0], w[1]) - t.width / 2.0 < corner + n)
+        });
+        if near {
+            most = n;
+        }
+    }
+    for v in sc.copper.vias.iter().filter(|v| v.net != pad.net || pad.net == 0) {
+        let common = pm & v.span.map_or(u32::MAX, |(a, z)| (a.min(z)..=a.max(z)).fold(0u32, |m, l| m | (1 << l)));
+        if common == 0 {
+            continue;
+        }
+        let n = need(v.net, common);
+        if n > most && hypot(v.x - at.0, v.y - at.1) - v.size / 2.0 < corner + n {
+            most = n;
+        }
+    }
+    most
 }
 
 /// As `lift_window_sparing`, each place reaching only on its own layers: what a pad on one side of
@@ -1604,7 +1653,7 @@ fn lift(rd: &Read, sc: &Scene, windows: &[Window], spare: &[String], only: Optio
         let layer = sc.layers[pc.layer].clone();
         if pc.mid.is_some() {
             let pts = line(pc);
-            if windows.iter().any(|(c, r, m, own, shape)| m >> pc.layer & 1 == 1 && own.as_deref() != Some(pc.net.as_str()) && shape.as_ref().map_or_else(|| dist_line(*c, &pts) < *r, |s| pts.windows(2).any(|q| s.dist_seg(q[0], q[1]) <= *r))) {
+            if windows.iter().any(|(c, r, m, own, shape)| m >> pc.layer & 1 == 1 && own.as_deref() != Some(pc.net.as_str()) && shape.as_ref().map_or_else(|| dist_line(*c, &pts) < *r + pc.w / 2.0, |s| pts.windows(2).any(|q| s.dist_seg(q[0], q[1]) <= *r))) {
                 all.push(Bit { src: pi, a: pc.a, b: pc.b, mid: pc.mid, fate: Fate::Lift, via: None });
                 out.tracks += 1;
                 if !out.nets.contains(&pc.net) {
@@ -1625,7 +1674,8 @@ fn lift(rd: &Read, sc: &Scene, windows: &[Window], spare: &[String], only: Optio
                 inside.extend(in_shape(pc.a, pc.b, s, *r));
                 continue;
             }
-            // |a + t (b - a) - c| = r
+            // |a + t (b - a) - c| = r, the reach and half the piece's own width
+            let r = r + pc.w / 2.0;
             let (fx, fy) = (pc.a.0 - c.0, pc.a.1 - c.1);
             let (qa, qb, qc) = (len * len, 2.0 * (fx * dx + fy * dy), fx * fx + fy * fy - r * r);
             let disc = qb * qb - 4.0 * qa * qc;
@@ -1908,24 +1958,72 @@ fn trim(rd: &Read, sc: &Scene, nets: &[String], spare: &[(String, f64, f64, Stri
     Ok(out)
 }
 
-/// Where a part that moved stands too near what stays: its pads against the other nets' copper and
-/// the other parts' pads, one line a place.
-pub fn pads_stand(sc: &Scene, part: &str) -> Vec<String> {
+/// A place where a pad of a part stands nearer than its clearance to what is not its own: the pad (its
+/// place among the scene's pads), the net of what it is too near, whether that is another part's pad,
+/// what it is too near (`of`: the other pad by its place among the scene's pads, a track by its layer,
+/// width and points, a via by its place and size: the same on two reads of a board for what stood),
+/// the gap between the two coppers, and the line that says it.
+pub struct Near {
+    pub pad: usize,
+    pub net: u16,
+    pub to_pad: bool,
+    pub of: String,
+    /// a track's layer, width and straight pieces (`None` for a pad or a via, or a track with an arc)
+    pub track: Option<(usize, f64, Vec<[f64; 4]>)>,
+    pub gap: f64,
+    pub line: String,
+}
+
+impl Near {
+    /// Is this the same copper as `b`, a place found on the board as it came: the same pad or via, or a
+    /// track of the same net, layer and width whose every straight piece lies on one of `b`'s (a track
+    /// a lift elsewhere cut, or a trim shortened, is still the copper the board came with).
+    pub fn same_copper(&self, b: &Near) -> bool {
+        if self.pad != b.pad || self.net != b.net {
+            return false;
+        }
+        if self.of == b.of {
+            return true;
+        }
+        let on = |p: (f64, f64), q: &[f64; 4]| seg_dist2(p.0, p.1, q[0], q[1], q[2], q[3]).sqrt() < 1e-4;
+        match (&self.track, &b.track) {
+            (Some((l, w, now)), Some((bl, bw, was))) => l == bl && (w - bw).abs() < 1e-6 && now.iter().all(|s| was.iter().any(|q| on((s[0], s[1]), q) && on((s[2], s[3]), q))),
+            _ => false,
+        }
+    }
+}
+
+/// Where a part stands too near what is not its own: its pads against the other nets' copper and the
+/// other parts' pads, one a place. What a pair asks is what the board's own check asks of it: the
+/// rule between the two nets on the layers they share (`check::rules`) and each one's own clearance
+/// (a pad's); and a gap is short where that check finds it short (`check::EPS`): the route lays to
+/// within less of a clearance than that.
+pub fn stands_near(sc: &Scene, part: &str) -> Vec<Near> {
     let mut out = Vec::new();
     let nl = sc.layers.len();
     let mask = |p: &crate::scene::Pad| if p.tht { (1u32 << nl) - 1 } else if p.back { 1 << (nl - 1) } else { 1 };
-    for p in sc.pads.iter().filter(|p| p.ref_ == part) {
-        let clr = sc.rules.clearance.max(p.clearance).max(sc.nets[p.net as usize].clearance);
+    let short = |gap: f64, clr: f64| gap < clr - crate::check::EPS;
+    let rules = crate::check::rules::Rules::new(sc);
+    for (pi, p) in sc.pads.iter().enumerate().filter(|(_, p)| p.ref_ == part) {
+        // (what the pad and another net's copper on the layers of `common` ask, `own` the other's own)
+        let need = |net: u16, common: u32, own: f64| rules.between(p.net, net, common).max(p.clearance).max(own);
         let name = format!("{}.{}", p.ref_, p.num);
         for t in sc.copper.tracks.iter().filter(|t| (t.net != p.net || p.net == 0) && mask(p) & (1 << t.layer) != 0) {
+            let clr = need(t.net, 1 << t.layer, 0.0);
             // the place on the track nearest the pad, where it is too near: a place to scoot the track at
             let mut at: Option<(f64, (f64, f64))> = None;
+            let mut least = f64::INFINITY;
             for piece in &t.path {
                 let pts = match piece {
                     PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
                     PathPiece::Arc(v) => crate::geom::arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.005),
                 };
-                for w in pts.windows(2).filter(|w| p.shape.dist_seg(w[0], w[1]) - t.width / 2.0 < clr - 1e-4) {
+                for w in pts.windows(2) {
+                    let gap = p.shape.dist_seg(w[0], w[1]) - t.width / 2.0;
+                    if !short(gap, clr) {
+                        continue;
+                    }
+                    least = least.min(gap);
                     let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
                     let len2 = dx * dx + dy * dy;
                     let u = if len2 < 1e-18 { 0.0 } else { (((p.x - w[0].0) * dx + (p.y - w[0].1) * dy) / len2).clamp(0.0, 1.0) };
@@ -1937,24 +2035,48 @@ pub fn pads_stand(sc: &Scene, part: &str) -> Vec<String> {
                 }
             }
             if let Some((_, q)) = at {
-                out.push(format!("{} stands within {} mm of a track of {} at {:.2},{:.2}@{}", name, clr, sc.nets[t.net as usize].name, q.0, q.1, sc.layers[t.layer]));
+                let pts: Vec<String> = t.path.iter().map(|piece| match piece {
+                    PathPiece::Line(v) => format!("{:.4},{:.4},{:.4},{:.4}", v[0], v[1], v[2], v[3]),
+                    PathPiece::Arc(v) => format!("{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}", v[0], v[1], v[2], v[3], v[4], v[5]),
+                }).collect();
+                let of = format!("track {} {:.4} {}", t.layer, t.width, pts.join(" "));
+                let lines: Vec<[f64; 4]> = t.path.iter().filter_map(|piece| match piece {
+                    PathPiece::Line(v) => Some(*v),
+                    PathPiece::Arc(_) => None,
+                }).collect();
+                let track = (lines.len() == t.path.len()).then(|| (t.layer, t.width, lines));
+                out.push(Near { pad: pi, net: t.net, to_pad: false, of, track, gap: least, line: format!("{} stands within {} mm of a track of {} at {:.2},{:.2}@{}", name, clr, sc.nets[t.net as usize].name, q.0, q.1, sc.layers[t.layer]) });
             }
         }
         for v in sc.copper.vias.iter().filter(|v| v.net != p.net || p.net == 0) {
-            if p.shape.dist(v.x, v.y) - v.size / 2.0 < clr - 1e-4 {
-                out.push(format!("{} stands within {} mm of a via of {} at {:.2},{:.2}", name, clr, sc.nets[v.net as usize].name, v.x, v.y));
+            let common = mask(p) & v.span.map_or(u32::MAX, |(a, z)| (a.min(z)..=a.max(z)).fold(0u32, |m, l| m | (1 << l)));
+            if common == 0 {
+                continue;
+            }
+            let clr = need(v.net, common, 0.0);
+            let gap = p.shape.dist(v.x, v.y) - v.size / 2.0;
+            if short(gap, clr) {
+                out.push(Near { pad: pi, net: v.net, to_pad: false, of: format!("via {:.4},{:.4} {:.4}", v.x, v.y, v.size), track: None, gap, line: format!("{} stands within {} mm of a via of {} at {:.2},{:.2}", name, clr, sc.nets[v.net as usize].name, v.x, v.y) });
             }
         }
-        for o in sc.pads.iter().filter(|o| o.ref_ != part && (o.net != p.net || p.net == 0) && mask(o) & mask(p) != 0) {
+        for (oi, o) in sc.pads.iter().enumerate().filter(|(_, o)| o.ref_ != part && (o.net != p.net || p.net == 0) && mask(o) & mask(p) != 0) {
+            let clr = need(o.net, mask(o) & mask(p), o.clearance);
             let (a, b) = (p.shape.bbox(), o.shape.bbox());
             if a.0 - clr > b.2 || b.0 - clr > a.2 || a.1 - clr > b.3 || b.1 - clr > a.3 {
                 continue;
             }
-            if p.shape.gap(&o.shape) < clr - 1e-4 {
-                out.push(format!("{} stands within {} mm of pad {}.{}", name, clr, o.ref_, o.num));
+            let gap = p.shape.gap(&o.shape);
+            if short(gap, clr) {
+                out.push(Near { pad: pi, net: o.net, to_pad: true, of: format!("pad {}", oi), track: None, gap, line: format!("{} stands within {} mm of pad {}.{}", name, clr, o.ref_, o.num) });
             }
         }
     }
+    out
+}
+
+/// `stands_near` as its lines, one a place.
+pub fn pads_stand(sc: &Scene, part: &str) -> Vec<String> {
+    let mut out: Vec<String> = stands_near(sc, part).into_iter().map(|n| n.line).collect();
     out.sort();
     out.dedup();
     out

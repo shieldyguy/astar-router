@@ -127,8 +127,9 @@ fn a_scoot_into_a_neighbour_is_said_and_nothing_is_written() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// The cutter on its own (`lift_window`): the copper within a reach of a place comes off, cut exactly
-/// where it crosses the reach, what is left stays as it was, and a route of the board joins it again.
+/// The cutter on its own (`lift_window`): the copper within a reach of a place comes off, a track cut
+/// exactly where its copper crosses the reach (its middle line the reach and half its own width from
+/// the place), what is left stays as it was, and a route of the board joins it again.
 #[test]
 fn the_copper_within_a_reach_of_a_place_is_lifted_and_the_rest_stays() {
     let (dir, board) = routed("window");
@@ -145,7 +146,7 @@ fn the_copper_within_a_reach_of_a_place_is_lifted_and_the_rest_stays() {
     std::fs::write(&out, &l.text).unwrap();
     std::fs::copy(dir.join("dock.kicad_pro"), dir.join("lifted.kicad_pro")).unwrap();
     let after = scene(out.to_str().unwrap());
-    // no straight track is left inside the reach, and each stump ends on it
+    // no copper of a straight track is left inside the reach, and each stump's copper ends on it
     let d = |p: (f64, f64)| ((p.0 - at.0).powi(2) + (p.1 - at.1).powi(2)).sqrt();
     for t in &after.copper.tracks {
         for p in &t.path {
@@ -153,12 +154,15 @@ fn the_copper_within_a_reach_of_a_place_is_lifted_and_the_rest_stays() {
                 let (a, b) = ((q[0], q[1]), (q[2], q[3]));
                 let (dx, dy) = (b.0 - a.0, b.1 - a.1);
                 let s = (((at.0 - a.0) * dx + (at.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-                assert!(d((a.0 + dx * s, a.1 + dy * s)) > reach - 1e-4, "{} is left at {:?} to {:?}", after.nets[t.net as usize].name, a, b);
+                assert!(d((a.0 + dx * s, a.1 + dy * s)) > reach + t.width / 2.0 - 1e-4, "{} is left at {:?} to {:?}", after.nets[t.net as usize].name, a, b);
             }
         }
     }
-    for (net, x, y, _) in &l.stumps {
-        assert!((d((*x, *y)) - reach).abs() < 1e-6, "the stump of {} at {}, {}", net, x, y);
+    for (net, x, y, layer) in &l.stumps {
+        let ends_there = |p: &PathPiece| matches!(p, PathPiece::Line(q) if (q[0] - x).hypot(q[1] - y) < 1e-6 || (q[2] - x).hypot(q[3] - y) < 1e-6);
+        let w = after.copper.tracks.iter().filter(|t| after.nets[t.net as usize].name == *net && after.layers[t.layer] == *layer).find(|t| t.path.iter().any(ends_there)).map(|t| t.width);
+        let w = w.unwrap_or_else(|| panic!("the stump of {} at {}, {} is the end of no track left", net, x, y));
+        assert!((d((*x, *y)) - reach - w / 2.0).abs() < 1e-6, "the stump of {} at {}, {}, {} mm wide", net, x, y, w);
     }
     // the nets it did not name keep every track
     let names: Vec<&str> = l.nets.iter().map(|n| n.as_str()).collect();
@@ -701,7 +705,8 @@ fn the_trim_breaks_a_tie_between_a_short_pieces_ends_as_kicad_does() {
 /// What the least lifts of a moved pad's own net where the pad stood (`lift_at` with the pad's shape):
 /// the track on the pad, by its middle line, on the pad's own layers. The via beside the pad stays,
 /// and the track under the pad on the other side of the board. A circle about the pad takes the via
-/// with the track, and through the board the track under the pad too.
+/// with the track, the track as far as its copper is in the circle, and through the board the track
+/// under the pad too.
 #[test]
 fn of_a_pads_own_net_the_track_on_the_pad_comes_up_and_the_via_beside_it_stays() {
     let copper = [seg((2.0, 5.0), (12.0, 5.0), "F.Cu"), via_at(2.5, 5.0), seg((1.7, 5.0), (2.5, 5.0), "B.Cu")];
@@ -724,11 +729,12 @@ fn of_a_pads_own_net_the_track_on_the_pad_comes_up_and_the_via_beside_it_stays()
     let after = read("shape.kicad_pcb", &l.text);
     assert!(close(&lines_on(&after, 0), &[[2.4, 5.0, 12.0, 5.0]]), "{:?}", lines_on(&after, 0));
     assert!(close(&lines_on(&after, 1), &under) && after.copper.vias.len() == 1);
-    // a circle about the pad, on the pad's layers: the via's copper is in it, and the via goes
+    // a circle about the pad, on the pad's layers: the via's copper is in it, and the via goes; the
+    // track is cut where its copper leaves the circle, 0.6 mm and half its 0.2 mm from the pad's middle
     let l = astar::io::scoot::lift_at(&rd, &sc, &[(at, 0.6, mask, None, None)], &[]).unwrap();
     assert_eq!((l.tracks, l.vias), (1, 1));
     let after = read("circle.kicad_pcb", &l.text);
-    assert!(close(&lines_on(&after, 0), &[[2.6, 5.0, 12.0, 5.0]]), "{:?}", lines_on(&after, 0));
+    assert!(close(&lines_on(&after, 0), &[[2.7, 5.0, 12.0, 5.0]]), "{:?}", lines_on(&after, 0));
     assert!(close(&lines_on(&after, 1), &under) && after.copper.vias.is_empty());
     // the circle through the board
     let l = astar::io::scoot::lift_at(&rd, &sc, &[(at, 0.6, u32::MAX, None, None)], &[]).unwrap();
@@ -1695,5 +1701,559 @@ fn a_move_says_a_stated_pair_whose_track_is_not_laid() {
     assert_eq!(code, Some(0), "{}", said);
     assert!(said.contains("astar: move: the stated pair P2.1=P1.1 (V): no track of its own is laid: no way that stays on F.Cu; joined through 2 via(s), 0 before the move; X's track between its two pads, near 7.30,6.00@F.Cu, none before the move\n"), "{}", said);
     assert_eq!(said.matches("the stated pair").count(), 1, "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The board of the test below, its copper drawn: A1 of net N shut in on the front by four pads of
+/// other nets 0.22 mm from it, A2 its other pad; V1 and V2 joined by a straight track; and round 12,8
+/// four pads that leave a pad set down between them no way out. With the back closed to tracks N
+/// cannot be joined: the board comes with A1 and A2 open.
+fn shut_in(name: &str) -> (PathBuf, String) {
+    let parts = [
+        ("A1", 5.0, 6.0, "N"),
+        ("A2", 5.0, 10.0, "N"),
+        ("C1", 5.82, 6.0, "c1"),
+        ("C2", 4.18, 6.0, "c2"),
+        ("C3", 5.0, 5.18, "c3"),
+        ("C4", 5.0, 6.82, "c4"),
+        ("V1", 12.0, 3.0, "V"),
+        ("V2", 16.0, 3.0, "V"),
+        ("D1", 12.82, 8.0, "d1"),
+        ("D2", 11.18, 8.0, "d2"),
+        ("D3", 12.0, 7.18, "d3"),
+        ("D4", 12.0, 8.82, "d4"),
+    ];
+    let ways: [(&str, &[(f64, f64)]); 1] = [("V", &[(12.0, 3.0), (16.0, 3.0)])];
+    pads_drawn(name, &parts, &ways)
+}
+
+/// A pad that was open as the board came and is open still is named, and keeps no move back: the
+/// move is held to the pads that were joined. A move by nothing gives the board back to the byte; a
+/// move of another part is written; a move that leaves a pad that was joined open is refused as
+/// before, and the pads that came open are not counted with it.
+#[test]
+fn a_pad_open_as_the_board_came_is_named_and_keeps_no_move_back() {
+    let (dir, board) = shut_in("came-open");
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let closed = ["--closed", "B.Cu"];
+    // (the board as it comes: N open, by the route's own word)
+    let (code, said) = astar(&["route", &board, "-o", &out, closed[0], closed[1]]);
+    assert_eq!(code, Some(1), "{}", said);
+    assert!(said.contains("1 of 2 nets joined, 0.0 mm, 0 vias"), "{}", said);
+    std::fs::remove_file(&out).ok();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "V1", "--by", "0,0", closed[0], closed[1]]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: the board as it came was not whole: N (open)"), "{}", said);
+    assert!(said.contains("astar: move: A1.1 at 5.00,6.00 was open as the board came and is open still"), "{}", said);
+    assert!(said.contains("2 pad(s) that were open as the board came are open still"), "{}", said);
+    assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&board).unwrap());
+    // a part moved: written, V joined where its pad stands, N as it came
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "V1", "--by", "0,0.5", closed[0], closed[1]]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("2 pad(s) that were open as the board came are open still"), "{}", said);
+    assert_eq!(pad(&scene(&out), "V1.1"), (12.0, 3.5));
+    let (code, said) = astar(&["route", &out, "-o", dir.join("again.kicad_pcb").to_str().unwrap(), closed[0], closed[1]]);
+    assert_eq!(code, Some(1), "{}", said);
+    assert!(said.contains("1 of 2 nets joined, 0.0 mm, 0 vias"), "{}", said);
+    // a pad that was joined and is left open: refused, and N's pads are not counted with it
+    std::fs::remove_file(&out).ok();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "V1", "--to", "12,8", closed[0], closed[1]]);
+    assert_eq!(code, Some(4), "{}", said);
+    assert!(said.contains("astar: move: the board as it would be written has V in pieces: 1 of its 2 pads joined"), "{}", said);
+    assert!(said.contains("astar: move: V1.1 at 12.00,8.00 is left open"), "{}", said);
+    assert!(!said.contains("A1.1 at 5.00,6.00 is left open"), "{}", said);
+    assert!(said.contains("; 2 pad(s) open: "), "{}", said);
+    assert!(!Path::new(&out).exists());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The standing check is against the board as it came: a pad that stood nearer another part's pad
+/// than its clearance before the move is kept back only where the move brings it nearer. P1.1 stands
+/// 0.1 mm from Q1.1 as the board comes, the clearance 0.2 mm.
+#[test]
+fn a_part_that_came_too_near_another_moves_where_it_comes_no_nearer() {
+    let parts = [("P1", 5.0, 6.0, "a"), ("P2", 5.0, 10.0, "a"), ("Q1", 5.7, 6.0, "b"), ("Q2", 9.0, 6.0, "b"), ("R1", 10.0, 10.0, "c"), ("R2", 14.0, 10.0, "c")];
+    let ways: [(&str, &[(f64, f64)]); 3] = [("a", &[(5.0, 6.0), (5.0, 10.0)]), ("b", &[(5.7, 6.0), (9.0, 6.0)]), ("c", &[(10.0, 10.0), (14.0, 10.0)])];
+    let (dir, board) = pads_drawn("came-near", &parts, &ways);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    // by nothing: the board back to the byte
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1", "--by", "0,0"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&board).unwrap());
+    // away from Q1 and still nearer than the clearance: written, and whole
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1", "--by", "-0.05,0"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(!said.contains("stands within"), "{}", said);
+    lays_nothing(&dir, &out);
+    // nearer: kept back, the pad named
+    std::fs::remove_file(&out).ok();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1", "--by", "0.05,0"]);
+    assert_eq!(code, Some(1), "{}", said);
+    assert!(said.contains("P1.1 stands within 0.2 mm of pad Q1.1"), "{}", said);
+    assert!(said.contains("astar: move: P1 would stand on another part's pads there"), "{}", said);
+    assert!(!Path::new(&out).exists());
+    // and a part that came clear is kept back as before
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "R1", "--to", "9.7,6"]);
+    assert_eq!(code, Some(1), "{}", said);
+    assert!(said.contains("R1.1 stands within 0.2 mm of pad Q2.1"), "{}", said);
+    assert!(!Path::new(&out).exists());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// What a pad came too near is excused for that thing alone. P1.1 stands 0.1 mm from Q1.1 (net b) as
+/// the board comes, the clearance 0.2 mm. Moved 4 mm up it would stand 0.15 mm from Q3.1, another pad
+/// of b, and far from Q1: kept back, as a pad that came clear is.
+#[test]
+fn a_pad_that_came_too_near_one_thing_is_held_to_its_clearance_from_another_of_that_net() {
+    let parts = [("P1", 5.0, 6.0, "a"), ("P2", 5.0, 10.0, "a"), ("Q1", 5.7, 6.0, "b"), ("Q2", 9.0, 6.0, "b"), ("Q3", 5.75, 2.0, "b")];
+    let ways: [(&str, &[(f64, f64)]); 2] = [("a", &[(5.0, 6.0), (5.0, 10.0)]), ("b", &[(5.7, 6.0), (9.0, 6.0), (9.0, 2.0), (5.75, 2.0)])];
+    let (dir, board) = pads_drawn("came-near-other", &parts, &ways);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    // by nothing: the board back to the byte (what it came with is its own)
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1", "--by", "0,0"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&board).unwrap());
+    std::fs::remove_file(&out).ok();
+    // up beside Q3: kept back, the pad named
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1", "--by", "0,-4"]);
+    assert_eq!(code, Some(1), "{}", said);
+    assert!(said.contains("P1.1 stands within 0.2 mm of pad Q3.1"), "{}", said);
+    assert!(said.contains("astar: move: P1 would stand on another part's pads there"), "{}", said);
+    assert!(!Path::new(&out).exists());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A gap is short where the board's own check finds it short: the route lays to within less of a
+/// clearance than the check lets pass, and what moved is not kept back for that. A track of x passes
+/// P1.1 at its clearance less 0.4 um, and less 1 um.
+#[test]
+fn what_stands_too_near_is_measured_as_the_check_measures_it() {
+    for (short, said) in [(0.0004, false), (0.001, true)] {
+        let y = 5.4 + short;
+        let parts = [("P1", 5.0, 6.0, "a"), ("X1", 2.0, y, "x"), ("X2", 8.0, y, "x")];
+        let ways: [(&str, &[(f64, f64)]); 1] = [("x", &[(2.0, y), (8.0, y)])];
+        let (dir, board) = pads_drawn(&format!("eps-{}", said), &parts, &ways);
+        let lines = astar::io::scoot::pads_stand(&scene(&board), "P1");
+        let want = if said { vec!["P1.1 stands within 0.2 mm of a track of x at 5.00,5.40@F.Cu".to_string()] } else { Vec::new() };
+        assert_eq!(lines, want, "short by {} mm", short);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// What a moved pad and the copper beside it ask is the pair's, as the board's own check asks it: a
+/// net of a class that asks 0.4 mm stands 0.3 mm from P1.1, a pad of a net that asks the board's 0.2.
+/// Its track, its pad and its via are each too near.
+#[test]
+fn what_stands_too_near_is_what_the_pair_asks() {
+    let parts = [("P1", 5.0, 6.0, "a"), ("X1", 2.0, 6.7, "x"), ("X2", 8.0, 6.7, "x"), ("X3", 5.0, 5.1, "x")];
+    let ways: [(&str, &[(f64, f64)]); 1] = [("x", &[(2.0, 6.7), (8.0, 6.7)])];
+    let (dir, board) = pads_drawn("pair-asks", &parts, &ways);
+    let text = std::fs::read_to_string(&board).unwrap();
+    let via = "\t(via\n\t\t(at 4.2 6.0)\n\t\t(size 0.4)\n\t\t(drill 0.2)\n\t\t(layers \"F.Cu\" \"B.Cu\")\n\t\t(net \"x\")\n\t\t(uuid \"00000000-0000-4000-8000-000000003000\")\n\t)\n";
+    std::fs::write(&board, format!("{}{})\n", &text[..text.len() - 2], via)).unwrap();
+    let pro = r#"{"net_settings": {"classes": [{"name": "Default", "clearance": 0.2, "track_width": 0.2, "priority": 2147483647}, {"name": "Wide", "clearance": 0.4, "priority": 0}], "netclass_assignments": {"x": ["Wide"]}}}"#;
+    std::fs::write(dir.join("drawn.kicad_pro"), pro).unwrap();
+    let lines = astar::io::scoot::pads_stand(&scene(&board), "P1");
+    let want = ["P1.1 stands within 0.4 mm of a track of x at 5.00,6.70@F.Cu", "P1.1 stands within 0.4 mm of a via of x at 4.20,6.00", "P1.1 stands within 0.4 mm of pad X3.1"];
+    assert_eq!(lines, want.map(String::from).to_vec());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A stayed track of a class that asks more than the board's clearance, which a moved pad comes to
+/// stand within that class's ask of, is lifted and laid again round the pad: the move closes and what
+/// it writes has no pad too near. x asks 0.4 mm; P1 is set down 0.35 mm from x's track, its edge past
+/// the board's 0.2 mm reach from the pad's half diagonal.
+#[test]
+fn a_stayed_track_of_a_class_that_asks_more_comes_up_for_a_moved_pad() {
+    let parts = [("P1", 5.0, 6.0, "a"), ("P2", 5.0, 10.0, "a"), ("X1", 2.0, 3.0, "x"), ("X2", 8.0, 3.0, "x")];
+    let ways: [(&str, &[(f64, f64)]); 2] = [("a", &[(5.0, 6.0), (5.0, 10.0)]), ("x", &[(2.0, 3.0), (8.0, 3.0)])];
+    let (dir, board) = pads_drawn("class-comes-up", &parts, &ways);
+    let pro = r#"{"net_settings": {"classes": [{"name": "Default", "clearance": 0.2, "track_width": 0.2, "priority": 2147483647}, {"name": "Wide", "clearance": 0.4, "priority": 0}], "netclass_assignments": {"x": ["Wide"]}}}"#;
+    std::fs::write(dir.join("drawn.kicad_pro"), pro).unwrap();
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1", "--by", "0,-2.25"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(!said.contains("stands within"), "{}", said);
+    assert_eq!(pad(&scene(&out), "P1.1"), (5.0, 3.75));
+    assert_eq!(astar::io::scoot::pads_stand(&scene(&out), "P1"), Vec::<String>::new());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A scene of one pad P1 (net a, Default) at 5,5, 0.6 mm square, through the board when `tht`, on
+/// `layers`, with the rules, classes and pair given, and `copper` (scene 2's) on it.
+fn one_pad_scene(layers: &str, tht: bool, extra_pads: &str, copper: &str) -> String {
+    format!(
+        r#"{{"version": 2, "stack": {{"copper": [{}]}},
+          "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.1, "layers": [{{"layer": "B.Cu", "clearance": 0.3}}]}},
+          "classes": [{{"name": "Wide", "clearance": 0.4}}, {{"name": "Fine", "clearance": 0.15}}],
+          "class_pairs": [{{"a": "Default", "b": "Fine", "clearance": 0.1}}],
+          "outline": [{{"line": [0, 0, 10, 0]}}, {{"line": [10, 0, 10, 10]}}, {{"line": [10, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+          "nets": [{{"name": "a"}}, {{"name": "w", "class": "Wide"}}, {{"name": "f", "class": "Fine"}}, {{"name": "b"}}, {{"name": "v"}}, {{"name": "o"}}],
+          "pads": [{{"ref": "P1", "num": "1", "net": "a", "at": [5, 5], "tht": {}, "shape": {{"poly": [[4.7, 4.7], [5.3, 4.7], [5.3, 5.3], [4.7, 5.3]]}}}}{}]{}}}"#,
+        layers, tht, extra_pads, copper
+    )
+}
+
+/// What a moved pad stands too near is what astar's check finds of the same copper beside it, on the
+/// same board: a track of a class that asks 0.4 mm 0.3 mm off (said), one whose class pair with the
+/// pad's asks 0.1 mm 0.15 mm off (not said, under the board's 0.2), and on the back, where a layer rule
+/// asks 0.3 mm, one 0.25 mm off (said). stands_near reads them as copper on the board, the check as
+/// the plan's.
+#[test]
+fn what_stands_too_near_is_what_the_check_finds() {
+    let line = |y0: f64, x0: f64, x1: f64, y1: f64| format!("{{\"line\": [{}, {}, {}, {}]}}", x0, y0, x1, y1);
+    let w = format!("{{\"layer\": \"F.Cu\", \"width\": 0.2, \"path\": [{}]}}", line(4.3, 3.0, 7.0, 4.3));
+    let f = format!("{{\"layer\": \"F.Cu\", \"width\": 0.2, \"path\": [{}]}}", line(5.55, 3.0, 7.0, 5.55));
+    let b = "{\"layer\": \"B.Cu\", \"width\": 0.2, \"path\": [{\"line\": [5.65, 3, 5.65, 7]}]}".to_string();
+    let with_net = |t: &str, n: &str| t.replacen("{", &format!("{{\"net\": \"{}\", ", n), 1);
+    let board = one_pad_scene("\"F.Cu\", \"B.Cu\"", true, "", &format!(", \"copper\": {{\"tracks\": [{}, {}, {}]}}", with_net(&w, "w"), with_net(&f, "f"), with_net(&b, "b")));
+    let sc = Scene::parse(&board).expect("the scene reads");
+    let mut said: Vec<String> = astar::io::scoot::stands_near(&sc, "P1").into_iter().map(|n| sc.nets[n.net as usize].name.clone()).collect();
+    said.sort();
+    let bare = one_pad_scene("\"F.Cu\", \"B.Cu\"", true, "", "");
+    let sc2 = Scene::parse(&bare).expect("the scene reads");
+    let plan = format!("{{\"version\": 1, \"nets\": [{{\"name\": \"w\", \"tracks\": [{}]}}, {{\"name\": \"f\", \"tracks\": [{}]}}, {{\"name\": \"b\", \"tracks\": [{}]}}]}}", w, f, b);
+    let plan = astar::check::plan::Plan::from_json(&astar::json::parse(&plan).unwrap()).expect("the plan reads");
+    let r = astar::check::check(&sc2, &plan, &[]);
+    let mut found: Vec<String> = r.findings.iter().filter(|x| x.kind == "clearance" && x.detail.contains("pad P1.1")).map(|x| x.net.clone()).collect();
+    found.sort();
+    assert_eq!(said, vec!["b".to_string(), "w".to_string()]);
+    assert_eq!(said, found, "{}", r.findings.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("\n"));
+}
+
+/// The other pad's own clearance is asked, and a via is held to a pad only where the two share a
+/// layer: on three layers, X1.1 (net o, its own clearance 0.4) 0.3 mm from P1.1 is said; a via of v on
+/// In1.Cu to B.Cu 0.1 mm from P1.1 on the front is not, a through via of v 0.1 mm off is.
+#[test]
+fn a_pads_own_clearance_and_a_blind_vias_layers_are_asked() {
+    let pads = r#", {"ref": "X1", "num": "1", "net": "o", "at": [5, 5.9], "clearance": 0.4, "shape": {"poly": [[4.7, 5.6], [5.3, 5.6], [5.3, 6.2], [4.7, 6.2]]}}"#;
+    let copper = r#", "copper": {"vias": [{"net": "v", "at": [5, 4.4], "size": 0.4, "drill": 0.2, "layers": ["In1.Cu", "B.Cu"]}, {"net": "v", "at": [4.4, 5], "size": 0.4, "drill": 0.2}]}"#;
+    let sc = Scene::parse(&one_pad_scene("\"F.Cu\", \"In1.Cu\", \"B.Cu\"", false, pads, copper)).expect("the scene reads");
+    let lines = astar::io::scoot::pads_stand(&sc, "P1");
+    assert_eq!(lines, vec!["P1.1 stands within 0.2 mm of a via of v at 4.40,5.00".to_string(), "P1.1 stands within 0.4 mm of pad X1.1".to_string()]);
+}
+
+/// A lift's reach is to copper. A track 0.6 mm wide whose middle line passes 0.7 mm from a place is
+/// in a reach of 0.65 mm by its edge, and is cut where its copper leaves the reach; a track 0.2 mm
+/// wide that passes 0.8 mm from a place is not in it.
+#[test]
+fn a_lift_reaches_a_track_by_its_copper() {
+    let parts = [("W1", 2.0, 5.0, "w"), ("W2", 18.0, 5.0, "w"), ("T1", 2.0, 8.0, "t"), ("T2", 18.0, 8.0, "t")];
+    let ways: [(&str, &[(f64, f64)]); 2] = [("w", &[(2.0, 5.0), (18.0, 5.0)]), ("t", &[(2.0, 8.0), (18.0, 8.0)])];
+    let (dir, board) = pads_drawn("by-copper", &parts, &ways);
+    let text = std::fs::read_to_string(&board).unwrap();
+    let wide = text.replacen("(end 18 5)\n\t\t(width 0.2)", "(end 18 5)\n\t\t(width 0.6)", 1);
+    assert_ne!(wide, text);
+    std::fs::write(&board, wide).unwrap();
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    let l = astar::io::scoot::lift_at(&rd, &sc, &[((10.0, 5.7), 0.65, u32::MAX, None, None), ((10.0, 8.8), 0.65, u32::MAX, None, None)], &[]).unwrap();
+    assert_eq!((l.tracks, l.vias, l.nets.clone()), (1, 0, vec!["w".to_string()]));
+    let out = dir.join("lifted.kicad_pcb");
+    std::fs::write(&out, &l.text).unwrap();
+    // (0.7 mm off the place, the middle line is the reach and half the track from it 0.6423 mm along)
+    let half = (0.95f64 * 0.95 - 0.7 * 0.7).sqrt();
+    let got = lines_on(&scene(out.to_str().unwrap()), 0);
+    let want = [[2.0, 5.0, 10.0 - half, 5.0], [2.0, 8.0, 18.0, 8.0], [10.0 + half, 5.0, 18.0, 5.0]];
+    assert!(got.len() == 3 && got.iter().zip(&want).all(|(a, b)| (0..4).all(|k| (a[k] - b[k]).abs() < 1e-4)), "{:?}", got);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A lift reaches an arc by its copper too, and lifts it whole: an arc 0.6 mm wide whose middle line
+/// passes 0.7 mm from a place comes up in a reach of 0.65 mm; 1 mm off, it stays.
+#[test]
+fn a_lift_reaches_an_arc_by_its_copper() {
+    let parts = [("W1", 2.0, 5.0, "w"), ("W2", 18.0, 5.0, "w")];
+    let (dir, board) = pads_drawn("arc-by-copper", &parts, &[]);
+    let text = std::fs::read_to_string(&board).unwrap();
+    let arc = "\t(arc\n\t\t(start 2 5)\n\t\t(mid 10 6)\n\t\t(end 18 5)\n\t\t(width 0.6)\n\t\t(layer \"F.Cu\")\n\t\t(net \"w\")\n\t\t(uuid \"00000000-0000-4000-8000-000000003100\")\n\t)\n";
+    std::fs::write(&board, format!("{}{})\n", &text[..text.len() - 2], arc)).unwrap();
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    for (y, lifted) in [(6.7, 1), (7.0, 0)] {
+        let l = astar::io::scoot::lift_at(&rd, &sc, &[((10.0, y), 0.65, u32::MAX, None, None)], &[]).unwrap();
+        assert_eq!((l.tracks, l.vias), (lifted, 0), "the place 10,{}", y);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A part of two pads 1.5 mm apart, each 0.6 mm square, at its place and angle on one side of the
+/// board, a net each (`n`: where its ids begin). KiCad writes a footprint's children with the
+/// footprint's angle in theirs, and a part on the back as one on the front but for its layers.
+fn two_pads(r: &str, at: (f64, f64, f64), back: bool, nets: (&str, &str), n: usize) -> String {
+    let id = |n: usize| format!("00000000-0000-4000-8000-{:012}", n);
+    let side = if back { "B" } else { "F" };
+    let place = if at.2 == 0.0 { format!("{} {}", at.0, at.1) } else { format!("{} {} {}", at.0, at.1, at.2) };
+    let pin = |num: usize, x: f64, net: &str, n: usize| format!("\t\t(pad \"{}\" smd rect\n\t\t\t(at {} 0 {})\n\t\t\t(size 0.6 0.6)\n\t\t\t(layers \"{}.Cu\")\n\t\t\t(net \"{}\")\n\t\t\t(uuid \"{}\")\n\t\t)\n", num, x, at.2, side, net, id(n));
+    format!(
+        "\t(footprint \"t:two\"\n\t\t(layer \"{}.Cu\")\n\t\t(uuid \"{}\")\n\t\t(at {})\n\t\t(property \"Reference\" \"{}\"\n\t\t\t(at 0 -1 {})\n\t\t\t(layer \"{}.SilkS\")\n\t\t\t(uuid \"{}\")\n\t\t)\n{}{}\t)\n",
+        side,
+        id(n),
+        place,
+        r,
+        at.2,
+        side,
+        id(n + 1),
+        pin(1, 0.0, nets.0, n + 2),
+        pin(2, 1.5, nets.1, n + 3)
+    )
+}
+
+/// A rule area for a footprint to carry: no track and no via inside these points.
+fn keep_out(pts: &str) -> String {
+    format!("\t\t(zone\n\t\t\t(net 0)\n\t\t\t(net_name \"\")\n\t\t\t(layers \"F.Cu\" \"B.Cu\")\n\t\t\t(uuid \"00000000-0000-4000-8000-000000000700\")\n\t\t\t(name \"K\")\n\t\t\t(hatch edge 0.5)\n\t\t\t(connect_pads\n\t\t\t\t(clearance 0)\n\t\t\t)\n\t\t\t(min_thickness 0.25)\n\t\t\t(keepout\n\t\t\t\t(tracks not_allowed)\n\t\t\t\t(vias not_allowed)\n\t\t\t\t(pads allowed)\n\t\t\t\t(copperpour allowed)\n\t\t\t\t(footprints allowed)\n\t\t\t)\n\t\t\t(fill\n\t\t\t\t(thermal_gap 0.5)\n\t\t\t\t(thermal_bridge_width 0.5)\n\t\t\t)\n\t\t\t(polygon\n\t\t\t\t(pts\n\t\t\t\t\t{}\n\t\t\t\t)\n\t\t\t)\n\t\t)\n", pts)
+}
+
+/// The box round the one rule area a board carries, as the reader sees it.
+fn rule_area(board: &str) -> (f64, f64, f64, f64) {
+    let sc = scene(board);
+    let k: Vec<_> = sc.keepouts.iter().filter(|k| !k.name.starts_with("tap ")).collect();
+    assert_eq!(k.len(), 1, "{:?}", k.iter().map(|k| &k.name).collect::<Vec<_>>());
+    let (xs, ys): (Vec<f64>, Vec<f64>) = k[0].poly.iter().copied().unzip();
+    let r = |v: f64| (v * 1e6).round() / 1e6;
+    (r(xs.iter().cloned().fold(f64::MAX, f64::min)), r(ys.iter().cloned().fold(f64::MAX, f64::min)), r(xs.iter().cloned().fold(f64::MIN, f64::max)), r(ys.iter().cloned().fold(f64::MIN, f64::max)))
+}
+
+/// A footprint that states its place both ways is one placed by `(at ...)`: the reader takes the `at`,
+/// a rule area it carries is in board coordinates, and a move writes the `at` and the area's points
+/// and leaves the transform as it stood.
+#[test]
+fn a_part_with_both_an_at_and_a_transform_is_moved_by_its_at() {
+    use astar::io::scoot::{move_part, move_parts, Shift};
+    let dir = std::env::temp_dir().join(format!("astar-scoot-both-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("K1", 5.0, 5.0, "V"), ("T1", 15.0, 5.0, "V")]);
+    let stray = "\t\t(transform\n\t\t\t(translate 9 9)\n\t\t\t(rotate 90)\n\t\t\t(scale 1 1)\n\t\t)\n";
+    let text = std::fs::read_to_string(&bare).unwrap();
+    assert_eq!(text.matches("\t\t(at 5 5)\n").count(), 1);
+    let text = text.replacen("\t\t(at 5 5)\n", &format!("\t\t(at 5 5)\n{}", stray), 1);
+    // (its rule area into K1, the first footprint: before the line that closes it)
+    let k1 = text.find("\t(footprint").unwrap();
+    let at = k1 + text[k1..].find("\t)\n\t(footprint").unwrap();
+    std::fs::write(&bare, format!("{}{}{}", &text[..at], keep_out("(xy 4 6) (xy 6 6) (xy 6 7) (xy 4 7)"), &text[at..])).unwrap();
+    let board = dir.join("routed.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["route", &bare, "-o", &board]);
+    assert_eq!(code, Some(0), "{}", said);
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    assert_eq!(pad(&sc, "K1.1"), (5.0, 5.0));
+    assert_eq!(rule_area(&board), (4.0, 6.0, 6.0, 7.0));
+    let came = std::fs::read_to_string(&board).unwrap();
+    let refs: Vec<String> = vec!["K1".into()];
+    let written = |name: &str, text: &str, place: &str, k1: (f64, f64), area: (f64, f64, f64, f64)| {
+        assert!(text.matches(place).count() == 1 && text.matches(stray).count() == 1, "{}: no {:?}, or the transform changed", name, place);
+        let out = dir.join(format!("{}.kicad_pcb", name)).to_str().unwrap().to_string();
+        std::fs::write(&out, text).unwrap();
+        assert_eq!(pad(&scene(&out), "K1.1"), k1, "{}", name);
+        assert_eq!(rule_area(&out), area, "{}", name);
+    };
+    let slid = move_parts(&rd, &sc, &refs, &Shift::By { by: (3.0, 1.0), turn: 0.0, about: None }).unwrap();
+    written("slid", &slid.text, "\t\t(at 8 6)\n", (8.0, 6.0), (7.0, 7.0, 9.0, 8.0));
+    let turned = move_parts(&rd, &sc, &refs, &Shift::By { by: (0.0, 0.0), turn: 90.0, about: None }).unwrap();
+    written("turned", &turned.text, "\t\t(at 5 5 90)\n", (5.0, 5.0), (6.0, 4.0, 7.0, 6.0));
+    let one = move_part(&rd, &sc, "K1", (0.0, -2.0)).unwrap();
+    written("one", &one.text, "\t\t(at 5 3)\n", (5.0, 3.0), (4.0, 4.0, 6.0, 5.0));
+    assert!(move_parts(&rd, &sc, &refs, &Shift::By { by: (0.0, 0.0), turn: 0.0, about: None }).unwrap().text == came);
+    // the verb: the part where the `at` says, its track laid again, the transform as it stood
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "K1", "--by", "3,1"]);
+    assert_eq!(code, Some(0), "{}", said);
+    let moved = std::fs::read_to_string(&out).unwrap();
+    assert!(moved.matches("\t\t(at 8 6)\n").count() == 1 && moved.matches(stray).count() == 1);
+    assert_eq!(pad(&scene(&out), "K1.1"), (8.0, 6.0));
+    assert_eq!(rule_area(&out), (7.0, 7.0, 9.0, 8.0));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A footprint whose `transform` has no `translate` has no place to move from. The reader sets it at
+/// 0,0; a move of it is refused in the words of a part with no place, by each way a part is moved,
+/// and no board is written. The part beside it, which has its place, moves.
+#[test]
+fn a_transform_with_no_place_is_refused() {
+    use astar::io::scoot::{move_part, move_parts, Shift};
+    let dir = std::env::temp_dir().join(format!("astar-scoot-house-noplace-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("K1", 5.0, 5.0, "V"), ("T1", 15.0, 5.0, "V")]);
+    let house = house_form(&std::fs::read_to_string(&bare).unwrap());
+    let k1 = "\t\t(transform\n\t\t\t(translate 5 5)\n\t\t\t(rotate 0)\n\t\t\t(scale 1 1)\n\t\t)\n";
+    assert_eq!(house.matches(k1).count(), 1);
+    let board = dir.join("noplace.kicad_pcb").to_str().unwrap().to_string();
+    std::fs::write(&board, house.replace(k1, "\t\t(transform\n\t\t\t(rotate 0)\n\t\t\t(scale 1 1)\n\t\t)\n")).unwrap();
+    let rd = astar::io::read(&board).unwrap();
+    let sc = rd.to_scene().unwrap();
+    assert_eq!(pad(&sc, "K1.1"), (0.0, 0.0));
+    let why = "K1 has no place on the board to move from";
+    let refs: Vec<String> = vec!["K1".into()];
+    for how in [Shift::By { by: (1.0, 0.0), turn: 0.0, about: None }, Shift::By { by: (0.0, 0.0), turn: 90.0, about: None }, Shift::To { at: (8.0, 6.0), rot: None }] {
+        assert_eq!(move_parts(&rd, &sc, &refs, &how).err().as_deref(), Some(why), "{:?}", how);
+    }
+    assert_eq!(move_part(&rd, &sc, "K1", (1.0, 0.0)).err().as_deref(), Some(why));
+    let calls: [&[&str]; 3] = [&["move", "--part", "K1", "--by", "1,0"], &["free", "--move", "K1", "--by", "1,0"], &["scoot", "--part", "K1", "--by", "1,0"]];
+    for call in calls {
+        let out = dir.join(format!("{}.kicad_pcb", call[0])).to_str().unwrap().to_string();
+        let mut args = vec![call[0], board.as_str(), "-o", out.as_str()];
+        args.extend_from_slice(&call[1..]);
+        let (code, said) = astar(&args);
+        assert!(code == Some(2) && said.contains(why) && !Path::new(&out).exists(), "astar {}: exit {:?}\n{}", call[0], code, said);
+    }
+    assert!(move_parts(&rd, &sc, &["T1".to_string()], &Shift::By { by: (0.0, 1.0), turn: 0.0, about: None }).is_ok());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A part placed by `transform` that stands turned and carries a rule area: turned again, turned back,
+/// slid, and set to a place and an angle, its pads and its area go where the same call takes them on
+/// the board placed by `(at ...)`, the two boards carry the same copper, and the area's points are
+/// not written again. K1 stands at 5,5 turned 90 with its second pad 1.5 mm off its place, so the pad
+/// shows which way a turn goes as the area does. Its area, 2 mm by 1 mm, is -1,1 to 1,2 in the
+/// footprint's own coordinates and 6,4 to 7,6 on the board: a point x,y of a footprint at 90 degrees
+/// stands y to the right of its place and x above it. (KiCad 10.99 writes a turned footprint's area
+/// so: J10 of the 4x4 stands at 2.9,19.8456 turned 90, and the board's point 1.27,-0.635 is saved as
+/// its 20.4806,-1.63.)
+#[test]
+fn a_turned_part_placed_by_transform_takes_its_rule_area_through_a_turn() {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-house-turned-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("T1", 15.0, 5.0, "V"), ("T2", 15.0, 2.0, "W")]);
+    let (on_board, own) = ("(xy 6 6) (xy 6 4) (xy 7 4) (xy 7 6)", "(xy -1 1) (xy 1 1) (xy 1 2) (xy -1 2)");
+    let k1 = two_pads("K1", (5.0, 5.0, 90.0), false, ("V", "W"), 500);
+    let k1 = format!("{}{}\t)\n", k1.strip_suffix("\t)\n").unwrap(), keep_out(on_board));
+    let text = std::fs::read_to_string(&bare).unwrap();
+    assert!(text.contains("\t(gr_line"));
+    std::fs::write(&bare, text.replacen("\t(gr_line", &format!("{}\t(gr_line", k1), 1)).unwrap();
+    let plain = dir.join("routed.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["route", &bare, "-o", &plain]);
+    assert_eq!(code, Some(0), "{}", said);
+    let came = std::fs::read_to_string(&plain).unwrap();
+    assert_eq!(came.matches(on_board).count(), 1);
+    let board = dir.join("house.kicad_pcb").to_str().unwrap().to_string();
+    std::fs::write(&board, house_form(&came).replace(on_board, own)).unwrap();
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) < 1e-6;
+    // the one board to the reader, in either form
+    for b in [&plain, &board] {
+        let sc = scene(b);
+        assert!(near(pad(&sc, "K1.1"), (5.0, 5.0)) && near(pad(&sc, "K1.2"), (5.0, 3.5)), "{:?}", pad(&sc, "K1.2"));
+        assert_eq!(rule_area(b), (6.0, 4.0, 7.0, 6.0));
+    }
+    // each call on both boards: K1's two pads, its area, and how its place is written in the house form
+    let calls: [(&str, &[&str], [(f64, f64); 2], (f64, f64, f64, f64), &str); 6] = [
+        ("turned", &["move", "--part", "K1", "--turn", "90"], [(5.0, 5.0), (3.5, 5.0)], (4.0, 3.0, 6.0, 4.0), "(translate 5 5)\n\t\t\t(rotate 180)\n"),
+        ("back", &["move", "--part", "K1", "--turn", "-90"], [(5.0, 5.0), (6.5, 5.0)], (4.0, 6.0, 6.0, 7.0), "(translate 5 5)\n\t\t\t(rotate 0)\n"),
+        ("both", &["move", "--part", "K1", "--by", "3,1", "--turn", "90"], [(8.0, 6.0), (6.5, 6.0)], (7.0, 4.0, 9.0, 5.0), "(translate 8 6)\n\t\t\t(rotate 180)\n"),
+        ("set", &["move", "--part", "K1", "--to", "8,6,0"], [(8.0, 6.0), (9.5, 6.0)], (7.0, 7.0, 9.0, 8.0), "(translate 8 6)\n\t\t\t(rotate 0)\n"),
+        ("slid", &["free", "--move", "K1", "--by", "0,-2"], [(5.0, 3.0), (5.0, 1.5)], (6.0, 2.0, 7.0, 4.0), "(translate 5 3)\n\t\t\t(rotate 90)\n"),
+        ("nudged", &["scoot", "--part", "K1", "--by", "0,-0.5"], [(5.0, 4.5), (5.0, 3.0)], (6.0, 3.5, 7.0, 5.5), "(translate 5 4.5)\n\t\t\t(rotate 90)\n"),
+    ];
+    for (name, call, pads, area, seat) in calls {
+        let mut copper = Vec::new();
+        for (form, from) in [("at", &plain), ("house", &board)] {
+            let out = dir.join(format!("{}-{}.kicad_pcb", name, form)).to_str().unwrap().to_string();
+            let mut args = vec![call[0], from.as_str(), "-o", out.as_str()];
+            args.extend_from_slice(&call[1..]);
+            let (code, said) = astar(&args);
+            assert_eq!(code, Some(0), "{} on the board placed by {}: {}", name, form, said);
+            let sc = scene(&out);
+            assert!(near(pad(&sc, "K1.1"), pads[0]) && near(pad(&sc, "K1.2"), pads[1]), "{} on the board placed by {}: K1 is at {:?} and {:?}", name, form, pad(&sc, "K1.1"), pad(&sc, "K1.2"));
+            assert_eq!(rule_area(&out), area, "{} on the board placed by {}", name, form);
+            copper.push(tracks(&sc, &[], false));
+            if form == "house" {
+                let t = std::fs::read_to_string(&out).unwrap();
+                assert!(t.matches(own).count() == 1 && placed_by_at(&t).0 == 0, "{}: the area's points or the form changed", name);
+                assert_eq!(t.matches(seat).count(), 1, "{}: K1's place is written {:?}", name, seats(&t).last());
+            }
+        }
+        assert_eq!(copper[0], copper[1], "{}: the two forms carry two coppers", name);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A part on the back of the board placed by `transform` is moved as one placed by `(at ...)`. KiCad
+/// writes a place the same on either side of the board (`(scale 1 1)` on the back too), so the board
+/// each call writes is the board the same call writes from `(at ...)`, but for where the footprints'
+/// places stand. B1 is on the back at 6,6, its pads on B.Cu, each joined to a pad on the front.
+#[test]
+fn a_part_on_the_back_placed_by_transform_is_moved_as_one_placed_by_at() {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-house-back-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("T1", 15.0, 4.0, "V"), ("T2", 15.0, 8.0, "W")]);
+    let text = std::fs::read_to_string(&bare).unwrap();
+    assert!(text.contains("\t(gr_line"));
+    std::fs::write(&bare, text.replacen("\t(gr_line", &format!("{}\t(gr_line", two_pads("B1", (6.0, 6.0, 0.0), true, ("V", "W"), 500)), 1)).unwrap();
+    let plain = dir.join("routed.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["route", &bare, "-o", &plain]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("2 of 2 nets joined"), "{}", said);
+    let board = dir.join("house.kicad_pcb").to_str().unwrap().to_string();
+    std::fs::write(&board, house_form(&std::fs::read_to_string(&plain).unwrap())).unwrap();
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) < 1e-6;
+    let calls: [(&str, &[&str], [(f64, f64); 2]); 5] = [
+        ("moved", &["move", "--part", "B1", "--by", "0.5,-0.25"], [(6.5, 5.75), (8.0, 5.75)]),
+        ("turned", &["move", "--part", "B1", "--turn", "90"], [(6.0, 6.0), (6.0, 4.5)]),
+        ("set", &["move", "--part", "B1", "--to", "9,7,-90"], [(9.0, 7.0), (9.0, 8.5)]),
+        ("slid", &["free", "--move", "B1", "--by", "0,1"], [(6.0, 7.0), (7.5, 7.0)]),
+        ("nudged", &["scoot", "--part", "B1", "--by", "0,-0.5"], [(6.0, 5.5), (7.5, 5.5)]),
+    ];
+    for (name, call, pads) in calls {
+        let mut texts = Vec::new();
+        for (form, from) in [("at", &plain), ("house", &board)] {
+            let out = dir.join(format!("{}-{}.kicad_pcb", name, form)).to_str().unwrap().to_string();
+            let mut args = vec![call[0], from.as_str(), "-o", out.as_str()];
+            args.extend_from_slice(&call[1..]);
+            let (code, said) = astar(&args);
+            assert_eq!(code, Some(0), "{} on the board placed by {}: {}", name, form, said);
+            let sc = scene(&out);
+            assert!(near(pad(&sc, "B1.1"), pads[0]) && near(pad(&sc, "B1.2"), pads[1]), "{} on the board placed by {}: B1 is at {:?} and {:?}", name, form, pad(&sc, "B1.1"), pad(&sc, "B1.2"));
+            // (on the back still)
+            let b1: Vec<_> = sc.pads.iter().filter(|p| p.ref_ == "B1").collect();
+            assert!(b1.len() == 2 && b1.iter().all(|p| p.back && !p.tht) && sc.parts.iter().any(|p| p.ref_ == "B1" && p.back), "{} on the board placed by {}: B1 is not on the back", name, form);
+            texts.push(std::fs::read_to_string(&out).unwrap());
+        }
+        assert!(house_form(&texts[0]) == texts[1], "{}: the two forms are moved to two boards", name);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A locked part is refused by `astar move` and by `astar free --move`, and no board is written. The
+/// lock is the board file's own: a part with a hole, which the scene calls fixed as it does a locked
+/// one, moves. K1 is locked as KiCad writes it; H1 has one through-hole pad.
+#[test]
+fn a_locked_part_is_refused_and_a_part_with_a_hole_moves() {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-locked-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("K1", 5.0, 5.0, "V"), ("T1", 15.0, 5.0, "V"), ("T2", 15.0, 9.0, "W")]);
+    let id = |n: usize| format!("00000000-0000-4000-8000-{:012}", n);
+    let h1 = format!(
+        "\t(footprint \"t:hole\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"{}\")\n\t\t(at 5 9)\n\t\t(property \"Reference\" \"H1\"\n\t\t\t(at 0 -1.5 0)\n\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"{}\")\n\t\t)\n\t\t(pad \"1\" thru_hole circle\n\t\t\t(at 0 0)\n\t\t\t(size 1.6 1.6)\n\t\t\t(drill 0.8)\n\t\t\t(layers \"*.Cu\")\n\t\t\t(net \"W\")\n\t\t\t(uuid \"{}\")\n\t\t)\n\t)\n",
+        id(500),
+        id(501),
+        id(502)
+    );
+    let text = std::fs::read_to_string(&bare).unwrap();
+    let open = "\t(footprint \"t:pad\"\n\t\t(layer \"F.Cu\")\n";
+    assert!(text.find(open) == text.find("\t(footprint") && text.contains("\t(gr_line"));
+    let text = text.replacen(open, "\t(footprint \"t:pad\"\n\t\t(locked yes)\n\t\t(layer \"F.Cu\")\n", 1).replacen("\t(gr_line", &format!("{}\t(gr_line", h1), 1);
+    std::fs::write(&bare, text).unwrap();
+    let board = dir.join("routed.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["route", &bare, "-o", &board]);
+    assert_eq!(code, Some(0), "{}", said);
+    let sc = scene(&board);
+    let fixed = |r: &str| sc.parts.iter().find(|p| p.ref_ == r).unwrap().fixed;
+    assert!(fixed("K1") && fixed("H1") && !fixed("T1"), "the scene calls the locked part and the part with a hole fixed");
+    let calls: [&[&str]; 2] = [&["move", "--part", "K1", "--by", "1,0"], &["free", "--move", "K1", "--by", "1,0"]];
+    for call in calls {
+        let out = dir.join(format!("{}.kicad_pcb", call[0])).to_str().unwrap().to_string();
+        let mut args = vec![call[0], board.as_str(), "-o", out.as_str()];
+        args.extend_from_slice(&call[1..]);
+        let (code, said) = astar(&args);
+        assert!(code == Some(2) && said.contains("K1 is locked") && !Path::new(&out).exists(), "astar {}: exit {:?}\n{}", call[0], code, said);
+    }
+    // the part with a hole: moved, its net joined again
+    let out = dir.join("holed.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "H1", "--by", "0.3,0"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: H1 moved"), "{}", said);
+    assert_eq!(pad(&scene(&out), "H1.1"), (5.3, 9.0));
+    let (code, said) = astar(&["route", &out, "-o", dir.join("whole.kicad_pcb").to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("2 of 2 nets joined, 0.0 mm, 0 vias"), "{}", said);
     std::fs::remove_dir_all(&dir).ok();
 }

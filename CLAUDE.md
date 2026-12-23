@@ -131,13 +131,14 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   reads the overlap as a joint, the route does not (`Scene::rim`, `route/old.rs`). Where that track
   cannot be laid the board is routed as KiCad reads it, and the move says the pad is joined by the
   rim alone. Of
-  any other net: its copper in a circle about the pad's middle, the pad's half diagonal and the
-  board's clearance in radius, a track by its middle line and a via by its copper (for the nets that
-  can be laid again whole the circle is wider by half their widest track), on the pad's own layers (a
-  track on the far side of the board from a pad on one side stays). A track that stays past the
-  circle can still be nearer the pad than its clearance, a wide one of a net whose copper is fixed or
-  one of a class that asks more than the board's clearance: it is not lifted, the move says the pad
-  stands too near it, and nothing is written. What a cut leaves on no pad comes
+  any other net: its copper in a circle about the pad's middle, the pad's half diagonal and the most
+  the copper there asks of the pad in radius (the pair's, as astar's check asks it: a track of a class
+  that asks more than the board's clearance widens the circle; never less than the board's
+  clearance), a track and a via each by its own copper (a track is cut where its
+  edge leaves the circle, its middle line half its own width further out), on the pad's own layers (a
+  track on the far side of the board from a pad on one side stays). What stands too near a moved pad
+  by that measure comes up and is laid again; the move saying after the route that what moved stands
+  too near what stayed is a fault. What a cut leaves on no pad comes
   up with it. Every net then stands as it lies, its copper its own job's (`route/warm.rs`), and each
   net cut is joined again by its job from what stands of it: the standing ends are the ends of what
   is laid, so the net keeps its order. A net that stands gives way only where a net is laid through
@@ -185,6 +186,14 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   move that closes with whole nets closes. `tests/moves.py BOARD MOVES.txt OUTDIR` runs a set of
   moves on one routed board (`tests/moves/4x4.txt`), one line a move, and reads each board written
   back by a move by nothing: run it after a change to the move's engine.
+  `tests/corpus_moves.py OUTDIR` moves parts on every corpus board, routed as the gate routes it: the
+  move by nothing, then a part of two pads, one of more, one on the other side and one with a
+  through-hole pad, picked by the board's order, each by 0.3 mm and the first also turned a quarter;
+  the routed board is routed again too. Each board written is read back by a move by nothing and
+  judged by KiCad's DRC against the routed board. It exits 1 for a fault of the move (a panic, an
+  exit that is no answer, a board written that is not whole or has an error KiCad did not find
+  before, or what moved standing too near what stayed after the route); a place astar refuses before
+  the route and a courtyard it names are the step's own.
   A pair laid again is laid first, as in a route from nothing: what stands in its line is lifted at
   once and routed again round it. With `--laid-first` so are the nets the move is for (the moved pads' own, and those
   that go the long way with a moved pad on their straight way): each is searched through standing copper at no price, and what
@@ -283,7 +292,12 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   was, in place of the pad's own shape, and there of the pad's own net alone, as without it. The route's flags are
   `astar route`'s, and `--plan` writes the patch's plan, its `bypass` rows for the pairs of the nets it
   laid. A pad left open, a part on another part's pads, or one too near what stays: the lines say
-  which, OUT is not written, exit 1. What astar's own check finds in the copper a move laid is said
+  which, OUT is not written, exit 1. Each is held to the board as it came: a pad that was open as
+  the board came and is open still is named (`PAD at X,Y was open as the board came and is open
+  still`, and counted in the last line) and keeps no move back, and a pad no nearer another net's
+  copper or pads than it stood as the board came is not said. A gap is short where astar's own check
+  finds it short: the route lays to within less of a clearance than the check lets pass. What astar's
+  own check finds in the copper a move laid is said
   beside the pads left open, counted by kind (`0 pad(s) open, and its own check finds 1 clearance`),
   in the move's last line and in the line of a level that does not close. A level that does not
   close, and is not the last the move tries, says its line and the move goes on to the next; the
@@ -326,7 +340,7 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
 
   The board is routed as `astar route` routes it. Round each pad still open, the copper within 2 mm is
   lifted, any net's, old or new, and those nets are routed again together with the pad's; a pad still
-  open gets 1 mm more, to `--reach` (3). Tracks are cut where they leave the reach, the tails the new
+  open gets 1 mm more, to `--reach` (3). Tracks are cut where their copper leaves the reach, the tails the new
   copper did not come back to are taken off, and the rest of the board is not touched. `--pin` frees
   the pads named on the board as it is, with no route first. `--move` moves the part first, where
   `astar scoot --part` would refuse for want of room, and frees its pads where they were and where they
