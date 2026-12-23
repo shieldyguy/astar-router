@@ -13,7 +13,9 @@
 //! at all where the net has a pour under both pads. A pair whose pads are further apart than that, or
 //! whose way round what stands between them is, has no job's track: its net joins the two like any
 //! other pads, and the report says which way was the shorter. The search stands on no node a track of
-//! that length could not pass (`search::Query::reach`), so it needs no count of nodes to stop it.
+//! that length could not pass (`search::Query::reach`), so it needs no count of nodes to stop it; the
+//! way it finds among those nodes is measured between the two pads' copper (`Router::off_pads`), and
+//! one longer than that length is not laid.
 //! A pair whose two pads copper that stands joins already (`Router::joined`) is laid no track: it
 //! would be a second way between them, and a net's copper is a tree.
 //!
@@ -138,8 +140,11 @@ impl Router {
     }
 
     /// What pair `k`'s capacitor is joined to: its pin, or, where another stated capacitor of the same
-    /// pin stands nearer the pin on that side and has its track, that capacitor's pad. Two capacitors
-    /// on one pin are a chain, the farther going on from the nearer, not two tracks to the pin.
+    /// pin has its track to the pin, stands nearer the pin, and stands nearer this capacitor than the
+    /// pin does, that capacitor's pad (the nearest the pin of those). Two capacitors on one pin are a
+    /// chain, the farther going on from the nearer, not two tracks to the pin; one on the pin's other
+    /// side is farther from this capacitor than the pin, and is no step on its way. Gaps are between
+    /// the pads' copper.
     pub(crate) fn chain(&self, k: usize) -> Vec<usize> {
         let (b, mates) = &self.old.near[k];
         let l = self.pad_layers(*b)[0];
@@ -151,9 +156,10 @@ impl Router {
             if k2 == k || laid.is_none() || !self.pad_layers(*c).contains(&l) || !ms.iter().any(|q| mates.contains(q)) {
                 continue;
             }
-            // (it was joined to the pin itself, and is the nearer of the two)
+            // (it was joined to the pin itself, is the nearer of the two, and is on this one's way)
             let g = gap(*c, ms);
-            if self.bypass_to.get(&k2).map_or(false, |t| t == ms) && g < mine && best.map_or(true, |x| g < x.0) {
+            let to = self.sc.pads[*b].shape.gap(&self.sc.pads[*c].shape);
+            if self.bypass_to.get(&k2).map_or(false, |t| t == ms) && g < mine && to < mine && best.map_or(true, |x| g < x.0) {
                 best = Some((g, *c));
             }
         }
@@ -256,10 +262,44 @@ impl Router {
         pieces
     }
 
-    /// A pair's track: found touching nothing and no longer than the way through the board, laid, and
-    /// locked. A pair whose pads copper that stands joins already (`joined`) is laid none; where the
-    /// caller says where copper changed (`Cfg::pairs_at`) it is looked at there all the same, and
-    /// one with a way now is noted (`Router::room`).
+    /// How much of a way lies between the copper of two pads, in mm: its length less what of it is on
+    /// either pad. (Each step between two nodes is looked at in eighths, and where one end of an
+    /// eighth is on a pad and the other off it, the pad's edge is found between them.)
+    pub(crate) fn off_pads(&self, path: &[Node], a: usize, b: usize) -> f64 {
+        let on = |x: f64, y: f64| self.sc.pads[a].shape.dist(x, y) <= 0.0 || self.sc.pads[b].shape.dist(x, y) <= 0.0;
+        let at = |n: &Node| (self.f.wx(n.2 as usize), self.f.wy(n.1 as usize));
+        let mut mm = 0.0;
+        for w in path.windows(2) {
+            let (p, q) = (at(&w[0]), at(&w[1]));
+            let len = (q.0 - p.0).hypot(q.1 - p.1);
+            let pt = |t: f64| (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t);
+            for k in 0..8 {
+                let (mut t0, mut t1) = (k as f64 / 8.0, (k + 1) as f64 / 8.0);
+                let (in0, in1) = (on(pt(t0).0, pt(t0).1), on(pt(t1).0, pt(t1).1));
+                if in0 == in1 {
+                    mm += if in0 { 0.0 } else { len / 8.0 };
+                    continue;
+                }
+                let (lo, hi) = (t0, t1);
+                for _ in 0..30 {
+                    let m = (t0 + t1) / 2.0;
+                    if on(pt(m).0, pt(m).1) == in0 {
+                        t0 = m;
+                    } else {
+                        t1 = m;
+                    }
+                }
+                mm += len * if in0 { hi - t1 } else { t0 - lo };
+            }
+        }
+        mm
+    }
+
+    /// A pair's track: found touching nothing, no longer between the two pads than the length at which
+    /// it is the longer way than through the board (`pair_reach`, `off_pads`), laid, and locked. A pair
+    /// whose pads copper that stands joins already (`joined`) is laid none; where the caller says where
+    /// copper changed (`Cfg::pairs_at`) it is looked at there all the same, and one with a way now is
+    /// noted (`Router::room`).
     pub(crate) fn route_pair(&mut self, j: usize) {
         self.jobs[j].done = true;
         if self.jobs[j].locked {
@@ -298,6 +338,14 @@ impl Router {
         let last = *path.last().unwrap();
         let Some(&t) = mates.iter().find(|&&q| self.pad_layers(q).contains(&l) && self.acc[q].iter().any(|a| (a.y, a.x) == (last.1, last.2))) else { return };
         let path = self.shape(net, path);
+        // (the search keeps every node within the reach of the two pads, and a way among such nodes can
+        // still be the longer: it is measured, between the two pads' copper as the reach is)
+        let run = self.off_pads(&path, b, t);
+        if run > reach {
+            self.bypass_ok.retain(|&c| c != b);
+            self.bypass_why.insert(b, format!("its way on {} is {:.1} mm between the two pads, and past {:.1} mm a track is the longer way: {}", self.sc.layers[l], run, reach, other));
+            return;
+        }
         // (laid as the tracks it is: where it runs through a pad of the net it ends in it, `near_pieces`)
         let pieces = self.near_pieces(net, &path, b, t);
         for (q, (_, _, nodes)) in pieces.iter().enumerate() {
@@ -305,10 +353,9 @@ impl Router {
         }
         self.lock_job(j);
         self.bypass_job.insert(k, (j, Some((t, path))));
-        let mm: f64 = self.jobs[j].tracks.iter().map(|t| t.length()).sum();
-        let nh = self.pair_reach(net, b, &mates, l, d, mm).2;
+        let nh = self.pair_reach(net, b, &mates, l, d, run).2;
         if let Some(f) = self.bypass_fig.get_mut(&b) {
-            (f.mm, f.nh) = (Some(mm), Some(nh));
+            (f.mm, f.nh) = (Some(run), Some(nh));
         }
         self.bypass_why.remove(&b);
         if !self.bypass_ok.contains(&b) {
@@ -322,6 +369,8 @@ impl Router {
     /// its way round is much the longer or there is none (`Cfg::rip_mm`, as for any copper), so it is
     /// the track that moves.
     pub(crate) fn yield_pairs(&mut self) {
+        // (the jobs that give their track up, and why)
+        let mut todo: Vec<(usize, String)> = Vec::new();
         for j in 0..self.jobs.len() {
             if self.jobs[j].kind.name != PAIR.name || !self.jobs[j].locked || !self.clashing(j) {
                 continue;
@@ -334,6 +383,14 @@ impl Router {
                     who.push(name);
                 }
             }
+            let b = self.old.near[k].0;
+            todo.push((j, format!("its track on {} was in the way of {}, whose way round it was much the longer or none", self.sc.layers[self.pad_layers(b)[0]], who.join(", "))));
+        }
+        let mut at = 0;
+        while at < todo.len() {
+            let (j, why) = todo[at].clone();
+            at += 1;
+            let Some(k) = self.bypass_job.iter().find(|x| x.1 .0 == j).map(|x| *x.0) else { continue };
             let b = self.old.near[k].0;
             self.jobs[j].locked = false;
             let objs = self.jobs[j].objs.clone();
@@ -351,7 +408,16 @@ impl Router {
             self.jobs[j].done = false;
             self.bypass_job.insert(k, (j, None));
             self.bypass_ok.retain(|&c| c != b);
-            self.bypass_why.insert(b, format!("its track on {} was in the way of {}, whose way round it was much the longer or none", self.sc.layers[self.pad_layers(b)[0]], who.join(", ")));
+            self.bypass_why.insert(b, why);
+            // A capacitor that goes on from this one's pad (`chain`) went on by the track that is gone:
+            // its own comes up with it and it looks again in its turn, after this one, for this
+            // capacitor's pad where this one finds another way and for the pin where it finds none.
+            let from = format!("{}.{}", self.sc.pads[b].ref_, self.sc.pads[b].num);
+            for (k2, (j2, laid)) in &self.bypass_job {
+                if *k2 != k && laid.is_some() && self.jobs[*j2].locked && self.bypass_to.get(k2).map_or(false, |t| t.as_slice() == [b]) && !todo.iter().any(|t| t.0 == *j2) {
+                    todo.push((*j2, format!("the capacitor it went on from, {}, gave its track up", from)));
+                }
+            }
         }
     }
 

@@ -21,7 +21,12 @@ fn wall(x0: f64, x1: f64) -> String {
 /// for tracks across the wall, and the pair's own track lies there. SIG has a pad each side of the
 /// wall, at x = 5. `more`: further pads; `open`: a second gap in the wall, x 8.1 to 8.9, one track wide.
 fn board(more: &[String], open: bool) -> Scene {
-    let mut pads = vec![pad("C1", "VCC", 4.0, 3.0), pad("U1", "VCC", 6.0, 3.0), pad("J1", "SIG", 5.0, 1.5), pad("J2", "SIG", 5.0, 7.0)];
+    board_j1(1.5, more, open)
+}
+
+/// `board` with SIG's upper pad J1 at y `j1`.
+fn board_j1(j1: f64, more: &[String], open: bool) -> Scene {
+    let mut pads = vec![pad("C1", "VCC", 4.0, 3.0), pad("U1", "VCC", 6.0, 3.0), pad("J1", "SIG", 5.0, j1), pad("J2", "SIG", 5.0, 7.0)];
     pads.extend_from_slice(more);
     scene(&pads, open, true)
 }
@@ -54,6 +59,12 @@ fn scene(pads: &[String], open: bool, one_layer: bool) -> Scene {
 
 fn pair() -> Cfg {
     let p = vec![("C1.1".to_string(), "U1.1".to_string())];
+    Cfg { near: p.clone(), bypass: p, ..Cfg::default() }
+}
+
+/// C1 and C2, both stated on the pin U1.
+fn two() -> Cfg {
+    let p = vec![("C1.1".to_string(), "U1.1".to_string()), ("C2.1".to_string(), "U1.1".to_string())];
     Cfg { near: p.clone(), bypass: p, ..Cfg::default() }
 }
 
@@ -97,10 +108,27 @@ fn a_pair_is_laid_and_locked_and_a_pair_past_its_reach_is_refused_and_said() {
 fn a_pair_a_net_has_no_way_but_through_gives_way_and_is_laid_again_round_it() {
     // SIG's only way across the wall is between the pair's pads, where the pair's track lies: the
     // track is lifted, SIG stands there, and the pair looks again and is laid round SIG's pad
-    let r = route(board(&[], false), &pair()).unwrap();
+    let r = route(board_j1(2.3, &[], false), &pair()).unwrap();
     assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
     assert!(crosses_between(&r, "SIG"));
     assert!(said(&r, "astar: bypass: 1 of 1 stated pairs").is_some(), "{:?}", r.lines(false));
+    // (its row gives the track between the two pads' copper, as its reach is measured)
+    let row = &rows_of(&r)[0];
+    assert!(row.1 && row.4.unwrap() > 3.0 && row.4.unwrap() <= row.5.unwrap(), "{:?}", row);
+}
+
+#[test]
+fn a_way_round_longer_than_the_reach_is_not_the_pairs_track() {
+    // SIG's pad stands further off, and the way round it is 5.2 mm between the pair's pads where a
+    // track past 4.0 mm is the longer way: every node of it is within that reach of the two pads, and
+    // the way among them is not. The pair has no track of its own, with both lengths said, and its
+    // net is joined like any
+    let r = route(board(&[], false), &pair()).unwrap();
+    assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
+    assert!(crosses_between(&r, "SIG"));
+    assert!(said(&r, "astar: bypass: 0 of 1 stated pairs").is_some(), "{:?}", r.lines(false));
+    let why = said(&r, "astar: bypass: C1.1=U1.1 (VCC) has no track of its own").unwrap();
+    assert!(why.contains("its way on F.Cu is 5.2 mm between the two pads, and past 4.0 mm a track is the longer way: two 0.60 mm vias and a track on B.Cu"), "{why}");
 }
 
 #[test]
@@ -129,4 +157,40 @@ fn two_capacitors_of_one_pin_are_a_chain() {
     let row = |c: &str| rows.iter().find(|x| x.get("cap").s() == Some(c)).unwrap();
     assert_eq!(row("C2.1").get("by").s(), Some("C1.1"));
     assert_eq!(row("C1.1").get("by").s(), None);
+}
+
+/// The plan's bypass rows: the capacitor's pad, is its track laid, the capacitor it goes on from, why
+/// it has none, its length and its reach in mm.
+fn rows_of(r: &Routed) -> Vec<(String, bool, Option<String>, Option<String>, Option<f64>, Option<f64>)> {
+    let plan = astar::json::parse(&r.plan()).unwrap();
+    plan.get("bypass").arr().iter().map(|x| (x.get("cap").s().unwrap().to_string(), x.get("laid").b(), x.get("by").s().map(str::to_string), x.get("why").s().map(str::to_string), x.get("mm").f(), x.get("reach").f())).collect()
+}
+
+#[test]
+fn a_capacitor_on_the_pins_other_side_is_no_step_of_a_chain() {
+    // C1 is the nearer the pin, on its right; C2 is on its left, nearer the pin than it is to C1: C2's
+    // track goes to the pin, 1.4 mm, not across the pin to C1
+    let sc = scene(&[pad("U1", "VCC", 6.0, 5.0), pad("C1", "VCC", 7.0, 5.0), pad("C2", "VCC", 4.0, 5.0)], false, true);
+    let r = route(sc, &two()).unwrap();
+    assert!(r.open_nets().is_empty());
+    assert!(said(&r, "astar: bypass: 2 of 2 stated pairs").is_some(), "{:?}", r.lines(false));
+    let rows = rows_of(&r);
+    let row = |c: &str| rows.iter().find(|x| x.0 == c).unwrap();
+    assert!(row("C1.1").1 && row("C1.1").2.is_none(), "{:?}", rows);
+    assert!(row("C2.1").1 && row("C2.1").2.is_none() && (row("C2.1").4.unwrap() - 1.4).abs() < 0.01, "{:?}", rows);
+}
+
+#[test]
+fn a_capacitor_that_went_on_from_one_that_gives_its_track_up_looks_again() {
+    // C2 goes on from C1, which has the pin's track across the gap in the wall. SIG has no way across
+    // the wall but through that track, and C1's way round SIG's pad is past its reach: C1 has no track
+    // of its own. C2's track, which went on by C1's, came up with it and looked for the pin: it has
+    // none of its own either, and its row does not say it is joined by C1's pad
+    let r = route(board(&[pad("C2", "VCC", 4.0, 4.5)], false), &two()).unwrap();
+    assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
+    assert!(said(&r, "astar: bypass: 0 of 2 stated pairs").is_some(), "{:?}", r.lines(false));
+    let rows = rows_of(&r);
+    let row = |c: &str| rows.iter().find(|x| x.0 == c).unwrap();
+    assert!(!row("C1.1").1 && row("C1.1").3.is_some(), "{:?}", rows);
+    assert!(!row("C2.1").1 && row("C2.1").2.is_none() && row("C2.1").3.is_some(), "{:?}", rows);
 }

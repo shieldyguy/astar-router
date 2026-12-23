@@ -67,7 +67,8 @@ pub(crate) struct ViaKind {
 
 /// A stated bypass pair as its track was measured (`bypass`): the gap between the two pads on their
 /// layer, how long a track may be before the other way is the shorter (`reach`, and `other` says that
-/// way), and the track as laid, its length in mm and its inductance in nH.
+/// way), and the track as laid: its length between the two pads' copper in mm, as the reach is
+/// measured (`bypass::off_pads`), and that length's inductance in nH.
 pub struct PairFig {
     pub gap: f64,
     pub reach: f64,

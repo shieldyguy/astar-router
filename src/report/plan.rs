@@ -183,8 +183,9 @@ pub struct Pair {
     pub pin_layer: String,
     pub cap_at: (f64, f64),
     pub cap_layer: String,
-    /// the track as laid, mm and nH; the gap between the pads and the longest a track may be, mm; the
-    /// other way that length was measured against (none of these for a pair that had no job)
+    /// the track as laid, mm between the two pads' copper and that length's nH; the gap between the
+    /// pads and the longest a track between them may be, mm; the other way that length was measured
+    /// against (none of these for a pair that had no job)
     pub mm: Option<f64>,
     pub nh: Option<f64>,
     pub gap: Option<f64>,

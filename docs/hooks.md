@@ -74,8 +74,9 @@ A job is what the negotiation routes, lifts and routes again. Its kind says how.
 one surface pad into its net's plane) and `RELIEF` (`src/route/fill.rs`: the short tracks a plane's pin
 gets where its relief has too few spokes) and `PAIR` (`src/route/bypass.rs`: a stated bypass pair's
 track from pin to capacitor, routed before every other job, the nearest pairs first; laid and locked
-where a way is found that touches nothing and is no longer than the length at which the track's
-inductance is that of the way through the board (`pair_reach`), as the tracks that end in each pad of
+where a way is found that touches nothing and is no longer, between the two pads' copper, than the
+length at which the track's inductance is that of the way through the board (`pair_reach`; the way
+found is measured, `off_pads`, and a longer one is not laid), as the tracks that end in each pad of
 its net it runs through (`near_pieces`), none where copper that stands joins
 the two pads already (`Router::joined`), and lifted when a net is laid
 through it, to look again for another way that touches nothing (`yield_pairs`); the net's `NET` job, tied to it by `deps`, starts with the track in its
