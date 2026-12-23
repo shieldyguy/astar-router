@@ -232,6 +232,15 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   changed beside it is as the board came, and nothing is said of it; a
   route from nothing says nothing of any. A differential pair's line (`astar: pair: ...`) is a move's
   only for a pair it opened, one with a net among those it laid again.
+  A pair the board carries laid side by side is not laid again as a pair by a move that cuts one
+  half of it: that half is joined again as a net alone, and the pair's line is `the board carries
+  track of it already: no pair is laid, and what is open of it is routed as two nets`.
+  `astar move --again HALF` on the board written lays the pair again, side by side where its two
+  tracks have a way between copper that stays. The track of a net the run states a near or bypass
+  pair on stays, and where such tracks shut the two tracks in, the line is `routed as two nets, not
+  as a pair: ...` and names none of them: the pair is laid side by side when those nets are named
+  beside it, `--again HALF,NET,...`, and they are laid again with it (move 1 of
+  `tests/moves/4x4.txt`: `--again USB_DP,MCU_SAI_FS_A,MCU_SAI_SD_A` on the board it writes).
   Fixed, and only cut where a moved pad stood or now stands: the rest of such a net's copper (what
   joins two pads: a bypass pair's track, a tie), the copper of a net with a tap, and of a pair or a
   net with no pour that the run states a near or bypass pair on unless the move unsettles it (then, with more than the least lifted, it
