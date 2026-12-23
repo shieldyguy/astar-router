@@ -1060,6 +1060,12 @@ impl<'a> Work<'a> {
             Some((at, with)) => edits.replace(d, at, with),
             None => return Err(format!("{} has no place on the board to move from", name)),
         }
+        // (its own rule areas with it)
+        for k in zone_points(d, fp) {
+            if let Some(with) = self.shifted(k, by) {
+                edits.replace(d, k, with);
+            }
+        }
         // what moves with the part: its pads, and the vias in them
         let in_pad = |v: &Via| pads.iter().any(|&p| self.sc.pads[p].net != 0 && self.pad_net(p) == v.net && (v.lo..=v.hi).any(|l| self.pad_on(p, l)) && self.sc.pads[p].shape.dist(v.at.0, v.at.1) <= 0.0);
         let mut vias: Vec<usize> = (0..self.vias.len()).filter(|&v| in_pad(&self.vias[v])).collect();

@@ -1129,6 +1129,12 @@ fn a_parts_own_rule_area_moves_and_turns_with_it() {
     let (code, said) = astar(&["free", &board, "-o", &slid, "--move", "K1", "--by", "0,-2"]);
     assert_eq!(code, Some(0), "{}", said);
     assert_eq!(area(&slid), (4.0, 4.0, 6.0, 5.0));
+    // and a nudge by `astar scoot --part`, its track drawn along with it
+    let nudged = dir.join("nudged.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["scoot", &board, "-o", &nudged, "--part", "K1", "--by", "0,-0.5"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert_eq!(pad(&scene(&nudged), "K1.1"), (5.0, 4.5));
+    assert_eq!(area(&nudged), (4.0, 5.5, 6.0, 6.5));
     std::fs::remove_dir_all(&dir).ok();
 }
 
