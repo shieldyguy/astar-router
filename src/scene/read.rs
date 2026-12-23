@@ -226,6 +226,7 @@ impl Scene {
             again: Vec::new(),
             tear: false,
             rim: Vec::new(),
+            lifts: Vec::new(),
         })
     }
 }

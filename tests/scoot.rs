@@ -786,6 +786,11 @@ fn pair_board(name: &str) -> (PathBuf, String) {
 
 /// `pair_board` with one-pad parts beside the pair (`one_pad`).
 fn pair_board_with(name: &str, others: &[(&str, f64, f64, &str)]) -> (PathBuf, String) {
+    pair_board_stated(name, others, &[])
+}
+
+/// `pair_board_with`, routed with these flags too (the pairs the run states).
+fn pair_board_stated(name: &str, others: &[(&str, f64, f64, &str)], flags: &[&str]) -> (PathBuf, String) {
     let dir = std::env::temp_dir().join(format!("astar-scoot-{}-{}", name, std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let id = |n: usize| format!("00000000-0000-4000-8000-{:012}", n);
@@ -815,7 +820,8 @@ fn pair_board_with(name: &str, others: &[(&str, f64, f64, &str)]) -> (PathBuf, S
     let bare = dir.join("bare.kicad_pcb");
     std::fs::write(&bare, text).unwrap();
     let board = dir.join("pair.kicad_pcb").to_str().unwrap().to_string();
-    let (code, said) = astar(&["route", bare.to_str().unwrap(), "-o", &board, "-v"]);
+    let args: Vec<&str> = ["route", bare.to_str().unwrap(), "-o", &board, "-v"].into_iter().chain(flags.iter().copied()).collect();
+    let (code, said) = astar(&args);
     assert_eq!(code, Some(0), "{}", said);
     assert!(said.contains("USB_P and its mate: laid as a pair on F.Cu"), "{}", said);
     (dir, board)
@@ -836,6 +842,159 @@ fn a_pairs_half_named_to_be_laid_again_is_laid_with_its_mate_as_the_pair() {
         assert_eq!(code, Some(0), "{}", said);
         assert!(said.contains("2 of 2 nets joined, 0.0 mm, 0 vias"), "{}", said);
     }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Every net of a board is joined by the copper it has: a route of it lays nothing.
+fn lays_nothing(dir: &Path, board: &str) {
+    let again = dir.join("again.kicad_pcb");
+    let (code, said) = astar(&["route", board, "-o", again.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains(" nets joined, 0.0 mm, 0 vias"), "{}", said);
+}
+
+/// How far a board carries USB_P and USB_N side by side, and how far apart, mm: the straight track
+/// of the one along straight track of the other on one layer, the two the same distance apart from
+/// end to end of what they share; of the distances found, the one the most track lies at.
+fn side_by_side(sc: &Scene) -> (f64, f64) {
+    let lines = |net: &str| -> Vec<(usize, [f64; 4])> {
+        let k = sc.nets.iter().position(|n| n.name == net).unwrap() as u16;
+        sc.copper.tracks.iter().filter(|t| t.net == k).flat_map(|t| t.path.iter().filter_map(move |q| match q {
+            PathPiece::Line(v) => Some((t.layer, *v)),
+            _ => None,
+        })).collect()
+    };
+    // (mm, by the distance in microns)
+    let mut at_pitch: std::collections::BTreeMap<i64, f64> = std::collections::BTreeMap::new();
+    for (la, a) in lines("USB_P") {
+        let len = (a[2] - a[0]).hypot(a[3] - a[1]);
+        let u = ((a[2] - a[0]) / len, (a[3] - a[1]) / len);
+        let at = |x: f64, y: f64| ((x - a[0]) * u.0 + (y - a[1]) * u.1, (y - a[1]) * u.0 - (x - a[0]) * u.1);
+        for (_, b) in lines("USB_N").into_iter().filter(|b| b.0 == la) {
+            let ((s0, e0), (s1, e1)) = (at(b[0], b[1]), at(b[2], b[3]));
+            let (lo, hi) = (s0.min(s1).max(0.0), s0.max(s1).min(len));
+            if hi - lo > 1e-6 && (e0 - e1).abs() < 1e-3 {
+                *at_pitch.entry((e0.abs() * 1000.0).round() as i64).or_default() += hi - lo;
+            }
+        }
+    }
+    at_pitch.into_iter().map(|(um, mm)| (mm, um as f64 / 1000.0)).fold((0.0, 0.0), |a, b| if b.0 > a.0 { b } else { a })
+}
+
+/// A move that sets a pad down on a pair the board carries side by side lays the pair again as a
+/// pair: both its nets come up, and the two tracks go round the pad together. (Each half cut at the
+/// pad and joined again as a net alone, the pair was torn there.)
+#[test]
+fn a_move_that_cuts_a_pair_the_board_carries_side_by_side_lays_it_again_as_a_pair() {
+    let (dir, board) = pair_board_with("torn", &[("M1", 10.0, 2.0, "Q")]);
+    let (was, pitch) = side_by_side(&scene(&board));
+    assert!(was > 7.0, "{} mm at {}", was, pitch);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "M1", "--to", "7,5"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("USB_P and its mate: laid as a pair on F.Cu"), "{}", said);
+    assert!(said.contains("Laid again whole: the halves of a pair the cut took track of (USB_N USB_P)"), "{}", said);
+    // (round the pad, the two still side by side for most of the way, and on the front alone)
+    let after = scene(&out);
+    let (mm, as_laid) = side_by_side(&after);
+    assert!(mm > was / 2.0 && as_laid == pitch, "{} mm at {}, {} mm at {} before: {}", mm, as_laid, was, pitch, said);
+    assert!(after.copper.vias.is_empty(), "{}", said);
+    lays_nothing(&dir, &out);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A pair laid again by a move that the board leaves no way takes with it the nets with track that
+/// stays on the rim of what its two tracks can reach. V and W each have a stated near pair, so
+/// their track is fixed in a move: a column down the board with one lane in it, where the pair
+/// runs. A pad set down in the lane cuts the pair. Laid again as a pair it has no way through the
+/// column as it stands; V and W come up with it, the pair goes between V's two pads or W's, and V
+/// and W are joined again. The last line says why each net was laid again whole.
+#[test]
+fn a_pair_laid_again_takes_the_nets_whose_track_shuts_it_in() {
+    let column = [("V1", 7.0, 0.8, "V"), ("V2", 7.0, 4.1, "V"), ("W2", 7.0, 5.9, "W"), ("W1", 7.0, 9.2, "W"), ("M1", 10.0, 2.0, "Q")];
+    let stated = ["--near", "V2.1=V1.1", "--near", "W2.1=W1.1"];
+    let (dir, board) = pair_board_stated("shut", &column, &stated);
+    let before = scene(&board);
+    assert!(straight(&before, "V", (7.0, 0.8), (7.0, 4.1)) && straight(&before, "W", (7.0, 5.9), (7.0, 9.2)), "the column stands as two straight tracks");
+    let (was, pitch) = side_by_side(&before);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let args: Vec<&str> = ["move", &board, "-o", &out, "--part", "M1", "--to", "7,5"].into_iter().chain(stated).collect();
+    let (code, said) = astar(&args);
+    assert_eq!(code, Some(0), "{}", said);
+    let line = said.lines().find(|l| l.contains("what stays on the board leaves the two tracks no way")).unwrap_or_else(|| panic!("{}", said));
+    assert_eq!(line, "astar: move: USB_P and its mate, laid again as a pair: what stays on the board leaves the two tracks no way, with track or a via of V, W on the rim of what they can reach: routed again with those nets laid again whole too", "{}", said);
+    assert!(said.contains("USB_P and its mate: laid as a pair on F.Cu"), "{}", said);
+    assert!(said.contains("Laid again whole: the halves of a pair the cut took track of (USB_N USB_P), those with track or a via on the rim of a pair laid again that the board left no way (V W)"), "{}", said);
+    let (mm, as_laid) = side_by_side(&scene(&out));
+    assert!(mm > was / 2.0 && as_laid == pitch, "{} mm at {}, {} mm at {} before: {}", mm, as_laid, was, pitch, said);
+    lays_nothing(&dir, &out);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A pair the move takes up that has no way as a pair is cut at the moved pads and joined as its
+/// two nets, as a net is. The column is pads alone here, of nets with no track: nothing can come up
+/// to let the pair through, and the move says why it is not laid again as a pair.
+#[test]
+fn a_pair_with_no_way_as_a_pair_after_a_move_is_cut_and_joined_as_its_nets() {
+    let ys = [0.5, 1.4, 2.3, 3.2, 4.1, 5.9, 6.8, 7.7, 8.6, 9.5];
+    let names: Vec<(String, String)> = (0..ys.len()).map(|k| (format!("K{}", k + 1), format!("K{}", k + 1))).collect();
+    let mut column: Vec<(&str, f64, f64, &str)> = names.iter().zip(ys).map(|((r, n), y)| (r.as_str(), 7.0, y, n.as_str())).collect();
+    column.push(("M1", 10.0, 2.0, "Q"));
+    let (dir, board) = pair_board_with("apart", &column);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "M1", "--to", "7,5"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: USB_P and its mate are not laid again as a pair (the two tracks side by side find no way on F.Cu from its pads to its pads): routed again with the pair cut at the moved pads and joined as its two nets"), "{}", said);
+    assert!(said.contains("USB_P and its mate: the board carries track of it already"), "{}", said);
+    assert!(!said.to_lowercase().contains("laid again whole"), "{}", said);
+    lays_nothing(&dir, &out);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// What came up for a pair that then has no way as a pair stands again, and the move says which.
+/// The column of V and W as above, and behind it a second column of pads alone, of nets with no
+/// track, its lane level with the first's: with V and W up the pair has a way through the first
+/// column and none on to the lane of the second, between the two. It is cut at the moved pads and
+/// joined as its nets, and V and W stand as they lay.
+#[test]
+fn what_came_up_for_a_pair_that_is_then_set_apart_stands_again() {
+    let ys = [0.5, 1.4, 2.3, 3.2, 4.1, 5.9, 6.8, 7.7, 8.6, 9.5];
+    let names: Vec<(String, String)> = (0..ys.len()).map(|k| (format!("K{}", k + 1), format!("K{}", k + 1))).collect();
+    let mut column: Vec<(&str, f64, f64, &str)> = vec![("V1", 5.0, 0.8, "V"), ("V2", 5.0, 4.1, "V"), ("W2", 5.0, 5.9, "W"), ("W1", 5.0, 9.2, "W")];
+    column.extend(names.iter().zip(ys).map(|((r, n), y)| (r.as_str(), 6.2, y, n.as_str())));
+    column.push(("M1", 10.0, 2.0, "Q"));
+    let stated = ["--near", "V2.1=V1.1", "--near", "W2.1=W1.1"];
+    let (dir, board) = pair_board_stated("back", &column, &stated);
+    let stands = |sc: &Scene| straight(sc, "V", (5.0, 0.8), (5.0, 4.1)) && straight(sc, "W", (5.0, 5.9), (5.0, 9.2));
+    assert!(stands(&scene(&board)), "the column stands as two straight tracks");
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let args: Vec<&str> = ["move", &board, "-o", &out, "--part", "M1", "--to", "5,5"].into_iter().chain(stated).collect();
+    let (code, said) = astar(&args);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("with track or a via of V, W on the rim of what they can reach: routed again with those nets laid again whole too"), "{}", said);
+    assert!(said.contains("astar: move: USB_P and its mate are not laid again as a pair (the two tracks side by side find no way on F.Cu from its pads to its pads): routed again with the pair cut at the moved pads and joined as its two nets; V, W, that came up for it, stand again"), "{}", said);
+    assert!(!said.to_lowercase().contains("laid again whole:"), "{}", said);
+    assert!(stands(&scene(&out)), "V and W stand as they lay: {}", said);
+    lays_nothing(&dir, &out);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A pair that is routed first anyway, here named to be laid again with the move that cuts it, and
+/// has no way as a pair is two nets as the route leaves them: it is not set apart, there being
+/// nothing to route again without it, and its own line says why it is no pair.
+#[test]
+fn a_pair_routed_first_anyway_that_has_no_way_is_not_set_apart() {
+    let ys = [0.5, 1.4, 2.3, 3.2, 4.1, 5.9, 6.8, 7.7, 8.6, 9.5];
+    let names: Vec<(String, String)> = (0..ys.len()).map(|k| (format!("K{}", k + 1), format!("K{}", k + 1))).collect();
+    let mut column: Vec<(&str, f64, f64, &str)> = names.iter().zip(ys).map(|((r, n), y)| (r.as_str(), 7.0, y, n.as_str())).collect();
+    column.push(("M1", 10.0, 2.0, "Q"));
+    let (dir, board) = pair_board_with("anyway", &column);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "M1", "--to", "7,5", "--again", "USB_P"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(!said.contains("are not laid again as a pair"), "{}", said);
+    assert!(said.contains("USB_P and its mate: routed as two nets, not as a pair: the two tracks side by side find no way on F.Cu from its pads to its pads"), "{}", said);
+    lays_nothing(&dir, &out);
     std::fs::remove_dir_all(&dir).ok();
 }
 

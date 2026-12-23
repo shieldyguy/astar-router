@@ -46,6 +46,11 @@ pub(crate) struct Duo {
     pub off: bool,
     /// what the plan says of it
     pub said: String,
+    /// where its two tracks found no way at the last try because the board itself leaves them none,
+    /// by either hand: the other nets with track or a via that stays on the rim of what the tracks
+    /// can reach (`Router::shut_by`), the net with the most of the rim first. Empty after any other
+    /// try.
+    pub shut: Vec<u16>,
 }
 
 /// A net's half of its pair: the track from pad to pad, the two pads it joins, and the nodes that stand
@@ -199,6 +204,57 @@ fn ends(sc: &Scene, p: usize, n: usize) -> Option<[(usize, usize); 2]> {
     Some([shared[bi], shared[bj]])
 }
 
+/// A pair's own sizes: its width, its gap, which is no less than the clearance between its nets, and
+/// that clearance.
+fn sizes(sc: &Scene, i: usize) -> (f64, f64, f64) {
+    let (p, n) = (sc.pairs[i].p as usize, sc.pairs[i].n as usize);
+    let clr = sc.rules.clearance.max(sc.nets[p].clearance).max(sc.nets[n].clearance);
+    let width = sc.pairs[i].width.unwrap_or(sc.nets[p].width.max(sc.nets[n].width));
+    (width, sc.pairs[i].gap.unwrap_or(clr).max(clr), clr)
+}
+
+/// How far the board's own copper carries a pair side by side, in mm: the straight track of its one
+/// net that lies along straight track of the other on the same layer, the two middle lines the
+/// pair's width and its gap apart from end to end of the stretch they share. To `geom::SLACK`, which
+/// is what the rounding of a board that is written is let. Two nets of a pair that were routed as
+/// two nets lie a grid step or more apart, and carry none unless that is the pair's own pitch.
+pub(crate) fn carried(sc: &Scene, i: usize) -> f64 {
+    let (p, n) = (sc.pairs[i].p, sc.pairs[i].n);
+    let (width, gap, _) = sizes(sc, i);
+    let pitch = width + gap;
+    let lines = |net: u16| -> Vec<(usize, Pt, Pt)> {
+        sc.copper.tracks.iter().filter(|t| t.net == net && !t.drawn).flat_map(|t| t.path.iter().filter_map(move |q| match q {
+            crate::scene::PathPiece::Line(v) => Some((t.layer, (v[0], v[1]), (v[2], v[3]))),
+            _ => None,
+        })).collect()
+    };
+    let (of_p, of_n) = (lines(p), lines(n));
+    let mut mm = 0.0;
+    for &(la, a0, a1) in &of_p {
+        let len = hypot(a1.0 - a0.0, a1.1 - a0.1);
+        if len < crate::geom::SLACK {
+            continue;
+        }
+        let u = ((a1.0 - a0.0) / len, (a1.1 - a0.1) / len);
+        // (a point of the other net's piece: how far along this piece it lies, and how far to its left)
+        let at = |q: Pt| ((q.0 - a0.0) * u.0 + (q.1 - a0.1) * u.1, (q.1 - a0.1) * u.0 - (q.0 - a0.0) * u.1);
+        for &(_, b0, b1) in of_n.iter().filter(|b| b.0 == la) {
+            let ((s0, e0), (s1, e1)) = (at(b0), at(b1));
+            let (lo, hi) = (s0.min(s1).max(0.0), s0.max(s1).min(len));
+            if hi - lo <= crate::geom::SLACK {
+                continue;
+            }
+            // (the other piece's distance at the two ends of the stretch they share)
+            let off = |s: f64| e0 + (e1 - e0) * (s - s0) / (s1 - s0);
+            let (d0, d1) = (off(lo), off(hi));
+            if d0 * d1 > 0.0 && (d0.abs() - pitch).abs() <= crate::geom::SLACK && (d1.abs() - pitch).abs() <= crate::geom::SLACK {
+                mm += hi - lo;
+            }
+        }
+    }
+    mm
+}
+
 /// The pairs of the scene that can be routed side by side, each with a net of its own for its centre
 /// line added to the scene; and what the plan says of those that cannot: (net, why).
 pub(crate) fn plan(sc: &mut Scene, skip: bool) -> (Vec<Duo>, Vec<(u16, String)>) {
@@ -234,10 +290,7 @@ pub(crate) fn plan(sc: &mut Scene, skip: bool) -> (Vec<Duo>, Vec<(u16, String)>)
             not.push(two(format!("its pads' layer, {}, is not open to its tracks", sc.layers[layer])));
             continue;
         }
-        // the pair's own sizes: its width, and its gap, which is no less than the clearance between its nets
-        let clr = sc.rules.clearance.max(sc.nets[p].clearance).max(sc.nets[n].clearance);
-        let width = sc.pairs[i].width.unwrap_or(sc.nets[p].width.max(sc.nets[n].width));
-        let gap = sc.pairs[i].gap.unwrap_or(clr).max(clr);
+        let (width, gap, clr) = sizes(sc, i);
         // the centre line's net keeps from everything what the outer edge of either track must: half the
         // pair's breadth more than the clearance. It is searched at the narrowest a track of its width is
         // drawn (`Router::w_min`), so it keeps the difference to its full width too: the pair is never narrowed.
@@ -253,7 +306,7 @@ pub(crate) fn plan(sc: &mut Scene, skip: bool) -> (Vec<Duo>, Vec<(u16, String)>)
         // (kept to the pair's layer: its search never looks on another)
         line.keep = 1 << layer;
         sc.nets.push(line);
-        duos.push(Duo { name: sc.pairs[i].name.clone(), p: p as u16, n: n as u16, centre, layer, width, gap, ends: e, fails: 0, off: false, said: String::new() });
+        duos.push(Duo { name: sc.pairs[i].name.clone(), p: p as u16, n: n as u16, centre, layer, width, gap, ends: e, fails: 0, off: false, said: String::new(), shut: Vec::new() });
     }
     (duos, not)
 }
@@ -346,6 +399,13 @@ impl Router {
     /// The pair a net is in, while that pair is still routed side by side.
     pub(crate) fn duo_of(&self, net: u16) -> Option<usize> {
         self.duos.iter().position(|d| !d.off && (d.p == net || d.n == net))
+    }
+
+    /// The pairs as the route left them: each with its two nets, whether its two tracks stand side by
+    /// side (`Job::trunk`), and, where they found no way because the board itself leaves them none,
+    /// the nets with track or a via that stays on the rim of what they can reach (`Duo::shut`).
+    pub(crate) fn pairs_left(&self) -> Vec<(u16, u16, bool, Vec<u16>)> {
+        self.duos.iter().map(|d| (d.p, d.n, [d.p, d.n].iter().all(|&k| self.net_job(k).map_or(false, |j| self.jobs[j].trunk.is_some())), d.shut.clone())).collect()
     }
 
     /// The job that routes a net's pads (`net::NET`).
@@ -500,6 +560,13 @@ impl Router {
             self.lift(nj);
         }
         let laid = self.lay_duo(di, pj, nj);
+        // (the board leaves it no way, and a net the move can take up has track or a via on the rim
+        // of what it can reach: the move routes again with that net up, and nothing more is routed
+        // here, `Scene::lifts`)
+        if !laid && self.duos[di].shut.iter().any(|k| self.sc.lifts.contains(k)) {
+            self.halt = true;
+            return;
+        }
         self.route_tree(pj);
         self.route_tree(nj);
         if !laid {
@@ -537,6 +604,8 @@ impl Router {
         let (p, n) = (self.duos[di].p, self.duos[di].n);
         let d = (w + gap) / 2.0;
         let two = |why: String| format!("routed as two nets, not as a pair: {}", why);
+        // (what an earlier try said of the rim is not this try's to say)
+        self.duos[di].shut.clear();
         // the ports at each end: the centre line runs from one of the first part's to one of the second's
         let (from, to) = (self.ports(di, e[0], leans), self.ports(di, e[1], leans));
         if from.is_empty() || to.is_empty() {
@@ -552,6 +621,10 @@ impl Router {
         let cells = (self.f.w * self.f.h) as u64;
         let mut found: Option<(Vec<Node>, bool)> = None;
         let mut matched = false;
+        // (where the board itself leaves the two tracks no way by any hand they are tried by: whose
+        // track or via is on the rim of what they can reach, each rim node the once over the hands)
+        let mut walled = true;
+        let mut rim: std::collections::BTreeMap<u16, Vec<usize>> = std::collections::BTreeMap::new();
         for left in [true, false] {
             let sources: Vec<(u8, u16, u16, u32)> = from.iter().zip(&hf).filter(|(_, h)| **h == left).map(|(q, _)| (layer as u8, q.node.1 as u16, q.node.0 as u16, 0)).collect();
             let ends: Vec<(usize, usize)> = to.iter().zip(&ht).filter(|(_, h)| **h == left).map(|(q, _)| q.node).collect();
@@ -568,7 +641,16 @@ impl Router {
             let what = if self.cfg.verbose { format!("pair {}", self.duos[di].name) } else { String::new() };
             let ask = Ask { net, sources, tbox, tlayers: 1 << layer, plane_goal: None, own_vias: Vec::new(), own_pads: Vec::new(), via_mm: 1.0e4, rip_mm: if self.laid_first(net) { 0.0 } else { self.cfg.rip_mm }, hard: 30_000 + cells / 40, cap: 400_000 + cells / 4, shut: self.laid_first(net), down: false, full: false, what };
             // where the board itself leaves the two tracks no way there is nothing to search for
-            let way = if self.walled_in(&ask) { None } else { self.solve(&ask) };
+            let way = if self.walled_in(&ask) {
+                let to: Vec<usize> = ends.iter().map(|&(x, y)| self.f.idx(layer, y, x)).collect();
+                for (k, nodes) in self.shut_by(&ask, &to) {
+                    rim.entry(k).or_default().extend(nodes);
+                }
+                None
+            } else {
+                walled = false;
+                self.solve(&ask)
+            };
             self.search.clear_targets();
             if let Some(w) = way {
                 if found.as_ref().map_or(true, |f| (w.1, w.0.len()) < (f.1, f.0.len())) {
@@ -583,7 +665,19 @@ impl Router {
         }
         let on = self.sc.layers[layer].clone();
         let Some((path, may_clash)) = found else {
-            self.duos[di].said = two(format!("the two tracks side by side find no way on {} from its pads to its pads", on));
+            // (a hand that had ground to its ports and found no way in its search says nothing of the
+            // board: nets are named only where no hand had ground. The pair's own two nets are not
+            // among them: a via of theirs that the board came with is the pair's own)
+            let mut shut: Vec<(usize, u16)> = if walled {
+                rim.into_iter().filter(|(k, _)| *k != p && *k != n).map(|(k, mut nodes)| { nodes.sort_unstable(); nodes.dedup(); (nodes.len(), k) }).collect()
+            } else {
+                Vec::new()
+            };
+            shut.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            let shut: Vec<u16> = shut.into_iter().map(|x| x.1).collect();
+            let by = if shut.is_empty() { String::new() } else { format!(": what stays on the board leaves them none, with track or a via of {} on the rim of what they can reach", shut.iter().map(|&k| self.sc.nets[k as usize].name.as_str()).collect::<Vec<_>>().join(", ")) };
+            self.duos[di].said = two(format!("the two tracks side by side find no way on {} from its pads to its pads{}", on, by));
+            self.duos[di].shut = shut;
             return (false, false);
         };
         // what the line runs through is the pair's clash, noted on the lead
@@ -723,6 +817,30 @@ impl Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a board carries of a pair side by side is the track of its two nets that lies the pair's
+    /// width and gap apart, as far as the two run along each other. A track a grid step further off,
+    /// one that slants away, and one on another layer carry none.
+    #[test]
+    fn a_board_carries_a_pair_as_far_as_its_two_tracks_lie_the_pairs_width_and_gap_apart() {
+        let j = crate::json::parse(&std::fs::read_to_string(format!("{}/tests/scenes/pair.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+        let bare = crate::json::write(&j);
+        let with = |tracks: &[String]| Scene::from_json(&crate::json::parse(&format!("{}, \"copper\": {{\"tracks\": [{}]}}}}", bare.trim_end().trim_end_matches('}'), tracks.join(", "))).unwrap()).unwrap();
+        let track = |net: &str, layer: &str, v: [f64; 4]| format!(r#"{{"net": "{}", "layer": "{}", "width": 0.2, "path": [{{"line": [{}, {}, {}, {}]}}]}}"#, net, layer, v[0], v[1], v[2], v[3]);
+        let of = |dm: String| {
+            let sc = with(&[track("DP", "F.Cu", [2.0, 3.0, 8.0, 3.0]), dm]);
+            let i = sc.pairs.iter().position(|p| p.name == "USB").unwrap();
+            carried(&sc, i)
+        };
+        // (the pair is 0.2 wide and 0.2 apart: its middle lines 0.4 apart. The two share 4 mm)
+        assert!((of(track("DM", "F.Cu", [4.0, 3.4, 10.0, 3.4])) - 4.0).abs() < 1e-9);
+        assert!((of(track("DM", "F.Cu", [10.0, 2.6, 4.0, 2.6])) - 4.0).abs() < 1e-9, "the other side, drawn the other way");
+        assert!((of(track("DM", "F.Cu", [4.0, 3.4003, 10.0, 3.4003])) - 4.0).abs() < 1e-9, "what a written board is rounded by");
+        assert_eq!(of(track("DM", "F.Cu", [4.0, 3.5, 10.0, 3.5])), 0.0, "a grid step further off");
+        assert_eq!(of(track("DM", "F.Cu", [4.0, 3.4, 10.0, 3.6])), 0.0, "slanting away");
+        assert_eq!(of(track("DM", "B.Cu", [4.0, 3.4, 10.0, 3.4])), 0.0, "on another layer");
+        assert_eq!(of(track("DM", "F.Cu", [8.5, 3.4, 10.0, 3.4])), 0.0, "past its end");
+    }
 
     #[test]
     fn a_line_drawn_beside_another_keeps_its_distance_round_a_corner() {

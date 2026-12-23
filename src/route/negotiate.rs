@@ -29,7 +29,7 @@ fn route(r: &mut Router) {
 
 impl Router {
     pub(crate) fn out_of_time(&self) -> bool {
-        self.cfg.budget_s > 0.0 && self.t0.elapsed().as_secs_f64() > self.cfg.budget_s
+        self.halt || (self.cfg.budget_s > 0.0 && self.t0.elapsed().as_secs_f64() > self.cfg.budget_s)
     }
 
     pub(crate) fn route_job(&mut self, j: usize) {

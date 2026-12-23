@@ -189,6 +189,10 @@ pub fn route(mut sc: Scene, cfg: &Cfg) -> Result<Routed, Error> {
     }
     let r = &mut out.router;
     for (i, p) in PASSES.iter().enumerate() {
+        // (a routing ended for the move that asked for it, `Router::halt`: nothing of it is kept)
+        if r.halt {
+            break;
+        }
         if let (Step::Finish(f), true) = (p.step, on(cfg, i)) {
             r.clock.enter(i);
             f(r);
