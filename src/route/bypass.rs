@@ -14,10 +14,14 @@
 //! whose way round what stands between them is, has no job's track: its net joins the two like any
 //! other pads, and the report says which way was the shorter. The search stands on no node a track of
 //! that length could not pass (`search::Query::reach`), so it needs no count of nodes to stop it; a
-//! way among those nodes can still be the longer, so the track is measured as it is laid, between the
-//! two pads' copper (`Router::off_pads`), and one longer than that length comes up again.
+//! way among those nodes can still be the longer, so the track is measured as its job lays it, between
+//! the two pads' copper (`Router::lay_pair`, `Router::off_pads`), and one longer than that length
+//! comes up again. The measure is taken before the rounds are over: the copper as it is written has
+//! its corners rounded and an end into a fine pin may be drawn again, and differs by that shaping.
 //! A pair whose two pads copper that stands joins already (`Router::joined`) is laid no track: it
-//! would be a second way between them, and a net's copper is a tree.
+//! would be a second way between them, and a net's copper is a tree. Where a read of a board looks at
+//! such a pair (`Cfg::pairs_at`), its way is laid, measured and taken up again, and noted where a
+//! route would keep it (`Router::room`).
 //!
 //! A track that stays is not gone through while there is another way: a net whose search comes out
 //! through one looks again with that copper shut (`Router::solve`). Where that finds nothing the net
@@ -294,11 +298,43 @@ impl Router {
         mm
     }
 
+    /// A pair's way laid as its job's track, from pad `b`: the pad it came to, the path as it is laid,
+    /// and the track's length between the two pads' copper (`off_pads`). `None`, and nothing laid,
+    /// where the path ends on no access point of a mate.
+    ///
+    /// The length is of the track as the job lays it here, its ends into the two pads with it. The
+    /// rounds are not over then: the copper as it is written has its corners rounded, and an end into
+    /// a fine pin may be drawn again on its true line (`redraw`), and differs from the measure by that
+    /// shaping. The measure is the one figure: what is compared with the reach, and the pair's row.
+    fn lay_pair(&mut self, j: usize, b: usize, mates: &[usize], l: usize, path: Vec<Node>) -> Option<(usize, Vec<Node>, f64)> {
+        let net = self.jobs[j].net;
+        // (the pad it came to: the mate whose access point the path ends on)
+        let last = *path.last().unwrap();
+        let &t = mates.iter().find(|&&q| self.pad_layers(q).contains(&l) && self.acc[q].iter().any(|a| (a.y, a.x) == (last.1, last.2)))?;
+        let path = self.shape(net, path);
+        // (laid as the tracks it is: where it runs through a pad of the net it ends in it, `near_pieces`)
+        let pieces = self.near_pieces(net, &path, b, t);
+        for (q, (_, _, nodes)) in pieces.iter().enumerate() {
+            self.commit(j, nodes, (q == 0).then_some(b), (q + 1 == pieces.len()).then_some(t));
+        }
+        let run = self.jobs[j].tracks.iter().map(|tr| self.off_pads(&tr.pts, b, t)).sum();
+        Some((t, path, run))
+    }
+
+    /// A pair's track just laid (`lay_pair`) comes up again. Nothing is built on a track just laid:
+    /// what depends on the job stays as it was.
+    fn take_up(&mut self, j: usize) {
+        let deps = std::mem::take(&mut self.deps[j]);
+        self.lift(j);
+        self.deps[j] = deps;
+        self.jobs[j].done = true;
+    }
+
     /// A pair's track: found touching nothing, laid, no longer between the two pads than the length at
-    /// which it is the longer way than through the board (`pair_reach`, `off_pads`), and locked. A pair
+    /// which it is the longer way than through the board (`pair_reach`, `lay_pair`), and locked. A pair
     /// whose pads copper that stands joins already (`joined`) is laid none; where the caller says where
-    /// copper changed (`Cfg::pairs_at`) it is looked at there all the same, and one with a way now is
-    /// noted (`Router::room`).
+    /// copper changed (`Cfg::pairs_at`) it is looked at there all the same, and one with a way now that
+    /// a route would keep is noted (`Router::room`): its way is laid, measured and taken up again.
     pub(crate) fn route_pair(&mut self, j: usize) {
         self.jobs[j].done = true;
         if self.jobs[j].locked {
@@ -317,8 +353,16 @@ impl Router {
         let unread = self.pair_skips(b, &mates);
         let stands = self.joined(b, &mates) || self.joined(b, &self.old.near[k].1);
         let found = if d > reach || unread || (stands && self.cfg.pairs_at.is_none()) { None } else { self.pair_way(net, b, &mates, l, reach) };
-        if stands && found.is_some() && self.near_fault(net, l, &found).is_none() {
-            self.room.push(b);
+        // (a way a pair that stands joined has now is noted where a route would keep it: laid as the
+        // route lays it, it is no longer than the reach. Each look says it anew)
+        self.room.retain(|&p| p != b);
+        if let Some((path, _)) = found.clone().filter(|_| stands && self.near_fault(net, l, &found).is_none()) {
+            if let Some((_, _, run)) = self.lay_pair(j, b, &mates, l, path) {
+                self.take_up(j);
+                if run <= reach {
+                    self.room.push(b);
+                }
+            }
         }
         let why = match &found {
             _ if d > reach => Some(format!("the pads are {:.1} mm apart on {}, and past {:.1} mm a track is the longer way: {}", d, self.sc.layers[l], reach, other)),
@@ -333,25 +377,13 @@ impl Router {
             return;
         }
         let (path, _) = found.unwrap();
-        // (the pad it came to: the mate whose access point the path ends on)
-        let last = *path.last().unwrap();
-        let Some(&t) = mates.iter().find(|&&q| self.pad_layers(q).contains(&l) && self.acc[q].iter().any(|a| (a.y, a.x) == (last.1, last.2))) else { return };
-        let path = self.shape(net, path);
-        // (laid as the tracks it is: where it runs through a pad of the net it ends in it, `near_pieces`)
-        let pieces = self.near_pieces(net, &path, b, t);
-        for (q, (_, _, nodes)) in pieces.iter().enumerate() {
-            self.commit(j, nodes, (q == 0).then_some(b), (q + 1 == pieces.len()).then_some(t));
-        }
+        let Some((t, path, run)) = self.lay_pair(j, b, &mates, l, path) else { return };
         // The search keeps every node within the reach of the two pads, and a way among such nodes can
-        // still be the longer. The track is measured as it is laid, its ends into the two pads with it,
-        // between their copper as the reach is: one past the reach comes up again, and the pair has no
-        // track of its own. (Nothing is built on a track just laid: what depends on the job stays.)
-        let run: f64 = self.jobs[j].tracks.iter().map(|tr| self.off_pads(&tr.pts, b, t)).sum();
+        // still be the longer. The track is measured as the job lays it (`lay_pair`), between the two
+        // pads' copper as the reach is: one past the reach comes up again, and the pair has no track of
+        // its own.
         if run > reach {
-            let deps = std::mem::take(&mut self.deps[j]);
-            self.lift(j);
-            self.deps[j] = deps;
-            self.jobs[j].done = true;
+            self.take_up(j);
             self.bypass_ok.retain(|&c| c != b);
             self.bypass_why.insert(b, format!("its way on {} is {:.1} mm between the two pads, and past {:.1} mm a track is the longer way: {}", self.sc.layers[l], run, reach, other));
             return;

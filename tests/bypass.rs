@@ -2,6 +2,7 @@
 //! locked, lifted and laid again another way when a net has no way but through it, and kept when the net has
 //! another way.
 
+use astar::scene::{OldTrack, OldVia, PathPiece};
 use astar::{route, Cfg, Routed, Scene};
 
 fn pad(r: &str, net: &str, x: f64, y: f64) -> String {
@@ -172,8 +173,10 @@ fn pin(r: &str, net: &str, x: f64, y: f64, w: f64, h: f64) -> String {
 fn a_pairs_length_is_the_copper_laid_between_its_pads() {
     // U1 is a pin of a fine row: 0.25 mm wide, off the grid, a pin of SIG 0.45 mm to each side, so no
     // node in its copper holds a track and its track leaves by its own middle line to a node outside
-    // it. The capacitor stands 0.7 mm above. The pair's row gives the copper laid between the two
-    // pads, the piece from that node into the pin with it: no less than the room between them
+    // it. The capacitor stands 0.7 mm above. The pair's row gives the track between the two pads as
+    // its job lays it, the piece from that node into the pin with it: no less than the room between
+    // them. (As the job lays it: the copper as written has its corners rounded and may have that end
+    // drawn again, and differs by that shaping.)
     let pads = [pin("U1", "VCC", 6.05, 5.5, 0.25, 0.8), pin("X1", "SIG", 5.6, 5.5, 0.25, 0.8), pin("X2", "SIG", 6.5, 5.5, 0.25, 0.8), pad("C1", "VCC", 6.05, 6.9)];
     let r = route(scene(&pads, false, true), &pair()).unwrap();
     assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
@@ -182,6 +185,52 @@ fn a_pairs_length_is_the_copper_laid_between_its_pads() {
     let row = &plan.get("bypass").arr()[0];
     let (mm, gap) = (row.get("mm").f().unwrap(), row.get("gap").f().unwrap());
     assert!((gap - 0.7).abs() < 1e-6 && mm >= gap - 1e-6 && mm < gap + 0.11, "mm {mm} gap {gap}");
+}
+
+/// A track the board comes with, 0.2 mm wide, and a via.
+fn track(net: u16, layer: usize, a: (f64, f64), b: (f64, f64)) -> OldTrack {
+    OldTrack { net, layer, width: 0.2, path: vec![PathPiece::Line([a.0, a.1, b.0, b.1])], locked: false, drawn: false }
+}
+
+fn via(net: u16, at: (f64, f64)) -> OldVia {
+    OldVia { net, x: at.0, y: at.1, size: 0.6, drill: 0.3, span: None, locked: false }
+}
+
+#[test]
+fn a_pair_that_stands_joined_has_room_noted_only_for_a_way_a_route_would_keep() {
+    // The board comes whole, on two layers: SIG's track down the gap between the pair's pads, and
+    // VCC's two pads joined round the back, a track from each to a via and a track between the vias
+    // on the bottom. The pair is laid no track, and a read that says copper changed there looks at
+    // it. With SIG's pad near (J1 at y 2.3) the way round it is inside the pair's reach, and its room
+    // is noted. With the pad further off (y 1.5) the way round is 5.2 mm between the two pads where
+    // a track past 4.0 mm is the longer way: every node of it is within that reach, a route would
+    // lay it, measure it and take it up again, and no room is noted for it
+    let whole = |j1: f64| {
+        let mut sc = scene(&[pad("C1", "VCC", 4.0, 3.0), pad("U1", "VCC", 6.0, 3.0), pad("J1", "SIG", 5.0, j1), pad("J2", "SIG", 5.0, 7.0)], false, false);
+        let net = |name: &str| sc.nets.iter().position(|n| n.name == name).unwrap() as u16;
+        let (vcc, sig) = (net("VCC"), net("SIG"));
+        sc.copper.tracks.push(track(sig, 0, (5.0, j1), (5.0, 7.0)));
+        sc.copper.tracks.push(track(vcc, 0, (4.0, 3.0), (4.0, 5.0)));
+        sc.copper.tracks.push(track(vcc, 1, (4.0, 5.0), (6.0, 5.0)));
+        sc.copper.tracks.push(track(vcc, 0, (6.0, 5.0), (6.0, 3.0)));
+        sc.copper.vias.push(via(vcc, (4.0, 5.0)));
+        sc.copper.vias.push(via(vcc, (6.0, 5.0)));
+        sc
+    };
+    let read = |j1: f64| route(whole(j1), &Cfg { pairs_at: Some(vec![(3.0, 0.0, 7.0, 4.0)]), ..pair() }).unwrap();
+    let (near, far) = (read(2.3), read(1.5));
+    let c1 = near.router.sc.pads.iter().position(|p| p.ref_ == "C1").unwrap();
+    for r in [&near, &far] {
+        assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
+        // (no track is laid for it either way: its pads stand joined)
+        let row = &rows_of(r)[0];
+        assert!(!row.1 && row.3.as_deref().is_some_and(|w| w.contains("joined already by copper that stands")), "{:?}", row);
+        let plan = astar::json::parse(&r.plan()).unwrap();
+        assert!(plan.get("nets").arr().is_empty(), "{}", r.plan());
+    }
+    assert!(far.router.room.is_empty(), "{:?}", far.router.room);
+    // (noted the once, however often the pair is looked at)
+    assert_eq!(near.router.room, vec![c1]);
 }
 
 /// The plan's bypass rows: the capacitor's pad, is its track laid, the capacitor it goes on from, why

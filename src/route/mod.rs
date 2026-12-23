@@ -67,8 +67,9 @@ pub(crate) struct ViaKind {
 
 /// A stated bypass pair as its track was measured (`bypass`): the gap between the two pads on their
 /// layer, how long a track may be before the other way is the shorter (`reach`, and `other` says that
-/// way), and the track as laid: its length between the two pads' copper in mm, as the reach is
-/// measured (`bypass::off_pads`), and that length's inductance in nH.
+/// way), and the track as its job laid it (`bypass::lay_pair`, before its corners are rounded and its
+/// ends drawn again): its length between the two pads' copper in mm, as the reach is measured
+/// (`bypass::off_pads`), and that length's inductance in nH.
 pub struct PairFig {
     pub gap: f64,
     pub reach: f64,
@@ -165,8 +166,9 @@ pub struct Router {
     /// job's own turn; gone when the job is lifted.
     pub(crate) near_early: HashMap<usize, (usize, usize, usize, Vec<Node>, bool)>,
     /// the pads of the stated pairs that are laid no track because copper that stands joins them to
-    /// their mates already (`bypass::joined`), and that have a way for one now: looked for only where
-    /// the caller says copper changed (`Cfg::pairs_at`)
+    /// their mates already (`bypass::joined`), and that have a way for one now that a route would keep
+    /// (a bypass pair's no longer, laid, than its reach): looked for only where the caller says copper
+    /// changed (`Cfg::pairs_at`)
     pub room: Vec<usize>,
     /// the near pairs a way was looked for for and none laid (`net::lay_near`): the pad, the mate it
     /// would go to, and why (`near_fault`). (A bypass pair's reason is in `bypass_why`.)

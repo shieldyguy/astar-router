@@ -96,7 +96,8 @@ pub struct Cfg {
     /// the pair's pads, taken together, reach into one of these boxes (x0, y0, x1, y1), the places
     /// where copper changed: a pair gains room only where a neighbour's copper moved off its lane.
     /// A pair whose pads copper that stands joins already (`Router::joined`) is laid no track by any
-    /// route; with boxes given it is looked at there, and one with a way now is noted (`Router::room`).
+    /// route; with boxes given it is looked at there, and one with a way now that a route would keep is
+    /// noted (`Router::room`).
     /// `io::free` gives them: to a read of a board (its read-back, which asks whether the board is
     /// whole) the bounds of the copper that differs from the board as it came, and none for that board
     /// itself; to a move's route the moved pads, where they stood and where they stand, and each piece
