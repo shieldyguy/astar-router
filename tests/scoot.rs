@@ -2022,6 +2022,48 @@ fn a_track_too_near_a_hung_pad_turned_by_an_odd_angle_comes_up() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A scene of P1 (net a, 0.6 mm square on the front at 5,5) and copper of w, whose class asks 0.4 mm.
+fn wide_beside(copper: &str) -> Scene {
+    let text = format!(
+        r#"{{"version": 2, "stack": {{"copper": ["F.Cu", "B.Cu"]}}, "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.1, "hole_clearance": 0.1}},
+          "classes": [{{"name": "Wide", "clearance": 0.4}}], "outline": [{{"line": [0, 0, 10, 0]}}, {{"line": [10, 0, 10, 10]}}, {{"line": [10, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+          "nets": [{{"name": "a"}}, {{"name": "w", "class": "Wide"}}],
+          "pads": [{{"ref": "P1", "num": "1", "net": "a", "at": [5, 5], "shape": {{"poly": [[4.7, 4.7], [5.3, 4.7], [5.3, 5.3], [4.7, 5.3]]}}}}],
+          "copper": {}}}"#,
+        copper
+    );
+    Scene::parse(&text).unwrap()
+}
+
+/// How far past a pad's reach the lift round it goes is what the copper about it asks: a via of w 0.5
+/// mm off asks 0.4; an arc of w whose middle passes 0.5 mm off, its ends far, asks 0.4; a track of w
+/// on the back beside a pad on the front asks nothing of it, and the board's 0.2 holds.
+#[test]
+fn the_lift_round_a_pad_reaches_what_a_via_an_arc_and_only_its_own_layers_ask() {
+    let corner = 0.3f64.hypot(0.3);
+    let via = wide_beside(r#"{"vias": [{"net": "w", "at": [5, 5.7], "size": 0.4, "drill": 0.2}]}"#);
+    assert_eq!(astar::io::scoot::asks_round(&via, 0, (5.0, 5.0), corner), 0.4);
+    let arc = wide_beside(r#"{"tracks": [{"net": "w", "layer": "F.Cu", "width": 0.2, "path": [{"arc": [2, 6.0, 5, 5.6, 8, 6.0]}]}]}"#);
+    assert_eq!(astar::io::scoot::asks_round(&arc, 0, (5.0, 5.0), corner), 0.4);
+    let back = wide_beside(r#"{"tracks": [{"net": "w", "layer": "B.Cu", "width": 0.2, "path": [{"line": [2, 5.5, 8, 5.5]}]}]}"#);
+    assert_eq!(astar::io::scoot::asks_round(&back, 0, (5.0, 5.0), corner), 0.2);
+}
+
+/// What is the same copper for a pad's old shortfall: a track of the same net, layer and width each of
+/// whose pieces lies on one of the old track's, both its ends; nothing else.
+#[test]
+fn the_same_copper_is_the_same_net_layer_and_width_lying_on_it() {
+    use astar::io::scoot::Near;
+    let near = |net: u16, layer: usize, width: f64, piece: [f64; 4]| Near { pad: 0, net, to_pad: false, of: format!("{:?}", (net, layer, width, piece)), track: Some((layer, width, vec![piece])), gap: 0.1, line: String::new() };
+    let was = near(1, 0, 0.2, [0.0, 0.0, 10.0, 0.0]);
+    assert!(near(1, 0, 0.2, [2.0, 0.0, 5.0, 0.0]).same_copper(&was));
+    assert!(!near(1, 1, 0.2, [2.0, 0.0, 5.0, 0.0]).same_copper(&was), "another layer");
+    assert!(!near(1, 0, 0.25, [2.0, 0.0, 5.0, 0.0]).same_copper(&was), "another width");
+    assert!(!near(2, 0, 0.2, [2.0, 0.0, 5.0, 0.0]).same_copper(&was), "another net");
+    assert!(!near(1, 0, 0.2, [2.0, 1.0, 5.0, 0.0]).same_copper(&was), "its first end off the old track");
+    assert!(!near(1, 0, 0.2, [2.0, 0.0, 5.0, 1.0]).same_copper(&was), "its second end off the old track");
+}
+
 /// A lift's reach is to copper. A track 0.6 mm wide whose middle line passes 0.7 mm from a place is
 /// in a reach of 0.65 mm by its edge, and is cut where its copper leaves the reach; a track 0.2 mm
 /// wide that passes 0.8 mm from a place is not in it.
