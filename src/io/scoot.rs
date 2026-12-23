@@ -1968,10 +1968,30 @@ pub struct Near {
     pub net: u16,
     pub to_pad: bool,
     pub of: String,
+    /// a track's layer, width and straight pieces (`None` for a pad or a via, or a track with an arc)
+    pub track: Option<(usize, f64, Vec<[f64; 4]>)>,
     pub gap: f64,
     pub line: String,
 }
 
+impl Near {
+    /// Is this the same copper as `b`, a place found on the board as it came: the same pad or via, or a
+    /// track of the same net, layer and width whose every straight piece lies on one of `b`'s (a track
+    /// a lift elsewhere cut, or a trim shortened, is still the copper the board came with).
+    pub fn same_copper(&self, b: &Near) -> bool {
+        if self.pad != b.pad || self.net != b.net {
+            return false;
+        }
+        if self.of == b.of {
+            return true;
+        }
+        let on = |p: (f64, f64), q: &[f64; 4]| seg_dist2(p.0, p.1, q[0], q[1], q[2], q[3]).sqrt() < 1e-4;
+        match (&self.track, &b.track) {
+            (Some((l, w, now)), Some((bl, bw, was))) => l == bl && (w - bw).abs() < 1e-6 && now.iter().all(|s| was.iter().any(|q| on((s[0], s[1]), q) && on((s[2], s[3]), q))),
+            _ => false,
+        }
+    }
+}
 
 /// Where a part stands too near what is not its own: its pads against the other nets' copper and the
 /// other parts' pads, one a place. What a pair asks is what the board's own check asks of it: the
@@ -2020,7 +2040,12 @@ pub fn stands_near(sc: &Scene, part: &str) -> Vec<Near> {
                     PathPiece::Arc(v) => format!("{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}", v[0], v[1], v[2], v[3], v[4], v[5]),
                 }).collect();
                 let of = format!("track {} {:.4} {}", t.layer, t.width, pts.join(" "));
-                out.push(Near { pad: pi, net: t.net, to_pad: false, of, gap: least, line: format!("{} stands within {} mm of a track of {} at {:.2},{:.2}@{}", name, clr, sc.nets[t.net as usize].name, q.0, q.1, sc.layers[t.layer]) });
+                let lines: Vec<[f64; 4]> = t.path.iter().filter_map(|piece| match piece {
+                    PathPiece::Line(v) => Some(*v),
+                    PathPiece::Arc(_) => None,
+                }).collect();
+                let track = (lines.len() == t.path.len()).then(|| (t.layer, t.width, lines));
+                out.push(Near { pad: pi, net: t.net, to_pad: false, of, track, gap: least, line: format!("{} stands within {} mm of a track of {} at {:.2},{:.2}@{}", name, clr, sc.nets[t.net as usize].name, q.0, q.1, sc.layers[t.layer]) });
             }
         }
         for v in sc.copper.vias.iter().filter(|v| v.net != p.net || p.net == 0) {
@@ -2031,7 +2056,7 @@ pub fn stands_near(sc: &Scene, part: &str) -> Vec<Near> {
             let clr = need(v.net, common, 0.0);
             let gap = p.shape.dist(v.x, v.y) - v.size / 2.0;
             if short(gap, clr) {
-                out.push(Near { pad: pi, net: v.net, to_pad: false, of: format!("via {:.4},{:.4} {:.4}", v.x, v.y, v.size), gap, line: format!("{} stands within {} mm of a via of {} at {:.2},{:.2}", name, clr, sc.nets[v.net as usize].name, v.x, v.y) });
+                out.push(Near { pad: pi, net: v.net, to_pad: false, of: format!("via {:.4},{:.4} {:.4}", v.x, v.y, v.size), track: None, gap, line: format!("{} stands within {} mm of a via of {} at {:.2},{:.2}", name, clr, sc.nets[v.net as usize].name, v.x, v.y) });
             }
         }
         for (oi, o) in sc.pads.iter().enumerate().filter(|(_, o)| o.ref_ != part && (o.net != p.net || p.net == 0) && mask(o) & mask(p) != 0) {
@@ -2042,7 +2067,7 @@ pub fn stands_near(sc: &Scene, part: &str) -> Vec<Near> {
             }
             let gap = p.shape.gap(&o.shape);
             if short(gap, clr) {
-                out.push(Near { pad: pi, net: o.net, to_pad: true, of: format!("pad {}", oi), gap, line: format!("{} stands within {} mm of pad {}.{}", name, clr, o.ref_, o.num) });
+                out.push(Near { pad: pi, net: o.net, to_pad: true, of: format!("pad {}", oi), track: None, gap, line: format!("{} stands within {} mm of pad {}.{}", name, clr, o.ref_, o.num) });
             }
         }
     }

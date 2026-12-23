@@ -85,8 +85,8 @@ fn fail(what: &str) -> i32 {
 
 /// Where parts stand too near what is not their own (`scoot::stands_near`) on a board, and nearer than
 /// they stood as the board came (`sc_in`: the same pads in the same order): a pad no nearer to the
-/// same thing (the same pad, or a track or via that stood where it stands) than the board came with
-/// is the board's own, as a courtyard no further into another's is (`shared`), and is not said. A
+/// same copper (the same pad or via, or a track that lies on one the board came with, `Near::same_copper`)
+/// than the board came with is the board's own, as a courtyard no further into another's is (`shared`), and is not said. A
 /// pad that came short of one thing is held to its clearance against every other. `pads`: only where
 /// it is another part's pad.
 fn nearer(sc_in: &Scene, sc: &Scene, parts: &[String], pads: bool) -> Vec<String> {
@@ -94,7 +94,7 @@ fn nearer(sc_in: &Scene, sc: &Scene, parts: &[String], pads: bool) -> Vec<String
     for part in parts {
         let before: Vec<super::scoot::Near> = super::scoot::stands_near(sc_in, part).into_iter().filter(|b| !pads || b.to_pad).collect();
         for n in super::scoot::stands_near(sc, part).into_iter().filter(|n| !pads || n.to_pad) {
-            let was = before.iter().filter(|b| b.pad == n.pad && b.of == n.of).map(|b| b.gap).fold(f64::INFINITY, f64::min);
+            let was = before.iter().filter(|b| n.same_copper(b)).map(|b| b.gap).fold(f64::INFINITY, f64::min);
             if n.gap < was - crate::check::EPS {
                 out.push(n.line);
             }
@@ -2390,7 +2390,7 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::{extras, level_why, net_legs, pair_lines, plane_drops, runs_from, shared, unwritten};
+    use super::{extras, level_why, nearer, net_legs, pair_lines, plane_drops, runs_from, shared, unwritten};
     use crate::scene::{Keepout, OldTrack, OldVia, PathPiece, Scene, FORBID_COPPER};
 
     /// A pad of a poured net with a track to a through via beside it: its way down to the pour.
@@ -2523,6 +2523,31 @@ mod tests {
         }
         round.copper.tracks.push(OldTrack { net: sig, layer: 1, width: 0.2, path: vec![PathPiece::Line([3.0, 5.0, 17.0, 5.0])], locked: false, drawn: false });
         assert_eq!(pair_lines(&had, &round, &cfg, &|_| false, &|_| false, &not), [line]);
+    }
+
+    /// The board's own shortfall is excused for the same copper, cut or not: P1.1 came 0.25 mm from a
+    /// track and a via of w, whose class asks 0.4. Moved 0.5 mm along the track, no nearer either, and
+    /// the track cut short of its far end: nothing said. With a track that runs past where the board's
+    /// ended, and a via that is another, each at the same gap: each said.
+    #[test]
+    fn a_pad_no_nearer_the_copper_it_came_short_of_is_excused_where_that_copper_was_cut() {
+        let at = |x: f64, track: (f64, f64), via: (f64, f64)| {
+            let text = format!(
+                r#"{{"version": 2, "stack": {{"copper": ["F.Cu", "B.Cu"]}}, "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.1, "hole_clearance": 0.1}},
+                  "classes": [{{"name": "Wide", "clearance": 0.4}}], "outline": [{{"line": [0, 0, 12, 0]}}, {{"line": [12, 0, 12, 10]}}, {{"line": [12, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+                  "nets": [{{"name": "a"}}, {{"name": "w", "class": "Wide"}}],
+                  "pads": [{{"ref": "P1", "num": "1", "net": "a", "at": [{x}, 5], "shape": {{"poly": [[{l}, 4.7], [{r}, 4.7], [{r}, 5.3], [{l}, 5.3]]}}}}],
+                  "copper": {{"tracks": [{{"net": "w", "layer": "F.Cu", "width": 0.2, "path": [{{"line": [{a}, 4.35, {b}, 4.35]}}]}}], "vias": [{{"net": "w", "at": [{vx}, {vy}], "size": 0.4, "drill": 0.2}}]}}}}"#,
+                x = x, l = x - 0.3, r = x + 0.3, a = track.0, b = track.1, vx = via.0, vy = via.1
+            );
+            Scene::parse(&text).unwrap()
+        };
+        let parts = ["P1".to_string()];
+        let came = at(5.0, (2.0, 9.0), (5.0, 5.75));
+        assert_eq!(super::super::scoot::pads_stand(&came, "P1").len(), 2);
+        assert!(nearer(&came, &at(5.5, (2.0, 7.0), (5.0, 5.75)), &parts, false).is_empty());
+        let other = nearer(&came, &at(5.5, (2.0, 9.5), (5.5, 5.75)), &parts, false);
+        assert_eq!(other, ["P1.1 stands within 0.4 mm of a track of w at 5.50,4.35@F.Cu", "P1.1 stands within 0.4 mm of a via of w at 5.50,5.75"]);
     }
 
     /// A level that leaves no pad open and fails its own check says the check's count beside the open
