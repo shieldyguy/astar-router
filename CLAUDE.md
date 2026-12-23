@@ -131,10 +131,11 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   reads the overlap as a joint, the route does not (`Scene::rim`, `route/old.rs`). Where that track
   cannot be laid the board is routed as KiCad reads it, and the move says the pad is joined by the
   rim alone. Of
-  any other net: its copper in a circle about the pad's middle, the pad's half diagonal and the most
-  the copper there asks of the pad in radius (the pair's, as astar's check asks it: a track of a class
-  that asks more than the board's clearance widens the circle; never less than the board's
-  clearance), a track and a via each by its own copper (a track is cut where its
+  any other net: its copper in a circle about the pad's place, the farthest corner of the pad's box
+  from its place and the most the copper there asks of the pad in radius (the pair's, as astar's check
+  asks it, which takes a class, a class pair or a layer rule that asks less than the project's minimum
+  at its word: a track of a class that asks more than the board's clearance widens the circle; never
+  less than the board's clearance), a track and a via each by its own copper (a track is cut where its
   edge leaves the circle, its middle line half its own width further out), on the pad's own layers (a
   track on the far side of the board from a pad on one side stays). What stands too near a moved pad
   by that measure comes up and is laid again; the move saying after the route that what moved stands
@@ -289,7 +290,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   the rim of a pair laid again that the board leaves no way (above, at any lift). `--reach MM` sets
   the circle about
   a pad that the cut takes: where the pad is, of every net alike, its own with the others; where it
-  was, in place of the pad's own shape, and there of the pad's own net alone, as without it. The route's flags are
+  was, in place of the pad's own shape, and there of the pad's own net alone, as without it. With it
+  the circle where the pad stands is MM whatever the copper there asks, so a track of another net
+  past MM stays even where it stands too near the pad, and the move then says so after the route and
+  writes nothing. The route's flags are
   `astar route`'s, and `--plan` writes the patch's plan, its `bypass` rows for the pairs of the nets it
   laid. A pad left open, a part on another part's pads, or one too near what stays: the lines say
   which, OUT is not written, exit 1. Each is held to the board as it came: a pad that was open as

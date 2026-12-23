@@ -1933,6 +1933,137 @@ fn a_pads_own_clearance_and_a_blind_vias_layers_are_asked() {
     assert_eq!(lines, vec!["P1.1 stands within 0.2 mm of a via of v at 4.40,5.00".to_string(), "P1.1 stands within 0.4 mm of pad X1.1".to_string()]);
 }
 
+/// A moved part's bare hole is kept off copper that stays as its pads are: H1, a pad of net a and a
+/// hole 1 mm across, moved up to stand with its hole 0.1 mm from x's track. The move closes only with
+/// the hole its clearance from every track of another net. It does not yet: the move closes with the
+/// hole 0.1 mm from x's track, under a rule of 0.25 (a moved part's bare holes are in no lift and no
+/// near measure of the move, and astar's check holds a bare hole only against the plan's copper).
+#[test]
+#[ignore = "a moved part's bare hole is not kept off copper that stays: an open finding"]
+fn a_moved_parts_bare_hole_is_kept_off_copper_that_stays() {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-npth-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("A2", 10.0, 8.0, "a"), ("X1", 2.0, 4.0, "x"), ("X2", 18.0, 4.0, "x")]);
+    let mut text = std::fs::read_to_string(&bare).unwrap();
+    text.truncate(text.len() - 2);
+    text += "\t(footprint \"t:hole\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"00000000-0000-4000-8000-000000004000\")\n\t\t(at 5 6)\n\t\t(property \"Reference\" \"H1\"\n\t\t\t(at 0 -1 0)\n\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"00000000-0000-4000-8000-000000004001\")\n\t\t)\n\t\t(pad \"1\" smd rect\n\t\t\t(at 0 2)\n\t\t\t(size 0.6 0.6)\n\t\t\t(layers \"F.Cu\")\n\t\t\t(net \"a\")\n\t\t\t(uuid \"00000000-0000-4000-8000-000000004002\")\n\t\t)\n\t\t(pad \"\" np_thru_hole circle\n\t\t\t(at 0 0)\n\t\t\t(size 1 1)\n\t\t\t(drill 1)\n\t\t\t(layers \"*.Cu\" \"*.Mask\")\n\t\t\t(uuid \"00000000-0000-4000-8000-000000004003\")\n\t\t)\n\t)\n";
+    text += &seg_of("a", (5.0, 8.0), (10.0, 8.0)).replace("UUID", "00000000-0000-4000-8000-000000004100");
+    text += &seg_of("x", (2.0, 4.0), (18.0, 4.0)).replace("UUID", "00000000-0000-4000-8000-000000004101");
+    text += ")\n";
+    let board = dir.join("hole.kicad_pcb").to_str().unwrap().to_string();
+    std::fs::write(&board, text).unwrap();
+    let sc = scene(&board);
+    assert!(sc.holes.iter().any(|h| (h.0 - 5.0).abs() < 1e-9 && (h.1 - 6.0).abs() < 1e-9), "{:?}", sc.holes);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "H1", "--by", "0,-1.3"]);
+    if code == Some(0) {
+        let sc = scene(&out);
+        let need = sc.rules.hole_clearance;
+        for &(hx, hy, d) in &sc.holes {
+            for t in sc.copper.tracks.iter().filter(|t| t.net != 0) {
+                for piece in &t.path {
+                    if let PathPiece::Line(v) = piece {
+                        let gap = astar::geom::seg_dist2(hx, hy, v[0], v[1], v[2], v[3]).sqrt() - d / 2.0 - t.width / 2.0;
+                        assert!(gap >= need - 1e-6, "the hole at {},{} stands {:.3} mm from a track of {}, the rule {}\n{}", hx, hy, gap, sc.nets[t.net as usize].name, need, said);
+                    }
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A board with T1, a custom pad of net a whose copper reaches 2.6 mm to the right of its place, at 5,6
+/// with A2 below it on a track, and net x's track through `x` (X1 and X2 its pads at its two ends).
+fn hung_pad(name: &str, x: &[(f64, f64)]) -> (PathBuf, String) {
+    let (first, last) = (x[0], x[x.len() - 1]);
+    let (dir, board) = pads_drawn(name, &[("A2", 5.0, 10.0, "a"), ("X1", first.0, first.1, "x"), ("X2", last.0, last.1, "x")], &[("a", &[(5.0, 6.0), (5.0, 10.0)]), ("x", x)]);
+    let mut text = std::fs::read_to_string(&board).unwrap();
+    text.truncate(text.len() - 2);
+    text += "\t(footprint \"t:hung\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"00000000-0000-4000-8000-000000005000\")\n\t\t(at 5 6)\n\t\t(property \"Reference\" \"T1\"\n\t\t\t(at 0 -1 0)\n\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"00000000-0000-4000-8000-000000005001\")\n\t\t)\n\t\t(pad \"1\" smd custom\n\t\t\t(at 0 0)\n\t\t\t(size 0.4 0.4)\n\t\t\t(layers \"F.Cu\")\n\t\t\t(net \"a\")\n\t\t\t(options\n\t\t\t\t(clearance outline)\n\t\t\t\t(anchor rect)\n\t\t\t)\n\t\t\t(primitives\n\t\t\t\t(gr_poly\n\t\t\t\t\t(pts\n\t\t\t\t\t\t(xy -0.2 -0.2) (xy 2.6 -0.2) (xy 2.6 0.2) (xy -0.2 0.2)\n\t\t\t\t\t)\n\t\t\t\t\t(width 0)\n\t\t\t\t\t(fill yes)\n\t\t\t\t)\n\t\t\t)\n\t\t\t(uuid \"00000000-0000-4000-8000-000000005002\")\n\t\t)\n\t)\n)\n";
+    std::fs::write(&board, text).unwrap();
+    (dir, board)
+}
+
+/// The least gap between a pad's copper and a track of the front through `pts`, 0.2 mm wide.
+fn gap_to(sc: &Scene, pad_name: &str, pts: &[(f64, f64)]) -> f64 {
+    let p = sc.pads.iter().find(|p| format!("{}.{}", p.ref_, p.num) == pad_name).unwrap();
+    pts.windows(2).map(|w| p.shape.dist_seg(w[0], w[1]) - 0.1).fold(f64::INFINITY, f64::min)
+}
+
+/// A pad whose copper is not centred on its place is reached by the lift at its far end: T1.1 moved up
+/// 3 mm stands with its far end 0.1 mm from x's track, which is 2.6 mm from the pad's place, past half
+/// the pad's box's diagonal and the clearance. The track comes up and the move closes clean.
+#[test]
+fn a_track_too_near_the_far_end_of_a_pad_hung_off_its_place_comes_up() {
+    let x = [(10.0, 1.0), (7.8, 1.0), (7.8, 4.5), (10.0, 4.5)];
+    let (dir, board) = hung_pad("hung", &x);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "T1", "--by", "0,-3"]);
+    assert_eq!(code, Some(0), "{}", said);
+    let sc = scene(&out);
+    assert!(gap_to(&sc, "T1.1", &x) < 0.2, "x's track as it was would stand too near: {}", gap_to(&sc, "T1.1", &x));
+    assert_eq!(astar::io::scoot::pads_stand(&sc, "T1"), Vec::<String>::new());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The same pad set down turned 30 degrees, its far end 0.1 mm from x's track: it comes up and the
+/// move closes clean.
+#[test]
+fn a_track_too_near_a_hung_pad_turned_by_an_odd_angle_comes_up() {
+    let x = [(10.0, 0.5), (7.552, 0.5), (7.552, 5.0), (10.0, 5.0)];
+    let (dir, board) = hung_pad("hung-turned", &x);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "T1", "--to", "5,3,30"]);
+    assert_eq!(code, Some(0), "{}", said);
+    let sc = scene(&out);
+    assert!(gap_to(&sc, "T1.1", &x) < 0.2, "x's track as it was would stand too near: {}", gap_to(&sc, "T1.1", &x));
+    assert_eq!(astar::io::scoot::pads_stand(&sc, "T1"), Vec::<String>::new());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A scene of P1 (net a, 0.6 mm square on the front at 5,5) and copper of w, whose class asks 0.4 mm.
+fn wide_beside(copper: &str) -> Scene {
+    let text = format!(
+        r#"{{"version": 2, "stack": {{"copper": ["F.Cu", "B.Cu"]}}, "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.1, "hole_clearance": 0.1}},
+          "classes": [{{"name": "Wide", "clearance": 0.4}}], "outline": [{{"line": [0, 0, 10, 0]}}, {{"line": [10, 0, 10, 10]}}, {{"line": [10, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+          "nets": [{{"name": "a"}}, {{"name": "w", "class": "Wide"}}],
+          "pads": [{{"ref": "P1", "num": "1", "net": "a", "at": [5, 5], "shape": {{"poly": [[4.7, 4.7], [5.3, 4.7], [5.3, 5.3], [4.7, 5.3]]}}}}],
+          "copper": {}}}"#,
+        copper
+    );
+    Scene::parse(&text).unwrap()
+}
+
+/// How far past a pad's reach the lift round it goes is what the copper about it asks: a via of w 0.5
+/// mm off asks 0.4; an arc of w whose middle passes 0.5 mm off, its ends far, asks 0.4; a track of w
+/// on the back beside a pad on the front asks nothing of it, and the board's 0.2 holds.
+#[test]
+fn the_lift_round_a_pad_reaches_what_a_via_an_arc_and_only_its_own_layers_ask() {
+    let corner = 0.3f64.hypot(0.3);
+    let via = wide_beside(r#"{"vias": [{"net": "w", "at": [5, 5.7], "size": 0.4, "drill": 0.2}]}"#);
+    assert_eq!(astar::io::scoot::asks_round(&via, 0, (5.0, 5.0), corner), 0.4);
+    let arc = wide_beside(r#"{"tracks": [{"net": "w", "layer": "F.Cu", "width": 0.2, "path": [{"arc": [2, 6.0, 5, 5.6, 8, 6.0]}]}]}"#);
+    assert_eq!(astar::io::scoot::asks_round(&arc, 0, (5.0, 5.0), corner), 0.4);
+    let back = wide_beside(r#"{"tracks": [{"net": "w", "layer": "B.Cu", "width": 0.2, "path": [{"line": [2, 5.5, 8, 5.5]}]}]}"#);
+    assert_eq!(astar::io::scoot::asks_round(&back, 0, (5.0, 5.0), corner), 0.2);
+}
+
+/// What is the same copper for a pad's old shortfall: a track of the same net, layer and width each of
+/// whose pieces lies on one of the old track's, both its ends; nothing else.
+#[test]
+fn the_same_copper_is_the_same_net_layer_and_width_lying_on_it() {
+    use astar::io::scoot::Near;
+    let near = |net: u16, layer: usize, width: f64, piece: [f64; 4]| Near { pad: 0, net, to_pad: false, of: format!("{:?}", (net, layer, width, piece)), track: Some((layer, width, vec![piece])), gap: 0.1, line: String::new() };
+    let was = near(1, 0, 0.2, [0.0, 0.0, 10.0, 0.0]);
+    assert!(near(1, 0, 0.2, [2.0, 0.0, 5.0, 0.0]).same_copper(&was));
+    assert!(!near(1, 1, 0.2, [2.0, 0.0, 5.0, 0.0]).same_copper(&was), "another layer");
+    assert!(!near(1, 0, 0.25, [2.0, 0.0, 5.0, 0.0]).same_copper(&was), "another width");
+    assert!(!near(2, 0, 0.2, [2.0, 0.0, 5.0, 0.0]).same_copper(&was), "another net");
+    assert!(!near(1, 0, 0.2, [2.0, 1.0, 5.0, 0.0]).same_copper(&was), "its first end off the old track");
+    assert!(!near(1, 0, 0.2, [2.0, 0.0, 5.0, 1.0]).same_copper(&was), "its second end off the old track");
+}
+
 /// A lift's reach is to copper. A track 0.6 mm wide whose middle line passes 0.7 mm from a place is
 /// in a reach of 0.65 mm by its edge, and is cut where its copper leaves the reach; a track 0.2 mm
 /// wide that passes 0.8 mm from a place is not in it.

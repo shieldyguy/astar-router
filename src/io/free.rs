@@ -576,9 +576,11 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         }
     };
     let came_open = &came.open;
+    // (how far a pad's copper reaches from its place, whichever way the part is turned: the farthest
+    // corner of its box from its place, which a pad hung off its anchor, a tab, is not centred on)
     let corner = |p: &crate::scene::Pad| {
         let b = p.shape.bbox();
-        (b.2 - b.0).hypot(b.3 - b.1) / 2.0
+        [(b.0, b.1), (b.2, b.1), (b.0, b.3), (b.2, b.3)].iter().map(|q| (q.0 - p.x).hypot(q.1 - p.y)).fold(0.0, f64::max)
     };
     let pad_of = |sc: &Scene, name: &str| sc.pads.iter().position(|p| format!("{}.{}", p.ref_, p.num) == name);
     let net_at = |name: &str| sc0.nets.iter().position(|m| m.name == name);
