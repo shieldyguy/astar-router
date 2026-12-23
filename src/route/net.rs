@@ -1076,7 +1076,11 @@ impl Router {
                 self.as_net(j);
                 return;
             }
-            let path = if clashed { path } else { self.shape(net, path) };
+            let mut path = if clashed { path } else { self.shape(net, path) };
+            // (drawn tight it may run on along the standing copper it starts or ends on: `between`)
+            if !clashed {
+                self.between(net, &mut path, &[]);
+            }
             // the far end: on a joined pad's access node the track runs on to that pad's centre (once)
             let last = *path.last().unwrap();
             let mut to = at.get(&last).and_then(|v| v.iter().copied().find(|&i| Some(i) != next && g.joined[i])).map(|i| pads[i]);

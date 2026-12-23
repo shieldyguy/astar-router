@@ -61,6 +61,8 @@ pub struct On {
     pub place: (f64, f64, f64, f64),
     /// of a piece that is not among those the board came with
     pub fresh: bool,
+    /// the width of the track it is a stretch of
+    pub w: f64,
 }
 
 pub struct Extra {
@@ -211,7 +213,7 @@ pub fn of_net(sc: &Scene, net: u16, came: &HashSet<Key>) -> Extra {
             // (out along the one and back along the other is the way round)
             if 2.0 * (hi - lo) > PI * on[from..i].iter().map(|o| o.3).fold(p.w, f64::min) {
                 let lines: Vec<Pt> = on[from..i].iter().flat_map(|o| [o.0, o.1].map(|s| place(&p.pts, s)).into_iter().flat_map(move |c| [c, (c.0 + across.0 * o.2, c.1 + across.1 * o.2)])).collect();
-                twice.push(On { layer: p.layer, a: place(&p.pts, lo), b: place(&p.pts, hi), len: hi - lo, place: bounds(&lines), fresh: p.fresh });
+                twice.push(On { layer: p.layer, a: place(&p.pts, lo), b: place(&p.pts, hi), len: hi - lo, place: bounds(&lines), fresh: p.fresh, w: p.w });
             }
             if lo - s > SAME {
                 ps.push(Piece { pts: vec![place(&p.pts, s), place(&p.pts, lo)], ..p.clone() });
@@ -442,7 +444,7 @@ pub fn of_net(sc: &Scene, net: u16, came: &HashSet<Key>) -> Extra {
         if round.iter().all(|&(x, _)| ps[edges[x].3].layer == l) {
             let copper: Vec<&Shape> = cover.iter().filter(|c| c.0 == l).map(|c| &c.1).chain(vias.iter().zip(&discs).filter(|(v, _)| via_on(v, l)).map(|(_, s)| s)).chain(pads.iter().filter(|&&p| pad_on(p, l)).map(|&p| &sc.pads[p].shape)).collect();
             if !open(&pts, &copper, gap) {
-                twice.push(On { layer: l, a: place(&ps[e.3].pts, e.4), b: place(&ps[e.3].pts, e.5), len: e.2, place: bounds(&pts), fresh: ps[e.3].fresh });
+                twice.push(On { layer: l, a: place(&ps[e.3].pts, e.4), b: place(&ps[e.3].pts, e.5), len: e.2, place: bounds(&pts), fresh: ps[e.3].fresh, w: ps[e.3].w });
                 continue;
             }
         }

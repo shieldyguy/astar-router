@@ -231,8 +231,11 @@ fn extras(verb: &str, sc_in: &Scene, sc3: &Scene, nets: &[String], again: &[bool
             out.push(format!("astar: {}: {} has {} loop(s) where the board came with {}; closed by track the board came without: {}{}", verb, n, is.loops.len(), had, list.join("; "), how));
         }
         // (a stretch of a piece the board came with was there; one of a piece it came without is said,
-        // but where the board came with track on track at that place)
-        let came = |t: &super::loops::On| was.as_ref().map_or(false, |w| w.twice.iter().any(|o| o.layer == t.layer && same((o.place.0, o.place.1), (t.place.0, t.place.1)) && same((o.place.2, o.place.3), (t.place.2, t.place.3))));
+        // but where the board came with track on track at that place: the same stretch, or one this
+        // lies within, as what a cut leaves of two tracks the board came with one on the other does)
+        let off = |c: (f64, f64), o: &super::loops::On| crate::geom::seg_seg_dist2(c, c, o.a, o.b).sqrt();
+        let within = |t: &super::loops::On, o: &super::loops::On| t.place.0 >= o.place.0 - 1e-3 && t.place.1 >= o.place.1 - 1e-3 && t.place.2 <= o.place.2 + 1e-3 && t.place.3 <= o.place.3 + 1e-3 && off(t.a, o).max(off(t.b, o)) < o.w.max(t.w);
+        let came = |t: &super::loops::On| was.as_ref().map_or(false, |w| w.twice.iter().any(|o| o.layer == t.layer && ((same((o.place.0, o.place.1), (t.place.0, t.place.1)) && same((o.place.2, o.place.3), (t.place.2, t.place.3))) || within(t, o))));
         let on: Vec<&super::loops::On> = is.twice.iter().filter(|t| t.fresh && !came(t)).collect();
         if let Some(most) = on.iter().max_by(|a, b| a.len.partial_cmp(&b.len).unwrap()) {
             let stretch = format!("from {:.2},{:.2} to {:.2},{:.2}@{}", most.a.0, most.a.1, most.b.0, most.b.1, sc3.layers[most.layer]);
@@ -294,7 +297,8 @@ fn bounds(v: &[(f64, f64, f64, f64)]) -> Option<(f64, f64, f64, f64)> {
 /// what the pad now stands on or nearer than the clearance. Each net cut is joined again by its own
 /// job from what stands of it, so it keeps its order; every net stands as it lies, its copper its
 /// job's own (`route::warm`), and one a net is laid through gives way by that stretch alone
-/// (`route::tear`). What the routing leaves ending on nothing is trimmed (`scoot::trim_tails`).
+/// (`route::tear`). What the routing leaves ending on nothing is trimmed, with what it laid on track
+/// of its own net (`scoot::trim_moved`).
 ///
 /// Where that leaves a pad open, the nets the move unsettles are lifted whole and routed in the first
 /// round: the moved pads' own, those whose copper the pads now stand on or nearer than the clearance,
@@ -861,7 +865,9 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     // (what hung loose on the board as it came, of the nets the trim looks at, is the board's own, and
     // no trim takes it)
     let spare = super::scoot::loose_ends(rd_in, sc_in, &nets);
-    let done = laid(&rd, &routed, run.seed).and_then(|t| reread(t, run.board)).and_then(|(rd2, sc2)| super::scoot::trim_tails(&rd2, &sc2, &nets, &spare)).and_then(|t| reread(t.text.clone(), run.board).map(|(rd3, sc3)| (t.text, rd3, sc3)));
+    // (and what stood through the lifts: `scoot::trim_moved`)
+    let came_with = super::scoot::came(rd, sc, &nets);
+    let done = laid(&rd, &routed, run.seed).and_then(|t| reread(t, run.board)).and_then(|(rd2, sc2)| super::scoot::trim_moved(&rd2, &sc2, &nets, &spare, &came_with)).and_then(|t| reread(t.text.clone(), run.board).map(|(rd3, sc3)| (t.text, rd3, sc3)));
     let (text, rd3, sc3) = match done {
         Ok(x) => x,
         Err(e) => return Err(fail(&format!("move: {}", e))),

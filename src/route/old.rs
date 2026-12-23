@@ -485,4 +485,102 @@ impl Router {
     pub(crate) fn copper_at(&self, j: usize, node: Node) -> Option<(f64, f64)> {
         self.jobs[j].moved.iter().rev().find(|m| m.0 == node).map(|m| m.1).or_else(|| self.old.at.get(&node).copied()).or_else(|| self.kin_at.get(&node).copied())
     }
+
+    /// A join is the copper between the two things it joins. The search starts a path on one node of
+    /// the copper it leaves and ends it on the first node of the tree it takes; drawn tight, the path
+    /// may stay on the standing track it starts on past that first node, or come onto the one it ends
+    /// on before its last, and run along it: track laid on track of its own net, with a hook where it
+    /// turns off. So a drawn path starts where it last leaves the island of old copper its first node
+    /// stands on, and ends where it first comes onto the island its last node stands on. `joints`: the
+    /// nodes other paths end on; one that is not on that island stays in the path. (A net that goes
+    /// down into fill ends on pads and vias alone, never on a track: its paths are left whole.)
+    /// Returns whether the start moved, and whether the end did.
+    pub(crate) fn between(&self, net: u16, path: &mut Vec<Node>, joints: &[Node]) -> (bool, bool) {
+        let n = path.len();
+        if n < 3 || self.old.at.is_empty() || self.pours.contains_key(&net) {
+            return (false, false);
+        }
+        let isle_of = |node: &Node| self.old.at.get(node).and_then(|_| self.old.isles.iter().position(|i| i.net == net && i.nodes.contains(node)));
+        let (first, last) = (isle_of(&path[0]), isle_of(&path[n - 1]));
+        if first.is_none() && last.is_none() {
+            return (false, false);
+        }
+        let on: Vec<Option<usize>> = path.iter().map(|node| isle_of(node)).collect();
+        let held = |k: usize, isle: Option<usize>| joints.contains(&path[k]) && on[k] != isle;
+        let mut b = n - 1;
+        if last.is_some() {
+            let hi = (1..n - 1).rev().find(|&k| held(k, last)).unwrap_or(0);
+            if let Some(k) = (hi + 1..n - 1).find(|&k| on[k] == last) {
+                b = k;
+            }
+        }
+        let mut a = 0;
+        if first.is_some() {
+            let lo = (1..b).find(|&k| held(k, first)).unwrap_or(b);
+            if let Some(k) = (1..lo).rev().find(|&k| on[k] == first) {
+                a = k;
+            }
+        }
+        path.truncate(b + 1);
+        path.drain(..a);
+        (a > 0, b < n - 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::route::{route, Cfg, Node};
+    use crate::scene::Scene;
+
+    /// A join's drawn path ends where it first comes onto the old copper it ends on, and starts where
+    /// it last leaves the old copper it starts on (`Router::between`). T's old track runs west from
+    /// its pad along y = 5 and ends on nothing at x = 6.
+    #[test]
+    fn a_join_is_the_copper_between_the_two_things_it_joins() {
+        let pad = |r: &str, x: f64, y: f64| {
+            let h = 0.3;
+            format!(
+                r#"{{"ref": "{r}", "num": "1", "net": "N", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+                x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h
+            )
+        };
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 12, 0]}}, {{"line": [12, 0, 12, 10]}}, {{"line": [12, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "N"}}],
+ "pads": [{}, {}],
+ "copper": {{"tracks": [{{"net": "N", "layer": "F.Cu", "width": 0.2, "path": [{{"line": [10, 5, 6, 5]}}]}}], "vias": [], "zones": []}}}}"#,
+            pad("A", 2.0, 5.0),
+            pad("T", 10.0, 5.0)
+        );
+        let sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+        let r = route(sc, &Cfg { radius_mm: 0.0, ..Cfg::default() }).unwrap().router;
+        assert!(r.open_nets().is_empty());
+        let net = r.sc.nets.iter().position(|n| n.name == "N").unwrap() as u16;
+        let isle = r.old.isles.iter().find(|i| i.net == net && i.copper).unwrap();
+        // three nodes on the old track, from its loose end on, and three off it
+        let mut on: Vec<Node> = isle.nodes.iter().copied().filter(|n| r.old.at.contains_key(n)).collect();
+        on.sort_by(|a, b| r.old.at[a].partial_cmp(&r.old.at[b]).unwrap());
+        on.dedup_by(|a, b| r.old.at[a] == r.old.at[b]);
+        assert!(on.len() > 3 && r.old.at[&on[0]].0 < 6.5, "{:?}", on);
+        let off = |k: u16| -> Node { (on[0].0, on[0].1 - k, on[0].2 - k) };
+        assert!([5, 10, 15].iter().all(|&k| !r.old.at.contains_key(&off(k))));
+        // a path that comes onto the track and runs on along it: it ends where it first comes onto it
+        let mut path = vec![off(10), off(5), on[0], on[1], on[2]];
+        assert_eq!(r.between(net, &mut path, &[]), (false, true));
+        assert_eq!(path, vec![off(10), off(5), on[0]]);
+        // one that starts on the track and runs along it before it leaves: it starts where it last leaves
+        let mut path = vec![on[2], on[1], on[0], off(5), off(10)];
+        assert_eq!(r.between(net, &mut path, &[]), (true, false));
+        assert_eq!(path, vec![on[0], off(5), off(10)]);
+        // a node another path ends on, off the track, stays in the path with what leads to it
+        let mut path = vec![off(10), on[0], off(15), on[1], on[2]];
+        assert_eq!(r.between(net, &mut path, &[off(15)]), (false, true));
+        assert_eq!(path, vec![off(10), on[0], off(15), on[1]]);
+        // and a path that only ends on it is as it was
+        let mut path = vec![off(10), off(5), on[0]];
+        assert_eq!(r.between(net, &mut path, &[]), (false, false));
+        assert_eq!(path.len(), 3);
+    }
 }

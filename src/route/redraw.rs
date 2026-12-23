@@ -104,7 +104,9 @@ impl Router {
                 if drawn.is_empty() {
                     drawn = path.clone();
                 }
-                self.commit(j, &drawn, *from, *to);
+                // (and no further along the standing copper it starts or ends on than a join goes)
+                let (a, b) = self.between(self.jobs[j].net, &mut drawn, &joints);
+                self.commit(j, &drawn, if a { None } else { *from }, if b { None } else { *to });
             }
             // (the rule itself, less the half micron KiCad's own check allows: what the field let stand)
             let net = self.jobs[j].net;

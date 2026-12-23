@@ -128,9 +128,17 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   clearance comes up, a straight piece cut there, an arc or a via whole, and its job joins it again;
   left a pad open for want of room, it is lifted whole the next time. A net the run states a tap, a
   near pair or a bypass pair on, and a pair, are cut at the pads like the rest and joined again, and
-  give way to nothing. When the route is done, what ends on nothing is taken back to its last joint
-  (`io/scoot.rs`, `trim_tails`, by KiCad's own count of a dangling end; what dangled as the board
-  came stays). A net that went the long way round a moved pad is not laid again by the least: a line
+  give way to nothing. A join is the copper between the two things it joins: drawn, it starts where
+  it last leaves the standing copper it starts on and ends where it first comes onto the standing
+  copper it ends on (`route/old.rs`, `between`; a net with a pour ends on pads and vias, and its
+  joins are left whole). When the route is done, what ends on nothing is taken back to its last joint
+  (`io/scoot.rs`, `trim_moved`: `trim_tails`, by KiCad's own count of a dangling end, and what
+  dangled as the board came stays). The trim knows what stood through the lifts. Track the route
+  laid along track of its own net, middle line on middle line, is not written, nor a piece a second
+  time. An end the cut left on nothing is held by what joins it (a track that ends there, a track's
+  middle line, a pad's copper, a via where the track is nearest its middle), not by copper that only
+  comes within its reach: a stub the cut left beside the new track goes, and a cut end that goes on
+  past a via's middle goes back to it. A net that went the long way round a moved pad is not laid again by the least: a line
   names it, and `astar move --again NET` on the board written lays it again.
   Where the least leaves a pad open the move is routed again with more lifted, and a line says so.
   The route then starts from

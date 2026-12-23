@@ -842,3 +842,113 @@ fn a_move_says_a_stated_pair_left_with_another_net_between_its_pads() {
     assert!(!said.contains("the stated pair"), "{}", said);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A board drawn as a move's lifts left it (`cut`) and the same with what the route laid (`laid`),
+/// trimmed as a move trims it: what was taken, and the straight pieces left on the front and the vias.
+fn trimmed_after(name: &str, cut: &[String], laid: &[String]) -> ((usize, usize, usize), Vec<[f64; 4]>, usize) {
+    let nets = ["N".to_string()];
+    let (cdir, cboard) = drawn(&format!("{}-cut", name), cut);
+    let rd_cut = astar::io::read(&cboard).unwrap();
+    let came = astar::io::scoot::came(&rd_cut, &rd_cut.to_scene().unwrap(), &nets);
+    let all: Vec<String> = cut.iter().chain(laid).cloned().collect();
+    let (dir, board) = drawn(name, &all);
+    let rd = astar::io::read(&board).unwrap();
+    let t = astar::io::scoot::trim_moved(&rd, &rd.to_scene().unwrap(), &nets, &[], &came).unwrap();
+    let out = dir.join("trimmed.kicad_pcb");
+    std::fs::write(&out, &t.text).unwrap();
+    let after = scene(out.to_str().unwrap());
+    std::fs::remove_dir_all(&cdir).ok();
+    std::fs::remove_dir_all(&dir).ok();
+    ((t.tracks, t.vias, t.split), lines_on(&after, 0), after.copper.vias.len())
+}
+
+/// After a move, track the route laid on track of its own net is not written. R1's old track stands
+/// as the cut left it, its end at 7,5 on nothing. R2's new track laid back along it for a millimetre
+/// loses that millimetre and ends on the old track's end; the old piece written a second time is
+/// written once. Track on track that stood through the lifts is the board's own, and stays.
+#[test]
+fn the_trim_after_a_move_takes_track_laid_on_track_of_its_own_net() {
+    let old = seg((2.0, 5.0), (7.0, 5.0), "F.Cu");
+    let joined = vec![[2.0, 5.0, 7.0, 5.0], [7.0, 5.0, 12.0, 5.0]];
+    let (n, lines, _) = trimmed_after("on-along", &[old.clone()], &[seg((12.0, 5.0), (6.0, 5.0), "F.Cu")]);
+    assert_eq!((n, &lines), ((1, 0, 0), &joined));
+    let (n, lines, _) = trimmed_after("on-twice", &[old.clone()], &[old.clone(), seg((7.0, 5.0), (12.0, 5.0), "F.Cu")]);
+    assert_eq!((n, &lines), ((1, 0, 0), &joined));
+    let (n, lines, _) = trimmed_after("on-came", &[old.clone(), old.clone()], &[seg((7.0, 5.0), (12.0, 5.0), "F.Cu")]);
+    assert_eq!((n, lines.len()), ((0, 0, 0), 3));
+}
+
+/// After a move, an end the lifts left on nothing is held by what it is joined to and by nothing that
+/// only comes within its reach. A stub the cut left on R1's pad, with the new track laid 0.07 mm
+/// beside it, joins nothing the pad does not, and goes. A track that ends on the cut end, or with its
+/// own end in the cut end's copper, joins it, and the old track keeps its end. A cut end in the copper
+/// of a via laid since is joined where the track is nearest the via's middle: the 0.1 mm that goes on
+/// past it goes, and a track that stops short of the middle keeps its end.
+#[test]
+fn the_trim_after_a_move_holds_a_cut_end_by_what_joins_it_alone() {
+    let round = |x: f64| vec![seg((x, 5.0), (x, 6.5), "F.Cu"), seg((x, 6.5), (12.0, 6.5), "F.Cu"), seg((12.0, 6.5), (12.0, 5.0), "F.Cu")];
+    let (n, lines, _) = trimmed_after("end-beside", &[seg((2.0, 5.0), (2.0, 6.0), "F.Cu")], &round(2.07));
+    assert_eq!((n, lines), ((1, 0, 0), vec![[2.07, 5.0, 2.07, 6.5], [2.07, 6.5, 12.0, 6.5], [12.0, 5.0, 12.0, 6.5]]));
+    let old = seg((2.0, 5.0), (7.0, 5.0), "F.Cu");
+    for x in [7.0, 7.066] {
+        let (n, lines, _) = trimmed_after("end-joined", &[old.clone()], &round(x));
+        assert_eq!((n, lines.len()), ((0, 0, 0), 4), "a join that ends {} mm from the cut end", x - 7.0);
+    }
+    let down = |x: f64| [via_at(x, 5.0), seg((x, 5.0), (11.0, 5.0), "B.Cu"), via_at(11.0, 5.0), seg((11.0, 5.0), (12.0, 5.0), "F.Cu")];
+    let (n, lines, vias) = trimmed_after("end-via", &[old], &down(6.9));
+    assert_eq!((n, lines, vias), ((1, 0, 0), vec![[2.0, 5.0, 6.9, 5.0], [11.0, 5.0, 12.0, 5.0]], 2));
+    // (and one that stops 0.015 mm short of the via's middle is joined where it ends)
+    let (n, lines, vias) = trimmed_after("end-short", &[seg((2.0, 5.0), (6.985, 5.0), "F.Cu")], &down(7.0));
+    assert_eq!((n, lines, vias), ((0, 0, 0), vec![[2.0, 5.0, 6.985, 5.0], [11.0, 5.0, 12.0, 5.0]], 2));
+}
+
+/// What a pad or a via holds of a track that stands in its copper is the end that is in that copper.
+/// A stub from R1's middle to 0.05 mm past the pad's edge has its far end within its own reach of the
+/// pad and on nothing: it goes. A piece that lies in the pad whole, with nothing else on it, goes; one
+/// that a track goes on from stays. And a via with copper on one layer goes where its tracks stay
+/// joined without it (each ends at its middle, or goes on end to end from one that does), and stays
+/// where one of them is joined through it alone.
+#[test]
+fn the_trim_takes_what_a_pad_or_a_via_does_not_hold() {
+    let nets = ["N".to_string()];
+    let trimmed = |name: &str, copper: &[String]| {
+        let (dir, board) = drawn(name, copper);
+        let rd = astar::io::read(&board).unwrap();
+        let t = astar::io::scoot::trim_tails(&rd, &rd.to_scene().unwrap(), &nets, &[]).unwrap();
+        let out = dir.join("trimmed.kicad_pcb");
+        std::fs::write(&out, &t.text).unwrap();
+        let after = scene(out.to_str().unwrap());
+        std::fs::remove_dir_all(&dir).ok();
+        ((t.tracks, t.vias, t.split), lines_on(&after, 0), after.copper.vias.len())
+    };
+    let way = [seg((2.0, 5.0), (2.0, 7.0), "F.Cu"), seg((2.0, 7.0), (12.0, 7.0), "F.Cu"), seg((12.0, 7.0), (12.0, 5.0), "F.Cu")];
+    let whole = vec![[2.0, 5.0, 2.0, 7.0], [2.0, 7.0, 12.0, 7.0], [12.0, 5.0, 12.0, 7.0]];
+    let with = |more: String| way.iter().cloned().chain([more]).collect::<Vec<String>>();
+    let (n, lines, _) = trimmed("held-past", &with(seg((2.0, 5.0), (2.45, 5.0), "F.Cu")));
+    assert_eq!((n, &lines), ((1, 0, 0), &whole));
+    let (n, lines, _) = trimmed("held-in", &with(seg((2.1, 4.8), (2.3, 4.8), "F.Cu")));
+    assert_eq!((n, &lines), ((1, 0, 0), &whole));
+    let on = [seg((2.0, 5.0), (2.3, 5.0), "F.Cu"), seg((2.3, 5.0), (2.3, 7.0), "F.Cu"), seg((2.3, 7.0), (12.0, 7.0), "F.Cu"), seg((12.0, 7.0), (12.0, 5.0), "F.Cu")];
+    let (n, lines, _) = trimmed("held-on", &on);
+    assert_eq!((n, lines.len()), ((0, 0, 0), 4));
+    let (n, lines, vias) = trimmed("via-chain", &[seg((2.0, 5.0), (7.0, 5.0), "F.Cu"), via_at(7.0, 5.0), seg((7.0, 5.0), (7.2, 5.0), "F.Cu"), seg((7.2, 5.0), (12.0, 5.0), "F.Cu")]);
+    assert_eq!((n, lines.len(), vias), ((0, 1, 0), 3, 0));
+    let (n, lines, vias) = trimmed("via-joins", &[seg((2.0, 5.0), (7.0, 5.0), "F.Cu"), via_at(7.0, 5.0), seg((7.25, 5.0), (12.0, 5.0), "F.Cu")]);
+    assert_eq!((n, lines.len(), vias), ((0, 0, 0), 2, 1));
+}
+
+/// Track on track that the board came with is the board's own after a move that cut it. R1's track
+/// is drawn twice, one on the other; R1 moves 0.3 mm, both are cut at the pad, and what is left of the
+/// two lies within the stretch the board came with: the move does not call it track laid on track.
+#[test]
+fn a_move_does_not_call_the_boards_own_doubled_track_laid() {
+    let copper = [seg((2.0, 5.0), (2.0, 7.0), "F.Cu"), seg((2.0, 5.0), (2.0, 7.0), "F.Cu"), seg((2.0, 7.0), (12.0, 7.0), "F.Cu"), seg((12.0, 7.0), (12.0, 5.0), "F.Cu")];
+    let (dir, board) = drawn("own-twice", &copper);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "R1", "--by", "0.3,0"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(!said.contains("laid on track"), "{}", said);
+    let lines = lines_on(&scene(&out), 0);
+    assert_eq!(lines.iter().filter(|v| v[0] == 2.0 && v[2] == 2.0 && v[3] == 7.0).count(), 2, "{:?}\n{}", lines, said);
+    std::fs::remove_dir_all(&dir).ok();
+}
