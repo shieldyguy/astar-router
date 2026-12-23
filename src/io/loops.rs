@@ -25,7 +25,7 @@
 use crate::geom::{arc_points, Shape};
 use crate::scene::{OldVia, PathPiece, Scene};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BinaryHeap, HashMap};
 use std::f64::consts::PI;
 
 type Pt = (f64, f64);
@@ -70,8 +70,8 @@ pub struct Extra {
     pub twice: Vec<On>,
     /// the vias with no track and no pad of the net on them
     pub bare: Vec<Pt>,
-    /// the net's pieces
-    pub keys: HashSet<Key>,
+    /// the net's pieces, and how often each is written
+    pub keys: HashMap<Key, usize>,
 }
 
 #[derive(Clone)]
@@ -151,10 +151,11 @@ fn joint(cuts: &mut Vec<(f64, usize)>, uf: &mut Uf, s: f64) -> usize {
 }
 
 /// The loops, the track on track and the bare vias of one net. `came`: the pieces the net had on the
-/// board as it came (`Extra::keys` of that board); a piece not among them is fresh.
-pub fn of_net(sc: &Scene, net: u16, came: &HashSet<Key>) -> Extra {
+/// board as it came (`Extra::keys` of that board), each as often as it was written there; a piece not
+/// among them is fresh, and so is one written once more than the board came with it.
+pub fn of_net(sc: &Scene, net: u16, came: &HashMap<Key, usize>) -> Extra {
     let q = |v: f64| (v * 1e4).round() as i64;
-    let mut keys = HashSet::new();
+    let mut keys: HashMap<Key, usize> = HashMap::new();
     let mut whole: Vec<Piece> = Vec::new();
     for t in sc.copper.tracks.iter().filter(|t| t.net == net && !t.drawn) {
         for p in &t.path {
@@ -163,8 +164,9 @@ pub fn of_net(sc: &Scene, net: u16, came: &HashSet<Key>) -> Extra {
                 PathPiece::Arc(v) => (arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.002), false, v.iter().map(|&x| q(x)).collect()),
             };
             let key = (t.layer, nums);
-            whole.push(Piece { layer: t.layer, w: t.width, pts, straight, fresh: !came.contains(&key) });
-            keys.insert(key);
+            let nth = keys.entry(key.clone()).or_insert(0);
+            *nth += 1;
+            whole.push(Piece { layer: t.layer, w: t.width, pts, straight, fresh: *nth > came.get(&key).copied().unwrap_or(0) });
         }
     }
     // (the pieces the board came with first: what is laid on them is the fresh piece's stretch, and
@@ -576,7 +578,7 @@ fn stretch(pts: &[Pt], s0: f64, s1: f64) -> Vec<Pt> {
 mod tests {
     use super::of_net;
     use crate::scene::{OldTrack, OldVia, PathPiece, Scene};
-    use std::collections::HashSet;
+    use std::collections::HashMap;
 
     /// 12 x 10 mm, two layers, one net N with a 0.6 mm square pad at each place given.
     fn scene(pads: &[(f64, f64)]) -> Scene {
@@ -618,7 +620,7 @@ mod tests {
 
     fn read(sc: &Scene) -> (usize, usize, usize) {
         let net = sc.nets.iter().position(|n| n.name == "N").unwrap() as u16;
-        let x = of_net(sc, net, &HashSet::new());
+        let x = of_net(sc, net, &HashMap::new());
         (x.loops.len(), x.twice.len(), x.bare.len())
     }
 
@@ -644,7 +646,7 @@ mod tests {
         lay(&mut sc, 0, &[(2.0, 2.0), (6.0, 2.0)]);
         lay(&mut sc, 0, &[(2.0, 2.0), (2.0, 5.0), (6.0, 5.0), (6.0, 2.0)]);
         let net = sc.nets.iter().position(|n| n.name == "N").unwrap() as u16;
-        let x = of_net(&sc, net, &HashSet::new());
+        let x = of_net(&sc, net, &HashMap::new());
         assert_eq!((x.loops.len(), x.twice.len(), x.bare.len()), (1, 0, 0));
         assert!((x.loops[0].len - 14.0).abs() < 1e-9, "{} mm round", x.loops[0].len);
         assert_eq!(x.loops[0].bbox, (2.0, 2.0, 6.0, 5.0));
@@ -664,7 +666,7 @@ mod tests {
         lay(&mut sc, 0, &[(5.0, 2.0), (5.0, 3.0)]);
         lay(&mut sc, 0, &[(2.0, 6.0), (4.0, 3.4), (5.0, 2.4), (5.0, 3.0)]);
         let net = sc.nets.iter().position(|n| n.name == "N").unwrap() as u16;
-        let x = of_net(&sc, net, &HashSet::new());
+        let x = of_net(&sc, net, &HashMap::new());
         assert_eq!((x.loops.len(), x.twice.len(), x.bare.len()), (0, 1, 0));
         let (a, b) = (x.twice[0].a, x.twice[0].b);
         assert!(((a.0 - b.0).hypot(a.1 - b.1) - 0.6).abs() < 1e-9 && (x.twice[0].len - 0.6).abs() < 1e-9 && a.0 == 5.0 && b.0 == 5.0, "{:?} to {:?}", a, b);
@@ -716,7 +718,7 @@ mod tests {
         lay(&mut sc, 0, &[(5.0, 4.3), (5.0, 7.0)]);
         assert_eq!(read(&sc), (0, 0, 0));
         lay(&mut sc, 0, &[(4.0, 4.0), (5.0, 4.0), (5.0, 5.0)]);
-        let x = of_net(&sc, net, &HashSet::new());
+        let x = of_net(&sc, net, &HashMap::new());
         // (the two straight stretches that lie on the old straights, and the corner's way round)
         assert_eq!((x.loops.len(), x.twice.len(), x.bare.len()), (0, 3, 0));
         // the same square corner a millimetre out is a loop: there is board between the two
@@ -755,7 +757,7 @@ mod tests {
             lay(&mut sc, 0, &first);
             lay(&mut sc, 0, &second);
             let net = sc.nets.iter().position(|n| n.name == "N").unwrap() as u16;
-            let x = of_net(&sc, net, &HashSet::new());
+            let x = of_net(&sc, net, &HashMap::new());
             assert_eq!(x.twice.len(), 1);
             (x.twice[0].place, x.twice[0].a)
         };
@@ -772,7 +774,7 @@ mod tests {
                 lay(&mut sc, 0, &pieces[k]);
             }
             let net = sc.nets.iter().position(|n| n.name == "N").unwrap() as u16;
-            let x = of_net(&sc, net, &HashSet::new());
+            let x = of_net(&sc, net, &HashMap::new());
             assert_eq!((x.loops.len(), x.twice.len()), (0, 1));
             (x.twice[0].place, x.twice[0].a)
         };
@@ -824,7 +826,7 @@ mod tests {
         via(&mut sc, (6.2, 2.0)); // in a pad
         via(&mut sc, (4.0, 5.0)); // on nothing
         let net = sc.nets.iter().position(|n| n.name == "N").unwrap() as u16;
-        let x = of_net(&sc, net, &HashSet::new());
+        let x = of_net(&sc, net, &HashMap::new());
         assert_eq!(x.bare, vec![(4.0, 5.0)]);
         assert_eq!(x.loops.len(), 0);
     }
@@ -847,7 +849,7 @@ mod tests {
         let mut sc = scene(&[(2.0, 2.0), (6.0, 2.0)]);
         lay(&mut sc, 0, &[(2.0, 2.0), (2.0, 5.0), (6.0, 5.0), (6.0, 2.0)]);
         let net = sc.nets.iter().position(|n| n.name == "N").unwrap() as u16;
-        let came = of_net(&sc, net, &HashSet::new());
+        let came = of_net(&sc, net, &HashMap::new());
         assert_eq!(came.loops.len(), 0);
         lay(&mut sc, 0, &[(2.0, 2.0), (6.0, 2.0)]);
         let x = of_net(&sc, net, &came.keys);

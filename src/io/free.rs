@@ -216,7 +216,7 @@ fn changed_of(a: &Scene, b: &Scene) -> Vec<(String, (f64, f64, f64, f64))> {
 /// net on it. A line each, said and nothing refused for it; a net that can be laid again whole
 /// (`again`) is named as that.
 fn extras(verb: &str, sc_in: &Scene, sc3: &Scene, nets: &[String], again: &[bool]) -> Vec<String> {
-    let none = std::collections::HashSet::new();
+    let none = std::collections::HashMap::new();
     let mut out = Vec::new();
     for n in nets {
         let Some(k) = sc3.nets.iter().position(|m| m.name == *n) else { continue };
@@ -1990,6 +1990,12 @@ mod tests {
         line(&mut sc, &[(14.0, 5.0), (14.5, 5.0)]);
         assert_eq!(said(&came, &sc, false), ["astar: move: SIG has 2.50 mm of track laid on track of its own that the board came without, in 2 stretches within 11.00,5.00 and 14.50,5.00; the longest 2.00 mm from 11.00,5.00 to 13.00,5.00@F.Cu"]);
         assert_eq!(said(&once, &sc, false), ["astar: move: SIG has 0.50 mm of track laid on track of its own that the board came without, from 14.00,5.00 to 14.50,5.00@F.Cu"]);
+        // the board's own piece written a second time, end for end the same: the second is said, and
+        // a board that came with the two says nothing
+        let mut sc = came.clone();
+        line(&mut sc, &[(3.0, 5.0), (17.0, 5.0)]);
+        assert_eq!(said(&came, &sc, false), ["astar: move: SIG has 14.00 mm of track laid on track of its own that the board came without, from 3.00,5.00 to 17.00,5.00@F.Cu"]);
+        assert!(said(&sc, &sc, false).is_empty(), "the board came with its piece twice");
         // a via on nothing of its net
         let mut sc = came.clone();
         sc.copper.vias.push(OldVia { net: sig, x: 14.0, y: 7.0, size: 0.45, drill: 0.2, span: None, locked: false });
