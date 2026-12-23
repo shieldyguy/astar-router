@@ -248,7 +248,7 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   already: no pair is laid, and what is open of it is routed as two nets`. `astar move --again
   HALF` lifts both halves, where both are nets `--again` lays again whole, and lays the pair side
   by side where its two tracks have a way between copper that stays.
-  Where what stays on the board leaves the two tracks of a pair laid again no way, by a move or
+  Where what stays on the board leaves the two tracks of a pair laid again no way at its last try, by a move or
   by `--again HALF`, the pair's line names the nets with track or a via on the rim of what the
   tracks can reach (`Router::shut_by`, below), and those of them `--again` lays again whole come
   up with the pair: the lift is routed again, its cut as it was made, and a line says so, `astar:
@@ -311,9 +311,11 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   left no way; those the board came with open, and the mates of pairs' halves), and what the
   rounds lifted, each only where it names a net, then the rounds and the time;
   `-v` says where it went. On a
-  345-net board: 4.3 s for a move by nothing, 5.8 to 7.4 s for one that closes with the least, and
-  about 2.3 s more for one that is routed again with more lifted. Most of it is the route's three
-  reads of the whole board (as it came, as lifted, as written), about 1.2 s each. Refill and judge as
+  345-net board: about 4 s for a move by nothing, 5.3 to 6.9 s for one that closes with the least,
+  7.5 to 8.3 s where its lift is routed again for a pair, 9.3 to 10.6 s for one that closes with
+  more lifted, and 12 to 17 s for one that does not close. Most of a move that closes with the
+  least is the route's three goes at the whole board: as it came, read (about 1.2 s); as lifted,
+  routed (1.5 s and up); as written, read (about 1.2 s). Refill and judge as
   after a route.
 - Pads the route left shut in, freed (a prototype, on its branch):
 
@@ -382,7 +384,9 @@ Read its notes on stderr: it says what it ignored, but the exit code does not ch
   `...: what stays on the board leaves them none, with track or a via of NET, NET on the rim of
   what they can reach` (`Router::shut_by`; a rim of pads, edges, keep-outs and pours alone names
   none, and none is named where the tracks had ground to their pads one way round and found no
-  way in their search). That is all that is known of a net named: its copper is on the rim, inside
+  way in their search; this is of the pair's last try, a second one where the first found a middle
+  line its two tracks could not be drawn beside, begun then in front of the middle of its two pads
+  alone). That is all that is known of a net named: its copper is on the rim, inside
   what the tracks reach or on its far side as well as between the pair and its pads. A pair that is laid stays a pair: a pad of its nets that then finds no way is
   left open and said, and the run is not given up to join it. No length matching, no impedance.
 - **Custom rules (`.kicad_dru`) with a condition are not read.** Without one, clearance and the least
