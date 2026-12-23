@@ -1800,6 +1800,29 @@ fn a_part_that_came_too_near_another_moves_where_it_comes_no_nearer() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// What a pad came too near is excused for that thing alone. P1.1 stands 0.1 mm from Q1.1 (net b) as
+/// the board comes, the clearance 0.2 mm. Moved 4 mm up it would stand 0.15 mm from Q3.1, another pad
+/// of b, and far from Q1: kept back, as a pad that came clear is.
+#[test]
+fn a_pad_that_came_too_near_one_thing_is_held_to_its_clearance_from_another_of_that_net() {
+    let parts = [("P1", 5.0, 6.0, "a"), ("P2", 5.0, 10.0, "a"), ("Q1", 5.7, 6.0, "b"), ("Q2", 9.0, 6.0, "b"), ("Q3", 5.75, 2.0, "b")];
+    let ways: [(&str, &[(f64, f64)]); 2] = [("a", &[(5.0, 6.0), (5.0, 10.0)]), ("b", &[(5.7, 6.0), (9.0, 6.0), (9.0, 2.0), (5.75, 2.0)])];
+    let (dir, board) = pads_drawn("came-near-other", &parts, &ways);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    // by nothing: the board back to the byte (what it came with is its own)
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1", "--by", "0,0"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&board).unwrap());
+    std::fs::remove_file(&out).ok();
+    // up beside Q3: kept back, the pad named
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1", "--by", "0,-4"]);
+    assert_eq!(code, Some(1), "{}", said);
+    assert!(said.contains("P1.1 stands within 0.2 mm of pad Q3.1"), "{}", said);
+    assert!(said.contains("astar: move: P1 would stand on another part's pads there"), "{}", said);
+    assert!(!Path::new(&out).exists());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A gap is short where the board's own check finds it short: the route lays to within less of a
 /// clearance than the check lets pass, and what moved is not kept back for that. A track of x passes
 /// P1.1 at its clearance less 0.4 um, and less 1 um.

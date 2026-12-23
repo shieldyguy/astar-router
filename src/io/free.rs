@@ -84,17 +84,17 @@ fn fail(what: &str) -> i32 {
 }
 
 /// Where parts stand too near what is not their own (`scoot::stands_near`) on a board, and nearer than
-/// they stood as the board came (`sc_in`: the same pads in the same order): a pad no nearer to a net's
-/// copper and pads than the board came with is the board's own, as a courtyard no further into
-/// another's is (`shared`), and is not said. `pads`: only where it is another part's pad.
+/// they stood as the board came (`sc_in`: the same pads in the same order): a pad no nearer to the
+/// same thing (the same pad, or a track or via that stood where it stands) than the board came with
+/// is the board's own, as a courtyard no further into another's is (`shared`), and is not said. A
+/// pad that came short of one thing is held to its clearance against every other. `pads`: only where
+/// it is another part's pad.
 fn nearer(sc_in: &Scene, sc: &Scene, parts: &[String], pads: bool) -> Vec<String> {
-    let key = |s: &Scene, n: &super::scoot::Near| (n.pad, pad_name(s, n.pad), s.nets[n.net as usize].name.clone());
     let mut out: Vec<String> = Vec::new();
     for part in parts {
-        let before = super::scoot::stands_near(sc_in, part);
+        let before: Vec<super::scoot::Near> = super::scoot::stands_near(sc_in, part).into_iter().filter(|b| !pads || b.to_pad).collect();
         for n in super::scoot::stands_near(sc, part).into_iter().filter(|n| !pads || n.to_pad) {
-            let k = key(sc, &n);
-            let was = before.iter().filter(|b| key(sc_in, b) == k).map(|b| b.gap).fold(f64::INFINITY, f64::min);
+            let was = before.iter().filter(|b| b.pad == n.pad && b.of == n.of).map(|b| b.gap).fold(f64::INFINITY, f64::min);
             if n.gap < was - crate::check::EPS {
                 out.push(n.line);
             }
