@@ -205,3 +205,58 @@ fn a_plane_pin_with_too_few_spokes_gets_tracks_of_its_own_on_the_plane_layer() {
     let free = astar::json::parse(&routed.plan()).unwrap();
     assert!(free.get("nets").arr().iter().all(|n| n.get("tracks").arr().iter().all(|t| t.get("layer").s() != Some("In1.Cu"))));
 }
+
+/// A scene with a plan's copper as the board's own: each net's tracks and vias, with its net.
+fn carrying(scene: &str, plan: &J) -> Scene {
+    let mut j = astar::json::parse(&std::fs::read_to_string(scene).unwrap()).unwrap();
+    let with_net = |x: &J, net: &str| {
+        let J::Obj(o) = x else { panic!() };
+        J::Obj(o.iter().cloned().chain(std::iter::once(("net".to_string(), J::Str(net.to_string())))).collect())
+    };
+    let J::Obj(top) = &mut j else { panic!() };
+    let J::Obj(copper) = &mut top.iter_mut().find(|(k, _)| k == "copper").unwrap().1 else { panic!() };
+    for (key, of) in [("tracks", "tracks"), ("vias", "vias")] {
+        let J::Arr(own) = &mut copper.iter_mut().find(|(k, _)| k == key).unwrap().1 else { panic!() };
+        for n in plan.get("nets").arr() {
+            own.extend(n.get(of).arr().iter().map(|x| with_net(x, n.get("name").s().unwrap())));
+        }
+    }
+    Scene::from_json(&j).unwrap()
+}
+
+/// A board that was routed carries the tracks that run gave a starved relief, and they are spokes as
+/// they were when they were laid: a route of that board lays none again. (Counted as the run's own
+/// tracks only, each read of such a board laid them once more on top, and a part moved by nothing on
+/// it wrote a board that differed.) The plane scene of the test above, with its plan's copper as the
+/// board's own.
+#[test]
+fn a_board_that_carries_its_relief_tracks_is_given_none_again() {
+    let scene = format!("{}/tests/scenes/plane_relief.json", env!("CARGO_MANIFEST_DIR"));
+    let first = plan("plane_relief.json", &Cfg::default());
+    assert_eq!(copper(&first, "GND", "In1.Cu").0 > 2.0, true, "the scene's relief gets its tracks");
+    let again = route(carrying(&scene, &first), &Cfg::default()).unwrap();
+    assert!(again.open_nets().is_empty());
+    let p = astar::json::parse(&again.plan()).unwrap();
+    for n in p.get("nets").arr() {
+        assert!(n.get("tracks").arr().is_empty() && n.get("vias").arr().is_empty(), "{} is laid copper on a board that is joined: {:?}", n.get("name").s().unwrap_or(""), astar::json::write(n.get("tracks")));
+    }
+    // and with one of the two taken off the board, the one that is missing is laid, another way than
+    // the one that stands
+    let mut one = first.clone();
+    let J::Obj(top) = &mut one else { panic!() };
+    let J::Arr(nets) = &mut top.iter_mut().find(|(k, _)| k == "nets").unwrap().1 else { panic!() };
+    let J::Obj(gnd) = nets.iter_mut().find(|n| n.get("name").s() == Some("GND")).unwrap() else { panic!() };
+    let J::Arr(tracks) = &mut gnd.iter_mut().find(|(k, _)| k == "tracks").unwrap().1 else { panic!() };
+    let stood = tracks.remove(0);
+    let stands = tracks[0].get("path").arr()[0].get("line").nums();
+    let p = astar::json::parse(&route(carrying(&scene, &one), &Cfg::default()).unwrap().plan()).unwrap();
+    let laid: Vec<Vec<f64>> = p.get("nets").arr().iter().filter(|n| n.get("name").s() == Some("GND")).flat_map(|n| n.get("tracks").arr().to_vec()).map(|t| t.get("path").arr()[0].get("line").nums()).collect();
+    assert_eq!(laid.len(), 1, "one spoke is missing and one track is laid: {:?} (taken off: {})", laid, astar::json::write(&stood));
+    let way = |s: &[f64]| {
+        let (dx, dy) = (s[2] - s[0], s[3] - s[1]);
+        let l = (dx * dx + dy * dy).sqrt();
+        (dx / l, dy / l)
+    };
+    let (a, b) = (way(&laid[0]), way(&stands));
+    assert!(a.0 * b.0 + a.1 * b.1 < 0.7, "laid {:?} on the way of the one that stands, {:?}", laid[0], stands);
+}
