@@ -232,15 +232,18 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   changed beside it is as the board came, and nothing is said of it; a
   route from nothing says nothing of any. A differential pair's line (`astar: pair: ...`) is a move's
   only for a pair it opened, one with a net among those it laid again.
-  A pair the board carries laid side by side is not laid again as a pair by a move that cuts one
-  half of it: that half is joined again as a net alone, and the pair's line is `the board carries
-  track of it already: no pair is laid, and what is open of it is routed as two nets`.
-  `astar move --again HALF` on the board written lays the pair again, side by side where its two
-  tracks have a way between copper that stays. The track of a net the run states a near or bypass
-  pair on stays, and where such tracks shut the two tracks in, the line is `routed as two nets, not
-  as a pair: ...` and names none of them: the pair is laid side by side when those nets are named
-  beside it, `--again HALF,NET,...`, and they are laid again with it (move 1 of
-  `tests/moves/4x4.txt`: `--again USB_DP,MCU_SAI_FS_A,MCU_SAI_SD_A` on the board it writes).
+  A move that closes with the least lifted and cuts one half of a pair the board carries laid side
+  by side joins that half again as a net alone: the board still carries track of the pair, and the
+  pair's line is `the board carries track of it already: no pair is laid, and what is open of it is
+  routed as two nets`. `astar move --again HALF` on the board written lifts both halves, where both
+  are nets `--again` lays again whole, and lays the pair side by side where its two tracks have a
+  way between copper that stays. The track of a net the run states a near or bypass pair on stays;
+  where such tracks shut the way between the pair's pads the line is `routed as two nets, not as a
+  pair: the two tracks side by side find no way on LAYER from its pads to its pads`, and names none
+  of them. When the nets that shut it in are named beside it, `--again HALF,NET,...`, each a net
+  `--again` lays again whole, they are laid again with it, and the pair is laid side by side where
+  its two tracks then have a way (move 1 of `tests/moves/4x4.txt`:
+  `--again USB_DP,MCU_SAI_FS_A,MCU_SAI_SD_A` on the board it writes).
   Fixed, and only cut where a moved pad stood or now stands: the rest of such a net's copper (what
   joins two pads: a bypass pair's track, a tie), the copper of a net with a tap, and of a pair or a
   net with no pour that the run states a near or bypass pair on unless the move unsettles it (then, with more than the least lifted, it
@@ -252,8 +255,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   which, OUT is not written, exit 1. What astar's own check finds in the copper a move laid is said
   beside the pads left open, counted by kind (`0 pad(s) open, and its own check finds 1 clearance`),
   in the move's last line and in the line of a level that does not close. A level that does not
-  close says its line and the move goes on to the next; the exit is that of the level the move ends
-  on, 4 where its own check finds a fault in the copper laid. A locked part is refused. `astar: move: for NET: ...` comes first, for the nets the move is for: track and vias against the straight way between its pads, before and after. `astar: move: NET: ...` says of each other net laid again its track and vias before and
+  close, and is not the last the move tries, says its line and the move goes on to the next; the
+  exit is that of the level the move ends on, 4 where its own check finds a fault in the copper
+  laid or the board as it would be written is not whole (`the board as it would be written has NET
+  in pieces: ...`, or `... is not whole at NET: ...`). A locked part is refused. `astar: move: for NET: ...` comes first, for the nets the move is for: track and vias against the straight way between its pads, before and after. `astar: move: NET: ...` says of each other net laid again its track and vias before and
   after and which of its stated pairs kept, lost or gained a track, then the sum. A net cut and
   joined again that comes back with more vias, or one cut at the moved pads that comes back longer
   by more than those pads account for, ends its line with
