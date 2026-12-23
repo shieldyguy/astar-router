@@ -91,10 +91,11 @@ fn a_pair_the_board_carries_track_of_is_not_laid_again() {
     assert!(said(&again).contains("carries track of it already"), "{}", said(&again));
 }
 
-/// A pair whose two tracks the board's own copper shuts in says whose copper: the nets with track
-/// that stays on the rim of what the two tracks can reach. A and B are each a track the board came
-/// with, end to end across the board between the pair's two parts, with no room for the two tracks
-/// between them or past their ends: the pair is routed as two nets, and its line names A and B.
+/// A pair whose two tracks the board itself leaves no way says whose copper is there: the nets with
+/// track that stays on the rim of what the two tracks can reach. A and B are each a track the board
+/// came with, end to end across the board between the pair's two parts, with no room for the two
+/// tracks between them or past their ends: the pair is routed as two nets, and its line names A
+/// and B.
 #[test]
 fn a_pair_shut_in_by_track_that_stays_says_whose_track() {
     let text = std::fs::read_to_string(format!("{}/tests/scenes/pair.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
@@ -108,8 +109,28 @@ fn a_pair_shut_in_by_track_that_stays_says_whose_track() {
     let walled = format!("{}, \"copper\": {{\"tracks\": [{}, {}]}}}}", more.trim_end().trim_end_matches('}'), track("A", 0.6, 5.7), track("B", 6.3, 11.4));
     let p = plan(&astar::json::parse(&walled).unwrap(), &Cfg::default());
     let line = said(&p);
-    let head = "routed as two nets, not as a pair: the two tracks side by side find no way on F.Cu from its pads to its pads: track that stays of ";
-    assert!(line.starts_with(head) && ["A, B shuts them in", "B, A shuts them in"].contains(&&line[head.len()..]), "{}", line);
+    let head = "routed as two nets, not as a pair: the two tracks side by side find no way on F.Cu from its pads to its pads: what stays on the board leaves them none, with track or a via of ";
+    assert!(line.starts_with(head) && ["A, B on the rim of what they can reach", "B, A on the rim of what they can reach"].contains(&&line[head.len()..]), "{}", line);
+}
+
+/// The pair's own two nets are never among the nets named. The wall here is pads alone, of nets
+/// with no track, and in it stands a via of DP that the board came with: on the rim, and the
+/// pair's own. The pair is routed as two nets, and its line names no net.
+#[test]
+fn a_pair_the_board_leaves_no_way_does_not_name_its_own_nets() {
+    let text = std::fs::read_to_string(format!("{}/tests/scenes/pair.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let pad = |k: usize, y: f64| {
+        format!(r#"{{"ref": "K{}", "num": "1", "net": "K{}", "at": [15, {}], "fp": [15, {}], "size": [0.4, 0.4], "tht": false, "shape": {{"poly": [[14.8, {}], [15.2, {}], [15.2, {}], [14.8, {}]], "r": 0}}}}"#, k, k, y, y, y - 0.2, y - 0.2, y + 0.2, y + 0.2)
+    };
+    // (a pad every 0.6 mm down the board, and the via in the place of one)
+    let ys: Vec<(usize, f64)> = (0..19).filter(|&k| k != 4).map(|k| (k, 0.6 + 0.6 * k as f64)).collect();
+    let pads = ys.iter().map(|&(k, y)| pad(k, y)).collect::<Vec<_>>().join(", ");
+    let nets = ys.iter().map(|&(k, _)| format!(r#"{{"name": "K{}", "role": "signal"}}"#, k)).collect::<Vec<_>>().join(", ");
+    let more = text.replacen("\"pads\": [", &format!("\"pads\": [{}, ", pads), 1).replacen("\"nets\": [", &format!("\"nets\": [{}, ", nets), 1);
+    assert!(more.len() > text.len() + pads.len() + nets.len());
+    let walled = format!("{}, \"copper\": {{\"vias\": [{{\"net\": \"DP\", \"at\": [15, 3], \"size\": 0.5, \"drill\": 0.3}}]}}}}", more.trim_end().trim_end_matches('}'));
+    let p = plan(&astar::json::parse(&walled).unwrap(), &Cfg::default());
+    assert_eq!(said(&p), "routed as two nets, not as a pair: the two tracks side by side find no way on F.Cu from its pads to its pads");
 }
 
 #[test]

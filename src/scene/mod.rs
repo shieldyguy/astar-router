@@ -345,9 +345,10 @@ pub struct Scene {
     /// the pad and no track's middle line or via's middle comes onto it. KiCad reads the two as joined;
     /// here the overlap is no joint (`route::old`), and the pad's job lays its way from the pad's middle.
     pub rim: Vec<usize>,
-    /// Nets a move has left standing that it could take up whole and lay again. Where track that
-    /// stays of one of them shuts in the two tracks of a pair, the routing ends there
-    /// (`Router::halt`): the move routes again with the net up, and nothing laid after would be kept.
+    /// Nets a move has left standing that it could take up whole and lay again. Where the board
+    /// leaves the two tracks of a pair no way and one of them has track or a via on the rim of what
+    /// the tracks can reach (`Router::shut_by`), the routing ends there (`Router::halt`): the move
+    /// routes again with the net up, and nothing laid after would be kept.
     pub lifts: Vec<u16>,
 }
 

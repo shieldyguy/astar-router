@@ -104,8 +104,9 @@ pub struct Router {
     pub(crate) kin_at: HashMap<Node, (f64, f64)>,
     /// the rounds are running (`negotiate::run`): not the first laying, the strict pass or the mending
     pub(crate) in_rounds: bool,
-    /// the routing is ended where it stands, as one out of its time is: a pair is shut in by track
-    /// of a net the move that asked for the routing can take up (`Scene::lifts`, `route_duo`)
+    /// the routing is ended where it stands, as one out of its time is: the board leaves a pair no
+    /// way, with track or a via on the rim of what it can reach of a net the move that asked for the
+    /// routing can take up (`Scene::lifts`, `route_duo`)
     pub(crate) halt: bool,
     /// the last pass: no clash may be made
     pub(crate) strict: bool,

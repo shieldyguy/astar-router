@@ -288,16 +288,18 @@ impl Router {
         false
     }
 
-    /// Whose copper shuts a connection in, where the board itself leaves it no way (`walled_in`): the
-    /// nets with track or a via the board came with on the rim of the lesser of its two grounds, the
-    /// nodes a track of the net may stand on that the flood reaches from its sources and those it
-    /// reaches from `targets`. The net with the most of the rim first.
+    /// Whose copper is on the rim of what a connection can reach, where the board itself leaves it no
+    /// way (`walled_in`): the nets with track or a via the board came with on the rim of the lesser
+    /// of its two grounds, the nodes a track of the net may stand on that the flood reaches from its
+    /// sources and those it reaches from `targets`. Each with the rim nodes that are its copper's.
     ///
     /// A rim node is a neighbour of the ground on which no track of the net may stand for what stays
     /// there. It is a net's own where the nearest thing that stays is that net's (`Cell::sn1`), and
     /// its track or via where a track or a via of the net that the board came with is as near the
     /// node as any pad of the net. A rim of pads, edges, keep-outs and pours alone gives no net.
-    pub(crate) fn shut_by(&self, ask: &Ask, targets: &[usize]) -> Vec<u16> {
+    /// That is all that is known of a net given: copper of it standing inside the ground, or on the
+    /// side of it away from the other ground, is on the rim as well as copper that parts the two.
+    pub(crate) fn shut_by(&self, ask: &Ask, targets: &[usize]) -> Vec<(u16, Vec<usize>)> {
         let f = &self.f;
         let (w, h, per) = (f.w, f.h, f.w * f.h);
         let net = ask.net;
@@ -333,14 +335,14 @@ impl Router {
             }
         }
         let pt = |a: (f64, f64), p0: (f64, f64), p1: (f64, f64)| crate::geom::seg_seg_dist2(a, a, p0, p1).sqrt();
-        let mut by: Vec<(usize, u16)> = Vec::new();
+        let mut by: Vec<(u16, Vec<usize>)> = Vec::new();
         for (k, nodes) in rim {
             let tracks: Vec<&crate::scene::OldTrack> = self.sc.copper.tracks.iter().filter(|t| t.net == k && !t.drawn).collect();
             let vias: Vec<&crate::scene::OldVia> = self.sc.copper.vias.iter().filter(|v| v.net == k).collect();
             if tracks.is_empty() && vias.is_empty() {
                 continue;
             }
-            let own = nodes.iter().filter(|&&n| {
+            let own: Vec<usize> = nodes.iter().copied().filter(|&n| {
                 let (l, at) = (n / per, (f.wx((n % per) % w), f.wy((n % per) / w)));
                 let of_track = tracks.iter().filter(|t| t.layer == l).flat_map(|&t| t.path.iter().map(move |q| (t.width, q))).map(|(width, q)| match q {
                     crate::scene::PathPiece::Line(v) => pt(at, (v[0], v[1]), (v[2], v[3])),
@@ -351,13 +353,12 @@ impl Router {
                 let copper = of_track.chain(of_via).fold(f64::MAX, f64::min);
                 let pad = self.sc.nets[k as usize].pads.iter().filter(|&&p| self.pad_layers(p).contains(&l)).map(|&p| self.sc.pads[p].shape.dist(at.0, at.1)).fold(f64::MAX, f64::min);
                 copper < f64::MAX && copper <= pad
-            }).count();
-            if own > 0 {
-                by.push((own, k));
+            }).collect();
+            if !own.is_empty() {
+                by.push((k, own));
             }
         }
-        by.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        by.into_iter().map(|x| x.1).collect()
+        by
     }
 }
 

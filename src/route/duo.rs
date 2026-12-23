@@ -46,8 +46,10 @@ pub(crate) struct Duo {
     pub off: bool,
     /// what the plan says of it
     pub said: String,
-    /// where its two tracks found no way because the board itself leaves them none: the nets whose
-    /// track or via that stays shuts them in (`Router::shut_by`), the most of the rim first
+    /// where its two tracks found no way at the last try because the board itself leaves them none,
+    /// by either hand: the other nets with track or a via that stays on the rim of what the tracks
+    /// can reach (`Router::shut_by`), the net with the most of the rim first. Empty after any other
+    /// try.
     pub shut: Vec<u16>,
 }
 
@@ -401,7 +403,7 @@ impl Router {
 
     /// The pairs as the route left them: each with its two nets, whether its two tracks stand side by
     /// side (`Job::trunk`), and, where they found no way because the board itself leaves them none,
-    /// the nets whose track or via that stays shuts them in (`Duo::shut`).
+    /// the nets with track or a via that stays on the rim of what they can reach (`Duo::shut`).
     pub(crate) fn pairs_left(&self) -> Vec<(u16, u16, bool, Vec<u16>)> {
         self.duos.iter().map(|d| (d.p, d.n, [d.p, d.n].iter().all(|&k| self.net_job(k).map_or(false, |j| self.jobs[j].trunk.is_some())), d.shut.clone())).collect()
     }
@@ -558,8 +560,9 @@ impl Router {
             self.lift(nj);
         }
         let laid = self.lay_duo(di, pj, nj);
-        // (shut in by track of a net the move can take up: it routes again with that net up, and
-        // nothing more is routed here, `Scene::lifts`)
+        // (the board leaves it no way, and a net the move can take up has track or a via on the rim
+        // of what it can reach: the move routes again with that net up, and nothing more is routed
+        // here, `Scene::lifts`)
         if !laid && self.duos[di].shut.iter().any(|k| self.sc.lifts.contains(k)) {
             self.halt = true;
             return;
@@ -601,6 +604,8 @@ impl Router {
         let (p, n) = (self.duos[di].p, self.duos[di].n);
         let d = (w + gap) / 2.0;
         let two = |why: String| format!("routed as two nets, not as a pair: {}", why);
+        // (what an earlier try said of the rim is not this try's to say)
+        self.duos[di].shut.clear();
         // the ports at each end: the centre line runs from one of the first part's to one of the second's
         let (from, to) = (self.ports(di, e[0], leans), self.ports(di, e[1], leans));
         if from.is_empty() || to.is_empty() {
@@ -616,8 +621,10 @@ impl Router {
         let cells = (self.f.w * self.f.h) as u64;
         let mut found: Option<(Vec<Node>, bool)> = None;
         let mut matched = false;
-        // (where the board itself leaves the two tracks no way: whose track or via shuts them in)
-        let mut shut: Vec<u16> = Vec::new();
+        // (where the board itself leaves the two tracks no way by any hand they are tried by: whose
+        // track or via is on the rim of what they can reach, each rim node the once over the hands)
+        let mut walled = true;
+        let mut rim: std::collections::BTreeMap<u16, Vec<usize>> = std::collections::BTreeMap::new();
         for left in [true, false] {
             let sources: Vec<(u8, u16, u16, u32)> = from.iter().zip(&hf).filter(|(_, h)| **h == left).map(|(q, _)| (layer as u8, q.node.1 as u16, q.node.0 as u16, 0)).collect();
             let ends: Vec<(usize, usize)> = to.iter().zip(&ht).filter(|(_, h)| **h == left).map(|(q, _)| q.node).collect();
@@ -636,13 +643,12 @@ impl Router {
             // where the board itself leaves the two tracks no way there is nothing to search for
             let way = if self.walled_in(&ask) {
                 let to: Vec<usize> = ends.iter().map(|&(x, y)| self.f.idx(layer, y, x)).collect();
-                for k in self.shut_by(&ask, &to) {
-                    if !shut.contains(&k) {
-                        shut.push(k);
-                    }
+                for (k, nodes) in self.shut_by(&ask, &to) {
+                    rim.entry(k).or_default().extend(nodes);
                 }
                 None
             } else {
+                walled = false;
                 self.solve(&ask)
             };
             self.search.clear_targets();
@@ -659,12 +665,21 @@ impl Router {
         }
         let on = self.sc.layers[layer].clone();
         let Some((path, may_clash)) = found else {
-            let by = if shut.is_empty() { String::new() } else { format!(": track that stays of {} shuts them in", shut.iter().map(|&k| self.sc.nets[k as usize].name.as_str()).collect::<Vec<_>>().join(", ")) };
+            // (a hand that had ground to its ports and found no way in its search says nothing of the
+            // board: nets are named only where no hand had ground. The pair's own two nets are not
+            // among them: a via of theirs that the board came with is the pair's own)
+            let mut shut: Vec<(usize, u16)> = if walled {
+                rim.into_iter().filter(|(k, _)| *k != p && *k != n).map(|(k, mut nodes)| { nodes.sort_unstable(); nodes.dedup(); (nodes.len(), k) }).collect()
+            } else {
+                Vec::new()
+            };
+            shut.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            let shut: Vec<u16> = shut.into_iter().map(|x| x.1).collect();
+            let by = if shut.is_empty() { String::new() } else { format!(": what stays on the board leaves them none, with track or a via of {} on the rim of what they can reach", shut.iter().map(|&k| self.sc.nets[k as usize].name.as_str()).collect::<Vec<_>>().join(", ")) };
             self.duos[di].said = two(format!("the two tracks side by side find no way on {} from its pads to its pads{}", on, by));
             self.duos[di].shut = shut;
             return (false, false);
         };
-        self.duos[di].shut.clear();
         // what the line runs through is the pair's clash, noted on the lead
         let (cells_before, pairs_before) = (self.jobs[pj].clash_cells.len(), self.pairs.len());
         if may_clash {
