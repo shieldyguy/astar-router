@@ -135,9 +135,9 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   board's clearance in radius, a track and a via each by its own copper (a track is cut where its
   edge leaves the circle, its middle line half its own width further out), on the pad's own layers (a
   track on the far side of the board from a pad on one side stays). A track that stays past the
-  circle can still be nearer the pad than its clearance, one of a class that asks more than the
-  board's clearance: it is not lifted, the move says the pad stands too near it, and nothing is
-  written. What a cut leaves on no pad comes
+  circle can still be nearer the pad than the two ask, where the track's class or the pad's asks more
+  than the board's clearance (the pair's, as astar's check asks it): it is not lifted, the move says
+  the pad stands too near it, and nothing is written. What a cut leaves on no pad comes
   up with it. Every net then stands as it lies, its copper its own job's (`route/warm.rs`), and each
   net cut is joined again by its job from what stands of it: the standing ends are the ends of what
   is laid, so the net keeps its order. A net that stands gives way only where a net is laid through

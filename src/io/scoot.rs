@@ -1927,17 +1927,23 @@ pub struct Near {
 }
 
 /// Where a part stands too near what is not its own: its pads against the other nets' copper and the
-/// other parts' pads, one a place. A gap is short where the board's own check finds it short
-/// (`check::EPS`): the route lays to within less of a clearance than that.
+/// other parts' pads, one a place. What a pair asks is what the board's own check asks of it: the
+/// rule between the two nets on the layers they share (`check::rules`) and each one's own clearance
+/// (a pad's), never less than the board's clearance; and a gap is short where that check finds it
+/// short (`check::EPS`): the route lays to within less of a clearance than that.
 pub fn stands_near(sc: &Scene, part: &str) -> Vec<Near> {
     let mut out = Vec::new();
     let nl = sc.layers.len();
     let mask = |p: &crate::scene::Pad| if p.tht { (1u32 << nl) - 1 } else if p.back { 1 << (nl - 1) } else { 1 };
     let short = |gap: f64, clr: f64| gap < clr - crate::check::EPS;
+    let rules = crate::check::rules::Rules::new(sc);
     for (pi, p) in sc.pads.iter().enumerate().filter(|(_, p)| p.ref_ == part) {
-        let clr = sc.rules.clearance.max(p.clearance).max(sc.nets[p.net as usize].clearance);
+        // (what the pad and another net's copper on the layers of `common` ask, `own` the other's own;
+        // never less than the board's clearance, the least the move asked before)
+        let need = |net: u16, common: u32, own: f64| rules.between(p.net, net, common).max(sc.rules.clearance).max(p.clearance).max(own);
         let name = format!("{}.{}", p.ref_, p.num);
         for t in sc.copper.tracks.iter().filter(|t| (t.net != p.net || p.net == 0) && mask(p) & (1 << t.layer) != 0) {
+            let clr = need(t.net, 1 << t.layer, 0.0);
             // the place on the track nearest the pad, where it is too near: a place to scoot the track at
             let mut at: Option<(f64, (f64, f64))> = None;
             let mut least = f64::INFINITY;
@@ -1972,12 +1978,18 @@ pub fn stands_near(sc: &Scene, part: &str) -> Vec<Near> {
             }
         }
         for v in sc.copper.vias.iter().filter(|v| v.net != p.net || p.net == 0) {
+            let common = mask(p) & v.span.map_or(u32::MAX, |(a, z)| (a.min(z)..=a.max(z)).fold(0u32, |m, l| m | (1 << l)));
+            if common == 0 {
+                continue;
+            }
+            let clr = need(v.net, common, 0.0);
             let gap = p.shape.dist(v.x, v.y) - v.size / 2.0;
             if short(gap, clr) {
                 out.push(Near { pad: pi, net: v.net, to_pad: false, of: format!("via {:.4},{:.4} {:.4}", v.x, v.y, v.size), gap, line: format!("{} stands within {} mm of a via of {} at {:.2},{:.2}", name, clr, sc.nets[v.net as usize].name, v.x, v.y) });
             }
         }
         for (oi, o) in sc.pads.iter().enumerate().filter(|(_, o)| o.ref_ != part && (o.net != p.net || p.net == 0) && mask(o) & mask(p) != 0) {
+            let clr = need(o.net, mask(o) & mask(p), o.clearance);
             let (a, b) = (p.shape.bbox(), o.shape.bbox());
             if a.0 - clr > b.2 || b.0 - clr > a.2 || a.1 - clr > b.3 || b.1 - clr > a.3 {
                 continue;

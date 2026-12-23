@@ -19,7 +19,7 @@
 
 pub mod dist;
 pub mod plan;
-mod rules;
+pub(crate) mod rules;
 
 use crate::field::{DynObj, Kind, ALL_LAYERS, NO_JOB};
 use crate::geom::arc_points;

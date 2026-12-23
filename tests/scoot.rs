@@ -1840,6 +1840,25 @@ fn what_stands_too_near_is_measured_as_the_check_measures_it() {
     }
 }
 
+/// What a moved pad and the copper beside it ask is the pair's, as the board's own check asks it: a
+/// net of a class that asks 0.4 mm stands 0.3 mm from P1.1, a pad of a net that asks the board's 0.2.
+/// Its track, its pad and its via are each too near.
+#[test]
+fn what_stands_too_near_is_what_the_pair_asks() {
+    let parts = [("P1", 5.0, 6.0, "a"), ("X1", 2.0, 6.7, "x"), ("X2", 8.0, 6.7, "x"), ("X3", 5.0, 5.1, "x")];
+    let ways: [(&str, &[(f64, f64)]); 1] = [("x", &[(2.0, 6.7), (8.0, 6.7)])];
+    let (dir, board) = pads_drawn("pair-asks", &parts, &ways);
+    let text = std::fs::read_to_string(&board).unwrap();
+    let via = "\t(via\n\t\t(at 4.2 6.0)\n\t\t(size 0.4)\n\t\t(drill 0.2)\n\t\t(layers \"F.Cu\" \"B.Cu\")\n\t\t(net \"x\")\n\t\t(uuid \"00000000-0000-4000-8000-000000003000\")\n\t)\n";
+    std::fs::write(&board, format!("{}{})\n", &text[..text.len() - 2], via)).unwrap();
+    let pro = r#"{"net_settings": {"classes": [{"name": "Default", "clearance": 0.2, "track_width": 0.2, "priority": 2147483647}, {"name": "Wide", "clearance": 0.4, "priority": 0}], "netclass_assignments": {"x": ["Wide"]}}}"#;
+    std::fs::write(dir.join("drawn.kicad_pro"), pro).unwrap();
+    let lines = astar::io::scoot::pads_stand(&scene(&board), "P1");
+    let want = ["P1.1 stands within 0.4 mm of a track of x at 5.00,6.70@F.Cu", "P1.1 stands within 0.4 mm of a via of x at 4.20,6.00", "P1.1 stands within 0.4 mm of pad X3.1"];
+    assert_eq!(lines, want.map(String::from).to_vec());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A lift's reach is to copper. A track 0.6 mm wide whose middle line passes 0.7 mm from a place is
 /// in a reach of 0.65 mm by its edge, and is cut where its copper leaves the reach; a track 0.2 mm
 /// wide that passes 0.8 mm from a place is not in it.
