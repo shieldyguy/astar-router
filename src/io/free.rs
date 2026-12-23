@@ -1170,7 +1170,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     // stood there, and laid again whole it need not go by that place. One line names those nets, the
     // ones a line above names already left out, those that cannot be laid again whole, and those no
     // longer than their straight way as track runs it (`Row::run`): of two pads such a net laid again
-    // comes no shorter, of more only by a branch off a track.
+    // comes no shorter, of more only by a branch off a track or by joining its pads in another order.
     if least {
         let mut clear: Vec<String> = (0..went.len())
             .filter_map(|k| moved_pad(&sc_in, k).zip(moved_pad(&sc0, k)))

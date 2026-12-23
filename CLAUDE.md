@@ -242,7 +242,9 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   laid. A pad left open, a part on another part's pads, or one too near what stays: the lines say
   which, OUT is not written, exit 1. What astar's own check finds in the copper a move laid is said
   beside the pads left open, counted by kind (`0 pad(s) open, and its own check finds 1 clearance`),
-  in the move's last line and in the line of a level that does not close: exit 4. A locked part is refused. `astar: move: for NET: ...` comes first, for the nets the move is for: track and vias against the straight way between its pads, before and after. `astar: move: NET: ...` says of each other net laid again its track and vias before and
+  in the move's last line and in the line of a level that does not close. A level that does not
+  close says its line and the move goes on to the next; the exit is that of the level the move ends
+  on, 4 where its own check finds a fault in the copper laid. A locked part is refused. `astar: move: for NET: ...` comes first, for the nets the move is for: track and vias against the straight way between its pads, before and after. `astar: move: NET: ...` says of each other net laid again its track and vias before and
   after and which of its stated pairs kept, lost or gained a track, then the sum. A net cut and
   joined again that comes back with more vias, or one cut at the moved pads that comes back longer
   by more than those pads account for, ends its line with
@@ -254,8 +256,9 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   that stands on none of the place it stood has its net joined from the copper that stood there:
   one line names those nets with the same command, less those a line above names, those whose
   copper is fixed and those no longer than their straight way as track runs it (`inway::Row::run`:
-  the legs of the shortest tree over the net's pads, each along the board and at 45 degrees; between
-  two pads no track is shorter, among three or more only one that branches off another). A last
+  the legs of the tree over the net's pads that is shortest in straight lines, each along the board
+  and at 45 degrees; between two pads no track is shorter, among three or more a track can be, by a
+  branch off another track or by joining the pads in another order). A last
   line counts the pieces of track and the vias the board came with that the board written has not,
   and says what was cut at the pads, what gave way, what was laid again whole, what the rounds
   lifted and what was routed first, each only where it names a net, then the rounds and the time;
