@@ -1502,10 +1502,12 @@ mod tests {
 
     /// The look for a way through other copper has the first phase's budget and no more, and where it
     /// ends without a cheaper way the first end is the way, node for node. In `room` S's way clear of
-    /// W bends round the end of W's copper; a way through W's edge is a little shorter and costs less
-    /// with its price in, and the search finds it only after many times the nodes the clear way took:
-    /// W's copper is wide, and every node of it a cheaper way could stand on is looked at. Asked with a
-    /// budget the clear way just fits, the search stops that budget further on and gives the clear way.
+    /// W bends round the end of W's copper. At 0.3 mm of track for each 0.5 mm of W's, nearly every
+    /// node of W's wide copper could stand on a cheaper way, and the search looks at them all: it ends
+    /// many times the nodes the clear way took later, on a way that costs a little less. (That way is
+    /// clear of W too: the first phase's search is weighted and its end is not always the cheapest, so
+    /// a look can end on a cheaper way that crosses nothing.) Asked with a budget the clear way just
+    /// fits, the search stops that budget further on and gives the clear way.
     #[test]
     fn the_look_for_a_way_through_has_the_first_phases_budget_and_no_more() {
         let mut r = route(room(), &cfg(false, Cfg::default().rip_mm)).unwrap().router;
@@ -1523,10 +1525,10 @@ mod tests {
         // not priced: the way clear of W, and the nodes it took
         let (clear, n) = ask(&mut r, false, 1_000_000);
         assert!(matches!(&clear, Some((_, false))));
-        // priced, with nodes to spare: a way through W, found long after
-        let (through, long) = ask(&mut r, true, 1_000_000);
-        assert!(matches!(&through, Some((_, true))));
-        assert!(long > 4 * n, "the way through took {} nodes, the clear way {}", long, n);
+        // priced, with nodes to spare: a cheaper way, found long after
+        let (cheaper, long) = ask(&mut r, true, 1_000_000);
+        assert!(matches!(&cheaper, Some((_, true))));
+        assert!(long > 4 * n, "the cheaper way took {} nodes, the clear way {}", long, n);
         // priced, with the budget the clear way just fits: the look ends that budget on, with the clear way
         let (held, took) = ask(&mut r, true, n + 1);
         assert_eq!(held, clear);
