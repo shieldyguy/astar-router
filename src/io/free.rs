@@ -980,7 +980,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     let plan = routed.plan();
     // (the least that leaves a pad open is not written, and more is lifted: nothing more is asked of it)
     if least && !open.is_empty() && with_more {
-        return Ok(Try { ok: false, code: exit::OPEN, lines, text: String::new(), plan, mm: 0.0, lost: 0, refill: false, what: format!("{} moved; {} pad(s) open: {} is not written", names, open.len(), run.out), open });
+        return Ok(Try { ok: false, code: exit::OPEN, lines, text: String::new(), plan, mm: 0.0, lost: 0, refill: false, what: format!("{} moved; {}: {} is not written", names, unwritten(open.len(), false, ""), run.out), open });
     }
     // the board the new copper is written on: the copper of the nets laid again taken off it
     // (read again only where something was taken off it)
@@ -1013,7 +1013,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     };
     let (rd, sc) = based.as_ref().map_or((rd, sc), |x| (&x.0, &x.1));
     tick("the copper laid again taken off the board");
-    let (said, faults) = crate::check::of_run(&rd.scene, sc, &plan);
+    let (said, faults, found) = crate::check::of_run_by_kind(&rd.scene, sc, &plan);
     tick("checked");
     // (what hung loose on the board as it came, of the nets the trim looks at, is the board's own, and
     // no trim takes it)
@@ -1089,7 +1089,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         for &p in &open {
             lines.push(format!("astar: move: {} at {:.2},{:.2} is left open", pad_name(&sc, p), sc.pads[p].x, sc.pads[p].y));
         }
-        let what = format!("{}; {} pad(s) open{}: {} is not written", what, open.len(), if near.is_empty() { "" } else { ", and what moved stands too near what stayed" }, run.out);
+        let what = format!("{}; {}: {} is not written", what, unwritten(open.len(), !near.is_empty(), &found), run.out);
         return Ok(Try { ok: false, code: if faults > 0 { exit::FAULT } else { exit::OPEN }, lines, text: String::new(), plan, mm: 0.0, lost: 0, refill: false, what, open });
     }
     // each net laid again, as it was and as it is: the caller's evidence of what the move did
@@ -1248,8 +1248,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         }
     }
     if let (false, true, Some(shut)) = (kept.ok, least || !legged.is_empty(), shut) {
-        let written: Vec<&str> = kept.lines.iter().filter(|l| l.contains("the board as it would be written")).map(|l| l.trim_start_matches("astar: move: ")).collect();
-        *shut = Some(if written.is_empty() { kept.what.rsplit("; ").next().unwrap_or("").split(": ").next().unwrap_or("").trim().to_string() } else { written.join("; ") });
+        *shut = Some(level_why(&kept.lines, &kept.what));
         return kept.code;
     }
     for l in kept.lines.iter().chain(yards.iter()) {
@@ -1273,6 +1272,27 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     }
     eprintln!("astar: move: {}; {:.2} s", what, t0.elapsed().as_secs_f64());
     exit::WHOLE
+}
+
+/// Why a move's board is not written, as the move's last line says it: the pads left open, counted;
+/// what moved standing too near what stayed; and what the move's own check finds, counted by kind
+/// (`check::of_run_by_kind`).
+fn unwritten(open: usize, near: bool, found: &str) -> String {
+    let near = if near { ", and what moved stands too near what stayed" } else { "" };
+    let found = if found.is_empty() { String::new() } else { format!(", and its own check finds {}", found) };
+    format!("{} pad(s) open{}{}", open, near, found)
+}
+
+/// What the line of a level that does not close gives as why: the lines of the board as it would be
+/// written where the level said any, else why its board is not written (`unwritten`), off its last
+/// line.
+fn level_why(lines: &[String], what: &str) -> String {
+    let written: Vec<&str> = lines.iter().filter(|l| l.contains("the board as it would be written")).map(|l| l.trim_start_matches("astar: move: ")).collect();
+    if written.is_empty() {
+        what.rsplit("; ").next().unwrap_or("").split(": ").next().unwrap_or("").trim().to_string()
+    } else {
+        written.join("; ")
+    }
 }
 
 /// A net's copper on a board: mm of track and its vias.
@@ -2184,7 +2204,7 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::{extras, net_legs, pair_lines, plane_drops, runs_from, shared};
+    use super::{extras, level_why, net_legs, pair_lines, plane_drops, runs_from, shared, unwritten};
     use crate::scene::{Keepout, OldTrack, OldVia, PathPiece, Scene, FORBID_COPPER};
 
     /// A pad of a poured net with a track to a through via beside it: its way down to the pour.
@@ -2303,6 +2323,21 @@ mod tests {
         let mut had = came.clone();
         had.copper.tracks.push(OldTrack { net: sig, layer: 0, width: 0.2, path: vec![PathPiece::Line([3.0, 5.0, 17.0, 5.0])], locked: false, drawn: false });
         assert_eq!(said(&had, false, false), [line]);
+    }
+
+    /// A level that leaves no pad open and fails its own check says the check's count beside the open
+    /// pads', in its last line and so in the line of the level routed after it.
+    #[test]
+    fn a_level_its_own_check_fails_says_the_checks_count() {
+        assert_eq!(unwritten(1, false, ""), "1 pad(s) open");
+        assert_eq!(unwritten(2, true, ""), "2 pad(s) open, and what moved stands too near what stayed");
+        let why = unwritten(0, false, "1 clearance, 2 short");
+        assert_eq!(why, "0 pad(s) open, and its own check finds 1 clearance, 2 short");
+        let last = format!("R1 moved: 3 pieces of track and 1 vias of 2 nets lifted and laid again in 1 round(s), 4 routing(s). Laid again whole (A B); fixed copper cut at the pads (V); {}: out.kicad_pcb is not written", why);
+        assert_eq!(level_why(&[], &last), why);
+        // (a net in pieces on the board as it would be written is the level's own line, and comes first)
+        let pieces = "astar: move: the board as it would be written has V in pieces: 2 of its 3 pads joined".to_string();
+        assert_eq!(level_why(&[pieces], &last), "the board as it would be written has V in pieces: 2 of its 3 pads joined");
     }
 
     /// Four pads on an H of track: each pad's two pieces to the bar are its leg, the bar is the net's.

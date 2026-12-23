@@ -134,14 +134,21 @@ impl Report {
 /// The check a run makes of its own plan before it says how it went: the lines to print, and how many
 /// of the findings are faults (everything but a net the plan itself says is open).
 pub fn of_run(scene_json: &crate::json::J, sc: &Scene, plan_text: &str) -> (Vec<String>, usize) {
+    let (lines, faults, _) = of_run_by_kind(scene_json, sc, plan_text);
+    (lines, faults)
+}
+
+/// `of_run`, and its faults counted by kind as its first line counts them, "3 clearance, 1 short":
+/// empty where there is none.
+pub fn of_run_by_kind(scene_json: &crate::json::J, sc: &Scene, plan_text: &str) -> (Vec<String>, usize, String) {
     let plan = match crate::json::parse(plan_text).map_err(|e| e.to_string()).and_then(|j| Plan::from_json(&j).map_err(|e| e.to_string())) {
         Ok(p) => p,
-        Err(e) => return (vec![format!("astar: its own check could not read the plan it wrote: {}", e)], 1),
+        Err(e) => return (vec![format!("astar: its own check could not read the plan it wrote: {}", e)], 1, "a plan it could not read".to_string()),
     };
     let r = check(sc, &plan, &scene_planes(scene_json, sc));
     let faults: Vec<&Finding> = r.findings.iter().filter(|f| f.kind != "open").collect();
     if faults.is_empty() {
-        return (Vec::new(), 0);
+        return (Vec::new(), 0, String::new());
     }
     let mut by: Vec<(&str, usize)> = Vec::new();
     for f in &faults {
@@ -150,12 +157,13 @@ pub fn of_run(scene_json: &crate::json::J, sc: &Scene, plan_text: &str) -> (Vec<
             None => by.push((f.kind, 1)),
         }
     }
-    let mut lines = vec![format!("astar: ITS OWN CHECK FINDS FAULT WITH THIS PLAN: {}. This is a fault in astar, not in the board.", by.iter().map(|(k, n)| format!("{} {}", n, k)).collect::<Vec<_>>().join(", "))];
+    let by_kind = by.iter().map(|(k, n)| format!("{} {}", n, k)).collect::<Vec<_>>().join(", ");
+    let mut lines = vec![format!("astar: ITS OWN CHECK FINDS FAULT WITH THIS PLAN: {}. This is a fault in astar, not in the board.", by_kind)];
     lines.extend(faults.iter().take(8).map(|f| format!("astar:   {}", f)));
     if faults.len() > 8 {
         lines.push(format!("astar:   and {} more (astar check SCENE PLAN lists them)", faults.len() - 8));
     }
-    (lines, faults.len())
+    (lines, faults.len(), by_kind)
 }
 
 struct Sets(Vec<u32>);

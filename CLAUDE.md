@@ -240,7 +240,9 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   was, in place of the pad's own shape, and there of the pad's own net alone, as without it. The route's flags are
   `astar route`'s, and `--plan` writes the patch's plan, its `bypass` rows for the pairs of the nets it
   laid. A pad left open, a part on another part's pads, or one too near what stays: the lines say
-  which, OUT is not written, exit 1. A locked part is refused. `astar: move: for NET: ...` comes first, for the nets the move is for: track and vias against the straight way between its pads, before and after. `astar: move: NET: ...` says of each other net laid again its track and vias before and
+  which, OUT is not written, exit 1. What astar's own check finds in the copper a move laid is said
+  beside the pads left open, counted by kind (`0 pad(s) open, and its own check finds 1 clearance`),
+  in the move's last line and in the line of a level that does not close: exit 4. A locked part is refused. `astar: move: for NET: ...` comes first, for the nets the move is for: track and vias against the straight way between its pads, before and after. `astar: move: NET: ...` says of each other net laid again its track and vias before and
   after and which of its stated pairs kept, lost or gained a track, then the sum. A net cut and
   joined again that comes back with more vias, or one cut at the moved pads that comes back longer
   by more than those pads account for, ends its line with
