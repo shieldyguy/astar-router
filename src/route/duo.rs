@@ -115,6 +115,18 @@ fn lead(pts: &mut Vec<Pt>, q: Pt, out: Pt) {
     pts.insert(0, q);
 }
 
+/// What an end of a pair with no port wants of (`Router::ports_why`).
+#[derive(Default)]
+struct NoPort {
+    /// one of its two pads is narrower than the pair's track
+    narrow: bool,
+    /// the two tracks have their way out of the pads, and the middle line no node to begin on within
+    /// this far of them, mm (0: the two tracks have no way out)
+    far: f64,
+    /// the nets whose pads or fixed copper stand too near that line (0: what has no net)
+    by: Vec<u16>,
+}
+
 /// A port on the board: the point, the way out, the node the centre line starts from, and where the
 /// two tracks turn.
 struct Port {
@@ -353,6 +365,11 @@ impl Router {
     /// that is out of their part (either side, for pads level with the part's middle), where the board leaves the two tracks room to come out of the pads so: each no wider than
     /// its pad, and clear of everything fixed.
     fn ports(&self, di: usize, e: (usize, usize), leans: bool) -> Vec<Port> {
+        self.ports_why(di, e, leans, None)
+    }
+
+    /// `ports`, and for an end that has none what it wants of (`NoPort`).
+    fn ports_why(&self, di: usize, e: (usize, usize), leans: bool, mut why: Option<&mut NoPort>) -> Vec<Port> {
         let (net, layer, w, gap) = { let d = &self.duos[di]; (d.centre, d.layer, d.width, d.gap) };
         let (p, n) = (self.duos[di].p, self.duos[di].n);
         let (d, half, pitch) = ((w + gap) / 2.0, w / 2.0, self.f.pitch);
@@ -360,6 +377,9 @@ impl Router {
         let sep = hypot(cn.0 - cp.0, cn.1 - cp.1);
         let mut out = Vec::new();
         if sep < 1e-6 || self.pad_width(e.0) < w - 1e-9 || self.pad_width(e.1) < w - 1e-9 {
+            if let Some(y) = why.as_deref_mut() {
+                y.narrow = true;
+            }
             return out;
         }
         let row = ((cn.0 - cp.0) / sep, (cn.1 - cp.1) / sep);
@@ -410,6 +430,19 @@ impl Router {
             // leaves the port forward, and two tracks `d` either side of it have no room to turn sooner, the
             // inner one's corner standing d * tan(turn / 2) before the line's)
             let node = (0..=(far / pitch) as usize).map(|k| self.f.node_near(q.0 + a.0 * k as f64 * pitch, q.1 + a.1 * k as f64 * pitch)).find(|&(x, y)| x > 0 && y > 0 && x + 1 < self.f.w && y + 1 < self.f.h && crate::field::sdist(&self.f.cells[self.f.idx(layer, y, x)], net) >= t_min && (self.f.wx(x) - q.0) * a.0 + (self.f.wy(y) - q.1) * a.1 >= d - 1e-9);
+            // (the two tracks have their way out of the pads, and the line no node: what stands too near it)
+            if let (None, Some(y)) = (node, why.as_deref_mut()) {
+                y.far = far;
+                for k in 0..=(far / pitch) as usize {
+                    let (x, yy) = self.f.node_near(q.0 + a.0 * k as f64 * pitch, q.1 + a.1 * k as f64 * pitch);
+                    if x > 0 && yy > 0 && x + 1 < self.f.w && yy + 1 < self.f.h {
+                        let c = &self.f.cells[self.f.idx(layer, yy, x)];
+                        if crate::field::sdist(c, net) < t_min && !y.by.contains(&c.sn1) {
+                            y.by.push(c.sn1);
+                        }
+                    }
+                }
+            }
             if let Some(node) = node.filter(|k| out.iter().all(|o: &Port| o.node != *k)) {
                 out.push(Port { q, out: a, node, turn });
             }
@@ -426,9 +459,36 @@ impl Router {
         if self.duos[di].off || e.iter().all(|&e| !self.ports(di, e, true).is_empty()) {
             return false;
         }
-        self.duos[di].said = "routed as two nets, not as a pair: there is no room for the two tracks side by side out of its pads".into();
+        self.duos[di].said = format!("routed as two nets, not as a pair: {}", self.no_port(di, true));
         self.duos[di].off = true;
         true
+    }
+
+    /// What is said of a pair an end of which has no port (`ports`): for each such end its two pads and
+    /// what the port wants of there. A pad narrower than the pair's track; or the two tracks, straight
+    /// out of the pads and turned to the pair's pitch, not clear of what stays; or those clear, and no
+    /// place for the run side by side to begin: its middle line, which keeps the pair's half breadth
+    /// more than its clearance from everything, the pair's own other pads too, has no node clear of
+    /// what stays, as far out as a port is looked for.
+    fn no_port(&self, di: usize, leans: bool) -> String {
+        let name = |p: usize| format!("{}.{}", self.sc.pads[p].ref_, self.sc.pads[p].num);
+        let mut said: Vec<String> = Vec::new();
+        for &e in self.duos[di].ends.iter() {
+            let mut y = NoPort::default();
+            if !self.ports_why(di, e, leans, Some(&mut y)).is_empty() {
+                continue;
+            }
+            let pads = format!("{} and {}", name(e.0), name(e.1));
+            said.push(if y.narrow {
+                format!("of {} one is narrower than the pair's {:.2} mm track", pads, self.duos[di].width)
+            } else if y.far > 0.0 {
+                let of: Vec<&str> = y.by.iter().map(|&n| if n == 0 { "what has no net" } else { self.sc.nets[n as usize].name.as_str() }).collect();
+                format!("out of {} the two tracks have room, and their run side by side has no place to begin within {:.1} mm: pads or copper that stay stand too near its middle line{}", pads, y.far, if of.is_empty() { String::new() } else { format!(" (of {})", of.join(", ")) })
+            } else {
+                format!("the two tracks, drawn straight out of {} and turned to run side by side, are not clear of the pads and the copper that stay there", pads)
+            });
+        }
+        said.join("; ")
     }
 
     /// Both nets of a pair, routed together: the two tracks from pad to pad (`lay_duo`), then each net's
@@ -480,7 +540,7 @@ impl Router {
         // the ports at each end: the centre line runs from one of the first part's to one of the second's
         let (from, to) = (self.ports(di, e[0], leans), self.ports(di, e[1], leans));
         if from.is_empty() || to.is_empty() {
-            self.duos[di].said = two("there is no room for the two tracks side by side out of its pads".into());
+            self.duos[di].said = two(self.no_port(di, leans));
             self.duos[di].off = true;
             return (false, false);
         }

@@ -196,7 +196,7 @@ impl Router {
                 self.search.pops - p0,
                 match &out {
                     // (found in the second phase; and whether the first ran dry, or only ran long)
-                    Outcome::Found(p, c, lifting) => format!("{} nodes, cost {}{}", p.len(), c, if !*lifting { "" } else if self.search.dry { " (may clash: it has no way clear of other nets)" } else { " (may clash)" }),
+                    Outcome::Found(p, c, lifting) => format!("{} nodes, cost {}{}", p.len(), c, if !*lifting { "" } else if self.search.dry { " (may clash: no way found clear of other nets' copper as it lies)" } else { " (may clash)" }),
                     Outcome::Exhausted => "no way".into(),
                     Outcome::Capped => "stopped at the limit".into(),
                 }

@@ -781,6 +781,11 @@ fn a_move_lifts_only_the_copper_at_the_moved_pads() {
 /// layers, J1 at 2,5 and U1 at 12,5 on the front, pad 1 of each on USB_P and pad 2, 1 mm below it, on
 /// USB_N.
 fn pair_board(name: &str) -> (PathBuf, String) {
+    pair_board_with(name, &[])
+}
+
+/// `pair_board` with one-pad parts beside the pair (`one_pad`).
+fn pair_board_with(name: &str, others: &[(&str, f64, f64, &str)]) -> (PathBuf, String) {
     let dir = std::env::temp_dir().join(format!("astar-scoot-{}-{}", name, std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let id = |n: usize| format!("00000000-0000-4000-8000-{:012}", n);
@@ -799,6 +804,9 @@ fn pair_board(name: &str) -> (PathBuf, String) {
     let mut text = String::from("(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n\t(generator_version \"10.0\")\n\t(general\n\t\t(thickness 1.6)\n\t\t(legacy_teardrops no)\n\t)\n\t(paper \"A4\")\n\t(layers\n\t\t(0 \"F.Cu\" signal)\n\t\t(2 \"B.Cu\" signal)\n\t\t(25 \"Edge.Cuts\" user)\n\t)\n");
     text += &part("J1", 2.0, 10);
     text += &part("U1", 12.0, 20);
+    for (k, (r, x, y, net)) in others.iter().enumerate() {
+        text += &one_pad(r, *x, *y, net, 200 + 10 * k);
+    }
     let c = [(0.0, 0.0), (14.0, 0.0), (14.0, 10.0), (0.0, 10.0)];
     for k in 0..4 {
         text += &format!("\t(gr_line\n\t\t(start {} {})\n\t\t(end {} {})\n\t\t(stroke\n\t\t\t(width 0.1)\n\t\t\t(type default)\n\t\t)\n\t\t(layer \"Edge.Cuts\")\n\t\t(uuid \"{}\")\n\t)\n", c[k].0, c[k].1, c[(k + 1) % 4].0, c[(k + 1) % 4].1, id(30 + k));
@@ -831,23 +839,28 @@ fn a_pairs_half_named_to_be_laid_again_is_laid_with_its_mate_as_the_pair() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A part of one pad, 0.6 mm square, on the front at its place, on its net (`n`: where its ids begin).
+fn one_pad(r: &str, x: f64, y: f64, net: &str, n: usize) -> String {
+    let id = |n: usize| format!("00000000-0000-4000-8000-{:012}", n);
+    format!(
+        "\t(footprint \"t:pad\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"{}\")\n\t\t(at {} {})\n\t\t(property \"Reference\" \"{}\"\n\t\t\t(at 0 -1 0)\n\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"{}\")\n\t\t)\n\t\t(pad \"1\" smd rect\n\t\t\t(at 0 0)\n\t\t\t(size 0.6 0.6)\n\t\t\t(layers \"F.Cu\")\n\t\t\t(net \"{}\")\n\t\t\t(uuid \"{}\")\n\t\t)\n\t)\n",
+        id(n),
+        x,
+        y,
+        r,
+        id(n + 1),
+        net,
+        id(n + 2)
+    )
+}
+
 /// A board of one-pad parts, drawn bare for a test: 20 x 12 mm, two layers, each part a 0.6 mm square
 /// pad on the front at its place, on its net.
 fn pads_board(dir: &Path, parts: &[(&str, f64, f64, &str)]) -> String {
     let id = |n: usize| format!("00000000-0000-4000-8000-{:012}", n);
     let mut text = String::from("(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n\t(generator_version \"10.0\")\n\t(general\n\t\t(thickness 1.6)\n\t\t(legacy_teardrops no)\n\t)\n\t(paper \"A4\")\n\t(layers\n\t\t(0 \"F.Cu\" signal)\n\t\t(2 \"B.Cu\" signal)\n\t\t(25 \"Edge.Cuts\" user)\n\t)\n");
     for (k, (r, x, y, net)) in parts.iter().enumerate() {
-        let n = 10 * (k + 1);
-        text += &format!(
-            "\t(footprint \"t:pad\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"{}\")\n\t\t(at {} {})\n\t\t(property \"Reference\" \"{}\"\n\t\t\t(at 0 -1 0)\n\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"{}\")\n\t\t)\n\t\t(pad \"1\" smd rect\n\t\t\t(at 0 0)\n\t\t\t(size 0.6 0.6)\n\t\t\t(layers \"F.Cu\")\n\t\t\t(net \"{}\")\n\t\t\t(uuid \"{}\")\n\t\t)\n\t)\n",
-            id(n),
-            x,
-            y,
-            r,
-            id(n + 1),
-            net,
-            id(n + 2)
-        );
+        text += &one_pad(r, *x, *y, net, 10 * (k + 1));
     }
     let c = [(0.0, 0.0), (20.0, 0.0), (20.0, 12.0), (0.0, 12.0)];
     for k in 0..4 {
@@ -1116,5 +1129,163 @@ fn a_parts_own_rule_area_moves_and_turns_with_it() {
     let (code, said) = astar(&["free", &board, "-o", &slid, "--move", "K1", "--by", "0,-2"]);
     assert_eq!(code, Some(0), "{}", said);
     assert_eq!(area(&slid), (4.0, 4.0, 6.0, 5.0));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A track of a net on the front, as `seg`.
+fn seg_of(net: &str, a: (f64, f64), b: (f64, f64)) -> String {
+    seg(a, b, "F.Cu").replace("(net \"N\")", &format!("(net \"{}\")", net))
+}
+
+/// A board of one-pad parts (`pads_board`) with copper drawn on it: each net's track through the
+/// points given, on the front.
+fn pads_drawn(name: &str, parts: &[(&str, f64, f64, &str)], ways: &[(&str, &[(f64, f64)])]) -> (PathBuf, String) {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-{}-{}", name, std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, parts);
+    let mut text = std::fs::read_to_string(&bare).unwrap();
+    assert!(text.ends_with(")\n"));
+    text.truncate(text.len() - 2);
+    let mut k = 0;
+    for (net, pts) in ways {
+        for w in pts.windows(2) {
+            text += &seg_of(net, w[0], w[1]).replace("UUID", &format!("00000000-0000-4000-8000-{:012}", 2000 + k));
+            k += 1;
+        }
+    }
+    text += ")\n";
+    let board = dir.join("drawn.kicad_pcb");
+    std::fs::write(&board, text).unwrap();
+    (dir, board.to_str().unwrap().to_string())
+}
+
+/// A net is said to have gone round a moved pad where the pad stood on its straight way and the
+/// net's copper passes the place with no room between the two for a track of its own. A goes round
+/// B1, 0.5 mm from its pad: said, with its length on the moved board and how it is laid again. C has
+/// D1 on its straight way and goes round D2 below it, 1.6 mm from D1: not said.
+#[test]
+fn a_net_went_round_a_moved_pad_only_where_its_copper_passes_the_place_it_stood() {
+    let parts = [("A1", 2.0, 6.0, "A"), ("A2", 18.0, 6.0, "A"), ("B1", 10.0, 6.0, "B"), ("B2", 10.0, 3.0, "B"), ("C1", 2.0, 9.0, "C"), ("C2", 18.0, 9.0, "C"), ("D1", 10.0, 9.0, "D"), ("D2", 10.0, 10.0, "D")];
+    let ways: [(&str, &[(f64, f64)]); 4] = [
+        ("A", &[(2.0, 6.0), (9.0, 6.0), (9.0, 6.9), (11.0, 6.9), (11.0, 6.0), (18.0, 6.0)]),
+        ("B", &[(10.0, 6.0), (10.0, 3.0)]),
+        ("C", &[(2.0, 9.0), (6.0, 9.0), (8.0, 11.0), (12.0, 11.0), (14.0, 9.0), (18.0, 9.0)]),
+        ("D", &[(10.0, 9.0), (10.0, 10.0)]),
+    ];
+    let (dir, board) = pads_drawn("went-round", &parts, &ways);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "B1", "--by", "0,-1.5"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: A went round B1.1 where it stood, 17.8 mm for 16.0 mm straight: astar move --again A on that board lays the net again"), "{}", said);
+    // (B1 stands on its own track, clear of the place it stood: B is as short as track can be, and
+    // is not named to be laid again)
+    assert!(said.contains("for B: 3.0 mm and 0 via(s) for 3.0 mm straight before, 1.5 mm and 0 for 1.5 mm straight after\n"), "{}", said);
+    assert!(!said.contains("stands on none of the place it stood"), "{}", said);
+    // (and the command named lays A straight)
+    let again = dir.join("again.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &out, "-o", &again, "--again", "A"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("for A: 17.8 mm and 0 via(s) for 16.0 mm straight before, 16.0 mm and 0 for 16.0 mm straight after"), "{}", said);
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "D1", "--by", "0,-1.2"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(!said.contains("went round") && !said.contains("--again"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A net cut at a moved pad and joined again is named to be laid again where it comes back with more
+/// vias, or longer by more than the moved pads account for: the way round a pad set down on it, and
+/// for a moved pad of its own the track from where the pad stood to where it stands. M1 set down on
+/// X's track: X goes round it, 0.9 mm longer, and is not named; M, laid after X and the long way round
+/// X's end, is. Set down there between two rows of pads no track passes, X comes back through two
+/// vias and is named; M, joined from the end of its old track by no more track than the pad went, is
+/// named in the line of a pad that stands clear of the place it stood, and the command named lays it
+/// shorter.
+#[test]
+fn a_net_back_the_long_way_from_a_moved_pad_is_named_to_be_laid_again() {
+    let base = [("X1", 7.25, 2.0, "X"), ("X2", 7.25, 10.0, "X"), ("M1", 2.0, 8.0, "M"), ("M2", 2.0, 10.0, "M")];
+    let ways: [(&str, &[(f64, f64)]); 2] = [("X", &[(7.25, 2.0), (7.25, 10.0)]), ("M", &[(2.0, 8.0), (2.0, 10.0)])];
+    let walls = [("W1", 6.4, 6.0, "W1"), ("W2", 5.6, 6.0, "W2"), ("W3", 4.8, 6.0, "W3"), ("W4", 4.0, 6.0, "W4"), ("W5", 8.1, 6.0, "W5"), ("W6", 8.9, 6.0, "W6"), ("W7", 9.7, 6.0, "W7"), ("W8", 10.5, 6.0, "W8")];
+    let again = |n: &str| format!(": astar move --again {} on that board lays the net again\n", n);
+    let clear = "astar: move: a moved pad of M stands on none of the place it stood, and its net is joined from the copper that stood there: astar move --again M on that board lays the net again\n";
+
+    let (dir, board) = pads_drawn("back-round", &base, &ways);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "M1", "--by", "5.25,-2"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: X: 8.0 mm and 0 via(s) before, 8.9 mm and 0 after\n"), "{}", said);
+    assert!(said.contains(&format!("for M: 2.0 mm and 0 via(s) for 2.0 mm straight before, 10.8 mm and 0 for 6.6 mm straight after{}", again("M"))), "{}", said);
+    assert!(!said.contains(clear), "{}", said);
+    // (what came up is counted off the two boards, and a clause is said only of nets it names)
+    assert!(said.contains("M1 moved: 2 pieces of track and 0 vias of 2 nets lifted and laid again in 0 round(s), 2 routing(s). Cut at the moved pads, where they stood and where they stand, and joined again (M X); "), "{}", said);
+    assert!(!said.contains("()"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+
+    let parts: Vec<(&str, f64, f64, &str)> = base.iter().chain(walls.iter()).copied().collect();
+    let (dir, board) = pads_drawn("back-long", &parts, &ways);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "M1", "--by", "5.25,-2"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains(&format!("astar: move: X: 8.0 mm and 0 via(s) before, 8.5 mm and 2 after{}", again("X"))), "{}", said);
+    assert!(said.contains("for M: 2.0 mm and 0 via(s) for 2.0 mm straight before, 8.0 mm and 0 for 6.6 mm straight after\n"), "{}", said);
+    assert!(said.contains(clear), "{}", said);
+    assert!(said.contains("joined again (M X); given way where a net was laid through them, and joined again (X); "), "{}", said);
+    let relaid = dir.join("again.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &out, "-o", &relaid, "--again", "M"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("for M: 8.0 mm and 0 via(s) for 6.6 mm straight before, 7.0 mm and 0 for 6.6 mm straight after"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A pair's line is said by a move of a pair the move opened: none for a pair whose nets it lifted
+/// nothing of.
+#[test]
+fn a_move_says_a_pairs_line_only_of_a_pair_it_opened() {
+    let (dir, board) = pair_board_with("pair-untouched", &[("S1", 5.0, 8.5, "S"), ("S2", 9.0, 8.5, "S")]);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "S1", "--by", "0.3,0", "-v"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("S1 moved: 1 pieces of track and 0 vias of 1 nets lifted and laid again"), "{}", said);
+    assert!(!said.contains("astar: pair:") && !said.contains("its mate"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A part named twice is one part; and a place with no part to go there is refused, not dropped.
+#[test]
+fn a_part_named_twice_moves_once_and_a_place_with_no_part_is_refused() {
+    let (dir, board) = routed("twice");
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "C1,C1", "--part", "C1", "--by", "0.5,-0.25"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: C1 moved: "), "{}", said);
+    let once = dir.join("once.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &once, "--part", "C1", "--by", "0.5,-0.25"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), std::fs::read_to_string(&once).unwrap());
+    for place in [vec!["--by", "1,0"], vec!["--to", "5,5"], vec!["--turn", "90"]] {
+        let mut args = vec!["move", &board, "-o", &out, "--again", "+5V"];
+        args.extend(place);
+        let (code, said) = astar(&args);
+        assert_eq!(code, Some(2), "{}", said);
+        assert!(said.contains("say where the parts named by --part go, and no part is named"), "{}", said);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A stated pair whose track finds no way on its layer, and is not laid, is said with why. P1 and P2
+/// move to stand either side of X's track, which runs the height of the board: no track of V passes
+/// it on the front, and V is joined through vias.
+#[test]
+fn a_move_says_a_stated_pair_whose_track_is_not_laid() {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-pair-not-laid-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("P1", 4.5, 6.0, "V"), ("P2", 6.0, 6.0, "V"), ("X1", 7.25, 0.5, "X"), ("X2", 7.25, 11.5, "X")]);
+    let board = dir.join("routed.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["route", &bare, "-o", &board, "--near", "P2.1=P1.1"]);
+    assert_eq!(code, Some(0), "{}", said);
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1,P2", "--by", "2,0", "--near", "P2.1=P1.1"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: the stated pair P2.1=P1.1 (V): no track of its own is laid: no way that stays on F.Cu; joined through 2 via(s), 0 before the move; X's track between its two pads, near 7.30,6.00@F.Cu, none before the move\n"), "{}", said);
+    assert_eq!(said.matches("the stated pair").count(), 1, "{}", said);
     std::fs::remove_dir_all(&dir).ok();
 }

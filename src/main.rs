@@ -343,6 +343,10 @@ fn move_flags(args: &[String]) -> (astar::io::free::Ask, Vec<String>) {
     if parts.is_empty() && ask.again.is_empty() {
         refuse(HOW);
     }
+    // (a place with no part to go there: nothing would move, and the place would be dropped unsaid)
+    if parts.is_empty() && (to.is_some() || by.is_some() || turn != 0.0 || about.is_some()) {
+        refuse("astar move: --to, --by, --turn and --about say where the parts named by --part go, and no part is named");
+    }
     ask.shift = Some((parts, how));
     (ask, rest)
 }

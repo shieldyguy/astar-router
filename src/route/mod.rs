@@ -167,6 +167,9 @@ pub struct Router {
     /// their mates already (`bypass::joined`), and that have a way for one now: looked for only where
     /// the caller says copper changed (`Cfg::pairs_at`)
     pub room: Vec<usize>,
+    /// the near pairs a way was looked for for and none laid (`net::lay_near`): the pad, the mate it
+    /// would go to, and why (`near_fault`). (A bypass pair's reason is in `bypass_why`.)
+    pub near_not: Vec<(usize, usize, String)>,
     /// how many of them take a pin into the pad it points at
     pub faced: usize,
     /// the guides: a net taken from one pad to another through checkpoints (`guide`)
@@ -879,6 +882,7 @@ impl Router {
             bypass_job: std::collections::BTreeMap::new(),
             near_early: HashMap::new(),
             room: Vec::new(),
+            near_not: Vec::new(),
             faced: 0,
             guided: Vec::new(),
             tie_pads: Vec::new(),

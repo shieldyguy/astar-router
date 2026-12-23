@@ -30,6 +30,9 @@ pub struct Row {
     /// its track as laid and as the board came, and the straight way, mm
     pub mm: f64,
     pub straight: f64,
+    /// the straight way as track runs it, each leg along the board and at 45 degrees, mm: no track
+    /// between those pads is shorter
+    pub run: f64,
     /// what going round the blockers accounts for, mm
     pub round: f64,
     pub way: Vec<Blocker>,
@@ -170,6 +173,7 @@ pub fn rows(r: &Router) -> Vec<Row> {
             }
         }
         let straight: f64 = legs.iter().map(|&(a, b)| hypot(at(a).0 - at(b).0, at(a).1 - at(b).1)).sum();
+        let run: f64 = legs.iter().map(|&(a, b)| crate::geom::run(at(a).0 - at(b).0, at(a).1 - at(b).1)).sum();
         let mut way: Vec<(usize, (f64, f64), f64)> = Vec::new();
         for &(a, b) in &legs {
             let (pa, pb) = (&sc.pads[n.pads[a]], &sc.pads[n.pads[b]]);
@@ -208,7 +212,7 @@ pub fn rows(r: &Router) -> Vec<Row> {
             }
         }
         let round: f64 = seen.iter().map(|b| (std::f64::consts::SQRT_2 - 1.0) * (b.mm + n.width + 2.0 * r.net_clr(ni as u16))).sum();
-        out.push(Row { net: n.name.clone(), mm: laid[ni], straight, round, way: seen });
+        out.push(Row { net: n.name.clone(), mm: laid[ni], straight, run, round, way: seen });
     }
     out
 }

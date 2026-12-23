@@ -77,7 +77,8 @@ fn a_pair_is_laid_and_locked_and_a_pair_past_its_reach_is_refused_and_said() {
     // nothing has to cross: the pin is joined to the capacitor by a track of the pair's own
     let r = route(scene(&[pad("C1", "VCC", 4.0, 3.0), pad("U1", "VCC", 6.0, 3.0)], false, true), &pair()).unwrap();
     assert!(r.open_nets().is_empty());
-    assert!(said(&r, "astar: bypass: 1 of 1 stated pairs").is_some(), "{:?}", r.lines(false));
+    // (every pair joined: the line names no others)
+    assert!(said(&r, "astar: bypass: 1 of 1 stated pairs").is_some_and(|l| l.ends_with("the net going on from the capacitor")), "{:?}", r.lines(false));
     // a capacitor far from its pin, and VCC poured on the bottom under both: the track is the longer
     // way, the pair is refused with the length and the other way, and the net is joined all the same
     let mut sc = scene(&[pad("C1", "VCC", 4.0, 3.0), pad("C9", "VCC", 11.0, 6.0)], false, false);
@@ -86,7 +87,8 @@ fn a_pair_is_laid_and_locked_and_a_pair_past_its_reach_is_refused_and_said() {
     let p = vec![("C9.1".to_string(), "C1.1".to_string())];
     let r = route(sc, &Cfg { near: p.clone(), bypass: p, ..Cfg::default() }).unwrap();
     assert!(r.open_nets().is_empty());
-    assert!(said(&r, "astar: bypass: 0 of 1 stated pairs").is_some(), "{:?}", r.lines(false));
+    // (a pair not joined: the line leads into the others' lines)
+    assert!(said(&r, "astar: bypass: 0 of 1 stated pairs").is_some_and(|l| l.ends_with("in the others the pin is a pad like any, joined as its net is:")), "{:?}", r.lines(false));
     let why = said(&r, "astar: bypass: C9.1=C1.1 (VCC) has no track of its own").unwrap();
     assert!(why.contains("a track is the longer way: two 0.60 mm vias into its pour on B.Cu"), "{why}");
 }

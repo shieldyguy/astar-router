@@ -340,14 +340,23 @@ impl Router {
                     }
                     let on = self.old.near_on.get(k).cloned().unwrap_or_default();
                     let Some((t, l, found)) = self.near_way(net, b, &mates, &on) else { continue };
+                    // (a way looked for and not one to lay is said, the once: `Router::near_not`)
+                    self.near_not.retain(|x| x.0 != b);
                     if stands {
-                        if matches!(&found, Some((path, false)) if path.iter().all(|n| n.0 as usize == l)) {
-                            self.room.push(b);
+                        match self.near_fault(net, l, &found) {
+                            None => self.room.push(b),
+                            Some(why) if !stated => self.near_not.push((b, t, why)),
+                            Some(_) => {}
                         }
                         continue;
                     }
                     if !pads.contains(&t) {
                         continue;
+                    }
+                    if !stated {
+                        if let Some(why) = self.near_fault(net, l, &found) {
+                            self.near_not.push((b, t, why));
+                        }
                     }
                     if stated {
                         match self.near_fault(net, l, &found) {

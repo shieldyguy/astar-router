@@ -145,8 +145,14 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   time. An end the cut left on nothing is held by what joins it (a track that ends there, a track's
   middle line, a pad's copper, a via where the track is nearest its middle), not by copper that only
   comes within its reach: a stub the cut left beside the new track goes, and a cut end that goes on
-  past a via's middle goes back to it. A net that went the long way round a moved pad is not laid again by the least: a line
-  names it, and `astar move --again NET` on the board written lays it again.
+  past a via's middle goes back to it. A net goes the long way with a moved pad on its straight
+  way where the pad stood on the straight way between its pads and its track is longer than going
+  round what stands on that way accounts for (`report::inway`): with more than the least lifted it
+  is laid again, one of the nets the move is for. Of those a net went round the pad where its own
+  copper or its pair mate's passes the place the pad stood, on the pad's layers, with no room between
+  the two for a track of its own (its width and two clearances). Such a net is not laid again by the
+  least: a line names it and the pad, with its length on the board written, and
+  `astar move --again NET` on that board lays it again.
   Where the least leaves a pad open the move is routed again with more lifted, and a line says so.
   The route then starts from
   the board as it lies (`route/warm.rs`): every net with no pour, plane, tap or pair keeps its copper as
@@ -171,12 +177,13 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   back by a move by nothing: run it after a change to the move's engine.
   A pair laid again is laid first, as in a route from nothing: what stands in its line is lifted at
   once and routed again round it. With `--laid-first` so are the nets the move is for (the moved pads' own, and those
-  that went the long way round them): each is searched through standing copper at no price, and what
+  that go the long way with a moved pad on their straight way): each is searched through standing copper at no price, and what
   it runs through is lifted and routed again round it. That board is kept where it closes with no
   stated pair lost and no more track than the board had before the move; else the move is routed
   again with nothing laid first, and the board with less track is kept. The move says which.
   `--again NET|REF.NUM[,...]` names connections to lay again, with a move or with no `--part` at all
-  (nothing moves, the rest stands). A net with no pour, plane, tap, pair or locked copper is routed in
+  (nothing moves, the rest stands; a place or a turn with no `--part` is refused, and a part named
+  twice is one part). A net with no pour, plane, tap, pair or locked copper is routed in
   the first round, and one half of a differential pair takes its mate with it. A pad is laid again
   alone: its leg, or its way down to its net's plane, lifted before the first round; its way down into
   a pour lifted off the board and laid by its net's job. A pad with no leg of its own takes its net
@@ -212,7 +219,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   A stated pair (near, bypass, tap) of a moved pad left worse than it came is said, a line a pair
   (`pair_lies`): its two pads joined through more vias than before (none where tracks of the net on
   the pads' layer join them), or another net's track or via on the straight line between the two
-  pads on that layer where there was none.
+  pads on that layer where there was none. A near pair a way was looked for for and none laid is
+  said in that line, once, with why (`Router::near_not`): `no track of its own is laid: ...`; a
+  route from nothing says nothing of it. A differential pair's line (`astar: pair: ...`) is a move's
+  only for a pair it opened, one with a net among those it laid again.
   Fixed, and only cut where a moved pad stood or now stands: the rest of such a net's copper (what
   joins two pads: a bypass pair's track, a tie), the copper of a net with a tap, and of a pair or a
   net with no pour that the run states a near or bypass pair on unless the move unsettles it (then, with more than the least lifted, it
@@ -220,9 +230,22 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   a pad that the cut takes, where the pad was and where it is, in place of the pad's own shape, of every net alike. The route's flags are
   `astar route`'s, and `--plan` writes the patch's plan, its `bypass` rows for the pairs of the nets it
   laid. A pad left open, a part on another part's pads, or one too near what stays: the lines say
-  which, OUT is not written, exit 1. A locked part is refused. `astar: move: for NET: ...` comes first, for the moved pads' own nets and those that went the long way round them: track and vias against the straight way between its pads, before and after. `astar: move: NET: ...` says of each other net laid again its track and vias before and
-  after and which of its stated pairs kept, lost or gained a track, then the sum; a last line says what
-  was routed first, what the rounds lifted, the rounds and the time; `-v` says where it went. On a
+  which, OUT is not written, exit 1. A locked part is refused. `astar: move: for NET: ...` comes first, for the nets the move is for: track and vias against the straight way between its pads, before and after. `astar: move: NET: ...` says of each other net laid again its track and vias before and
+  after and which of its stated pairs kept, lost or gained a track, then the sum. A net cut and
+  joined again that comes back with more vias, or one cut at the moved pads that comes back longer
+  by more than those pads account for, ends its line with
+  `astar move --again NET on that board lays the net again`: what a pad accounts for is the way
+  round it where it is set down on the net's copper or nearer than its clearance (half the outline
+  of the pad's box grown by that clearance and half the net's track), and for a pad of the net's own
+  the track from where it stood to where it stands (`geom::run`); a net no longer than that and a
+  step aside and back on the grid is the same track drawn again. A moved pad
+  that stands on none of the place it stood has its net joined from the copper that stood there:
+  one line names those nets with the same command, less those a line above names, those whose
+  copper is fixed and those as short as track between their pads can be (`inway::Row::run`). A last
+  line counts the pieces of track and the vias the board came with that the board written has not,
+  and says what was cut at the pads, what gave way, what was laid again whole, what the rounds
+  lifted and what was routed first, each only where it names a net, then the rounds and the time;
+  `-v` says where it went. On a
   345-net board: 4.3 s for a move by nothing, 5.8 to 7.4 s for one that closes with the least, and
   about 2.3 s more for one that is routed again with more lifted. Most of it is the route's three
   reads of the whole board (as it came, as lifted, as written), about 1.2 s each. Refill and judge as
