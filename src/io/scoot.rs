@@ -1362,14 +1362,23 @@ pub enum Shift {
     To { at: Pt, rot: Option<f64> },
 }
 
+/// Where a footprint's place and angle stand in the board's text: `(at x y deg)`, or the house
+/// format's `(transform (translate x y) (rotate deg) (scale sx sy))`, its place and its angle each
+/// in a list of its own (`foot.rs` reads both).
+enum Seat {
+    At(Id),
+    Transform { place: Id, angle: Option<Id> },
+}
+
 /// The parts moved as one body in the board's text, with the vias that stand in their pads and the
 /// rule areas they carry (`zone_points`). No track is touched. A turn turns each footprint about the
 /// one point: its place, its own angle, and the angles its pads and texts carry (a footprint's
-/// children state their angle with the footprint's in it).
+/// children state their angle with the footprint's in it). A footprint's place is written back in
+/// the form it came in (`Seat`).
 pub fn move_parts(rd: &Read, sc: &Scene, names: &[String], how: &Shift) -> Result<Moved, String> {
     let w = Work::new(rd, sc);
     let d = &rd.board.doc;
-    let mut fps: Vec<(Id, Id, Pt, f64)> = Vec::new();
+    let mut fps: Vec<(Id, Seat, Pt, f64)> = Vec::new();
     for name in names {
         let fp = d.lists(rd.board.root).filter(|k| matches!(d.head(*k), "footprint" | "module")).find(|&fp| {
             let r = d.all(fp, "property").find(|p| d.arg_str(*p, 0).as_deref() == Some("Reference")).and_then(|p| d.arg_str(p, 1)).or_else(|| d.all(fp, "fp_text").find(|t| d.arg_str(*t, 0).as_deref() == Some("reference")).and_then(|t| d.arg_str(t, 1)));
@@ -1379,9 +1388,18 @@ pub fn move_parts(rd: &Read, sc: &Scene, names: &[String], how: &Shift) -> Resul
         if rd.board.locked(fp) {
             return Err(format!("{} is locked", name));
         }
-        let Some(at) = d.find(fp, "at") else { return Err(format!("{} has no place on the board to move from", name)) };
-        let (Some(x), Some(y)) = (d.arg_num(at, 0), d.arg_num(at, 1)) else { return Err(format!("{} has no place on the board to move from", name)) };
-        fps.push((fp, at, (x, y), d.arg_num(at, 2).unwrap_or(0.0)));
+        let none = || format!("{} has no place on the board to move from", name);
+        let (seat, xy, rot) = match (d.find(fp, "at"), d.find(fp, "transform")) {
+            (Some(at), _) => (Seat::At(at), at, d.arg_num(at, 2).unwrap_or(0.0)),
+            (None, Some(tr)) => {
+                let Some(place) = d.find(tr, "translate") else { return Err(none()) };
+                let angle = d.find(tr, "rotate");
+                (Seat::Transform { place, angle }, place, angle.and_then(|a| d.arg_num(a, 0)).unwrap_or(0.0))
+            }
+            _ => return Err(none()),
+        };
+        let (Some(x), Some(y)) = (d.arg_num(xy, 0), d.arg_num(xy, 1)) else { return Err(none()) };
+        fps.push((fp, seat, (x, y), rot));
     }
     // (no part named: the board as it is, nothing moved)
     let Some(first) = fps.first() else { return Ok(Moved { text: d.text().to_string(), pads: Vec::new(), idx: Vec::new(), vias: 0 }) };
@@ -1400,11 +1418,24 @@ pub fn move_parts(rd: &Read, sc: &Scene, names: &[String], how: &Shift) -> Resul
         if a > 180.0 { a - 360.0 } else { a }
     };
     let mut edits = Edits::new();
-    for &(fp, at, was, rot) in &fps {
-        let to = xf(was);
-        let more: String = d.kids(at).skip(4).map(|k| format!(" {}", d.raw(k))).collect();
-        let a = angle(rot);
-        edits.replace(d, at, if a == 0.0 && more.is_empty() { format!("(at {} {})", num(to.0), num(to.1)) } else { format!("(at {} {} {}{})", num(to.0), num(to.1), num(a), more) });
+    for (fp, seat, was, rot) in &fps {
+        let (fp, to, a) = (*fp, xf(*was), angle(*rot));
+        match *seat {
+            Seat::At(at) => {
+                let more: String = d.kids(at).skip(4).map(|k| format!(" {}", d.raw(k))).collect();
+                edits.replace(d, at, if a == 0.0 && more.is_empty() { format!("(at {} {})", num(to.0), num(to.1)) } else { format!("(at {} {} {}{})", num(to.0), num(to.1), num(a), more) });
+            }
+            // (the place where it stood; the angle where it stood, and only where the part turns)
+            Seat::Transform { place, angle: Some(list) } => {
+                edits.replace(d, place, format!("(translate {} {})", num(to.0), num(to.1)));
+                if turn != 0.0 {
+                    edits.replace(d, list, format!("(rotate {})", num(a)));
+                }
+            }
+            Seat::Transform { place, angle: None } => {
+                edits.replace(d, place, if turn == 0.0 { format!("(translate {} {})", num(to.0), num(to.1)) } else { format!("(translate {} {}) (rotate {})", num(to.0), num(to.1), num(a)) });
+            }
+        }
         if turn != 0.0 {
             for k in d.lists(fp).filter(|k| matches!(d.head(*k), "pad" | "property" | "fp_text")) {
                 let Some(kat) = d.find(k, "at") else { continue };

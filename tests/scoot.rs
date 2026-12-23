@@ -271,6 +271,101 @@ fn parts_turned_together_about_one_point_keep_their_places_against_each_other() 
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// How many footprints of a board's text state their place by `(at ...)`, and how many it has.
+fn placed_by_at(text: &str) -> (usize, usize) {
+    let (mut in_fp, mut at, mut all) = (false, 0, 0);
+    for line in text.lines() {
+        if line.starts_with("\t(") {
+            in_fp = line.starts_with("\t(footprint ");
+            all += in_fp as usize;
+        }
+        at += (in_fp && line.starts_with("\t\t(at ")) as usize;
+    }
+    (at, all)
+}
+
+/// The board's text with every footprint placed as the house format places it: `(transform (translate
+/// x y) (rotate deg) (scale 1 1))` where `(at x y [deg])` stood. KiCad 10.99 saves a board so.
+fn house_form(text: &str) -> String {
+    let (mut out, mut in_fp, mut n) = (String::new(), false, 0);
+    for line in text.lines() {
+        if line.starts_with("\t(") {
+            in_fp = line.starts_with("\t(footprint ");
+        }
+        match line.strip_prefix("\t\t(at ").and_then(|l| l.strip_suffix(')')).filter(|_| in_fp) {
+            Some(at) => {
+                let v: Vec<&str> = at.split(' ').collect();
+                out.push_str(&format!("\t\t(transform\n\t\t\t(translate {} {})\n\t\t\t(rotate {})\n\t\t\t(scale 1 1)\n\t\t)\n", v[0], v[1], v.get(2).unwrap_or(&"0")));
+                n += 1;
+            }
+            None => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    assert!(n > 0 && placed_by_at(&out) == (0, n) && placed_by_at(text) == (n, n));
+    out
+}
+
+/// A footprint placed by `transform` is moved and turned as one placed by `(at ...)`: the same pads go
+/// to the same places, its place and its angle are each written where they stood, a move by nothing
+/// writes the board back to the byte, and `astar move` closes on such a board.
+#[test]
+fn a_part_placed_by_transform_is_moved_as_one_placed_by_at() {
+    use astar::io::scoot::{move_parts, Shift};
+    let (dir, board) = routed("house");
+    let house = dir.join("house.kicad_pcb").to_str().unwrap().to_string();
+    std::fs::write(&house, house_form(&std::fs::read_to_string(&board).unwrap())).unwrap();
+    std::fs::copy(dir.join("dock.kicad_pro"), dir.join("house.kicad_pro")).unwrap();
+    let came = std::fs::read_to_string(&house).unwrap();
+    let (rd, rdh) = (astar::io::read(&board).unwrap(), astar::io::read(&house).unwrap());
+    let (sc, sch) = (rd.to_scene().unwrap(), rdh.to_scene().unwrap());
+    // the two boards are one board to the reader
+    assert_eq!(sc.pads.len(), sch.pads.len());
+    for (p, q) in sc.pads.iter().zip(&sch.pads) {
+        assert_eq!((&p.ref_, &p.num, p.x, p.y), (&q.ref_, &q.num, q.x, q.y));
+    }
+    let refs: Vec<String> = vec!["C1".into(), "R1".into()];
+    let d = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+    let hows = [Shift::By { by: (0.5, -0.25), turn: 0.0, about: None }, Shift::By { by: (0.0, 0.0), turn: 90.0, about: None }, Shift::To { at: (20.0, 20.0), rot: Some(-90.0) }];
+    for (k, how) in hows.iter().enumerate() {
+        let (m, mh) = (move_parts(&rd, &sc, &refs, how).unwrap(), move_parts(&rdh, &sch, &refs, how).unwrap());
+        assert_eq!(m.pads, mh.pads, "move {}", k);
+        assert!(m.pads.iter().any(|(_, was, is)| d(*was, *is) > 0.1));
+        let out = dir.join(format!("house-{}.kicad_pcb", k));
+        std::fs::write(&out, &mh.text).unwrap();
+        std::fs::copy(dir.join("dock.kicad_pro"), dir.join(format!("house-{}.kicad_pro", k))).unwrap();
+        let after = scene(out.to_str().unwrap());
+        for (name, _, is) in &mh.pads {
+            assert!(d(pad(&after, name), *is) < 1e-6, "move {}: {} is at {:?}, said {:?}", k, name, pad(&after, name), is);
+        }
+        // the form it came in: no footprint is given an `(at ...)` of its own
+        assert!(placed_by_at(&mh.text).0 == 0 && mh.text.matches("(transform").count() == came.matches("(transform").count(), "move {}", k);
+    }
+    // moved by nothing, the text is the text
+    assert!(move_parts(&rdh, &sch, &refs, &Shift::By { by: (0.0, 0.0), turn: 0.0, about: None }).unwrap().text == came);
+    // the verb: by nothing the board is written back to the byte; by something it closes and every net is joined
+    let zero = dir.join("zero.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &house, "-o", &zero, "--part", "C1", "--by", "0,0"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(std::fs::read_to_string(&zero).unwrap() == came, "a move by nothing changed a board placed by transform");
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &house, "-o", &out, "--part", "C1", "--by", "0.5,-0.25"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("astar: move: C1 moved"), "{}", said);
+    let after = scene(&out);
+    let (was, is) = (pad(&sch, "C1.1"), pad(&after, "C1.1"));
+    assert!((is.0 - was.0 - 0.5).abs() < 1e-6 && (is.1 - was.1 + 0.25).abs() < 1e-6);
+    whole(&dir, &out);
+    // and it is the board the same move writes from `(at ...)`, but for where the footprints' places stand
+    let plain = dir.join("plain.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &plain, "--part", "C1", "--by", "0.5,-0.25"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(house_form(&std::fs::read_to_string(&plain).unwrap()) == std::fs::read_to_string(&out).unwrap(), "the two forms are moved to two boards");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// `astar move`: the part moved, the copper round its pads lifted and laid again, every net joined.
 #[test]
 fn a_move_lifts_the_copper_round_the_part_and_lays_it_again() {
