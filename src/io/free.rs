@@ -449,29 +449,37 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     // of the board from a pad on one side stays as it lies. Where more is lifted the reach is through
     // the board: what is under a pad comes up with what is on its side)
     let mask = |sc: &Scene, p: usize| if least { super::scoot::pad_mask(sc, p) } else { u32::MAX };
-    let at_old: Vec<super::scoot::Window> = went.iter().enumerate().filter_map(|(k, (_, old, _))| moved_pad(&sc_in, k).map(|p| (*old, reach.unwrap_or(corner(&sc_in.pads[p])), mask(sc_in, p), None, None))).collect();
-    let at_new: Vec<super::scoot::Window> = went.iter().enumerate().filter_map(|(k, (_, _, new))| moved_pad(&sc_in, k).map(|p| (*new, reach.unwrap_or(corner(&sc_in.pads[p]) + sc_in.rules.clearance), mask(sc_in, p), None, None))).collect();
+    // Copper of a moved pad's own net is not in the pad's way, whether the net is one that can be laid
+    // again whole or its copper is fixed. Where the pad stood, the track that stood on it comes up (by
+    // its middle line in the pad's own shape) and no via: a via there is the pad's alone, and then it
+    // comes up with what else the pad's going leaves on no pad (`lone_of`, below), or other copper of
+    // the net ends on it, or it is that copper's way into the net's fill, and it stays for the pad to
+    // be joined to again. Where the pad stands, nothing of its own net comes up for standing near it.
+    // (`--reach` cuts every net alike, round the pads.)
+    let at_old: Vec<super::scoot::Window> = went.iter().enumerate().filter_map(|(k, (_, old, _))| moved_pad(&sc_in, k).map(|p| match reach {
+        Some(r) => (*old, r, mask(sc_in, p), None, None),
+        None => (*old, 0.0, mask(sc_in, p), None, Some(sc_in.pads[p].shape.clone())),
+    })).collect();
+    let own_of = |p: usize| (reach.is_none() && sc_in.pads[p].net != 0).then(|| sc_in.nets[sc_in.pads[p].net as usize].name.clone());
+    let at_new: Vec<super::scoot::Window> = went.iter().enumerate().filter_map(|(k, (_, _, new))| moved_pad(&sc_in, k).map(|p| (*new, reach.unwrap_or(corner(&sc_in.pads[p]) + sc_in.rules.clearance), mask(sc_in, p), own_of(p), None))).collect();
     // The least: of a net that can be laid again whole, only what a moved pad itself forces comes up
     // before the route: any such net's copper the pad now stands on or nearer than the clearance, as of
     // fixed copper. The rest stands as it lies, and gives way only where the rounds lay a net through it.
     // (a track is cut by its middle line, `scoot::lift_window`: where a pad stands the reach is to the
     // middle line of the widest such track that keeps its clearance from the pad's corner)
-    // Of a moved pad's own net only the track that stood on the pad comes up, where the pad stood (by
-    // its middle line in the pad's own shape: a via beside the pad stays, and one in it), and where the
-    // pad stands only the track it stands on or touches (below): its job joins the pad, from its
-    // middle, to the net's copper as that lies, by the nearest way, and what then ends on nothing is
-    // trimmed. (`--reach` cuts every net alike, round the pads.)
+    // Of a moved pad's own net, where the pad stands, only the track it stands on or touches comes up
+    // (below): its job joins the pad, from its middle, to the net's copper as that lies, by the nearest
+    // way, and what then ends on nothing is trimmed.
     let half_most = sc_in.copper.tracks.iter().filter(|t| !t.drawn && free(&sc_in.nets[t.net as usize].name)).map(|t| t.width / 2.0).fold(0.0, f64::max);
     let gives = |n: &str| reach.is_none() && free(n);
     let (went_old, went_new): (Vec<super::scoot::Window>, Vec<super::scoot::Window>) = if least {
         (
-            if reach.is_some() { at_old.clone() } else { went.iter().enumerate().filter_map(|(k, (_, old, _))| moved_pad(&sc_in, k).map(|p| (*old, 0.0, mask(sc_in, p), None, Some(sc_in.pads[p].shape.clone())))).collect() },
+            at_old.clone(),
             went.iter()
                 .enumerate()
                 .filter_map(|(k, (_, _, new))| moved_pad(&sc_in, k).map(|p| (p, *new)))
                 .map(|(p, new)| {
-                    let n = &sc_in.nets[sc_in.pads[p].net as usize].name;
-                    (new, reach.unwrap_or(corner(&sc_in.pads[p]) + sc_in.rules.clearance + half_most), mask(sc_in, p), if sc_in.pads[p].net != 0 && gives(n) { Some(n.clone()) } else { None }, None)
+                    (new, reach.unwrap_or(corner(&sc_in.pads[p]) + sc_in.rules.clearance + half_most), mask(sc_in, p), own_of(p), None)
                 })
                 .collect(),
         )
@@ -517,20 +525,86 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     };
     let (rd_c, sc_c) = run_cut.as_ref().map_or((rd0, sc0), |x| (&x.0, &x.1));
     let own_cut: Vec<String> = own.iter().cloned().chain(again_fixed.iter().map(|&p| sc0.nets[sc0.pads[p].net as usize].name.clone())).collect();
-    // Fixed copper first: of the parts' own fixed nets what stood on the pads' old places comes up, and of
-    // any fixed net what the pads now stand on or nearer than the clearance. (A free net is not cut.)
+    // Fixed copper first: of the parts' own fixed nets the track that stood on the pads where they stood
+    // comes up, with what that leaves on no pad, and of any other fixed net what the pads now stand on
+    // or nearer than the clearance. (A free net is not cut here.)
     let not_own_fixed: Vec<String> = all_names.iter().filter(|n| !own_cut.contains(n) || free(n)).cloned().collect();
     let frees: Vec<String> = all_names.iter().filter(|n| free(n)).cloned().collect();
     // (a board is read again only where a lift took something off it)
     let took = |l: &super::scoot::Lifted| l.tracks + l.vias > 0;
-    let cut = super::scoot::lift_at(rd_c, sc_c, &at_old, &not_own_fixed).and_then(|a| {
-        let r1 = if took(&a) { Some(reread(a.text.clone(), run.board)?) } else { None };
+    // (what hangs on no pad of a net, `padless`: its tracks, each by its pieces' ends, and its vias)
+    let hung = |sc: &Scene, n: &String| -> (Vec<Vec<((f64, f64), (f64, f64))>>, Vec<(f64, f64)>) {
+        let (ts, vs) = sc.nets.iter().position(|m| m.name == *n).map_or((Vec::new(), Vec::new()), |k| padless(sc, k));
+        (ts.iter().map(|&i| track_ends(&sc.copper.tracks[i])).collect(), vs.iter().map(|&i| (sc.copper.vias[i].x, sc.copper.vias[i].y)).collect())
+    };
+    // (of these nets, what hangs on no pad on a board and did not as the board came: what hung on no
+    // pad then is the board's own)
+    let lone_of = |sc: &Scene, nets: &[String]| -> Vec<super::scoot::Named> {
+        nets.iter()
+            .map(|n| {
+                let ((t0, v0), (t1, v1)) = (hung(sc_in, n), hung(sc, n));
+                (n.clone(), t1.into_iter().filter(|t| !t0.contains(t)).flatten().collect(), v1.into_iter().filter(|v| !v0.contains(v)).collect())
+            })
+            .filter(|n: &super::scoot::Named| !n.1.is_empty() || !n.2.is_empty())
+            .collect()
+    };
+    let own_fixed: Vec<String> = own.iter().filter(|n| reach.is_none() && !free(n)).cloned().collect();
+    // The track of its own net that a moved pad now stands on, or touches, comes up as far as the
+    // clearance from the pad, by the track's edge: left, it joins the pad off the pad's middle, or by
+    // its rim alone, and the net reads as joined. Cut, the net's job lays the pad's way to its middle.
+    // (A via stays, and a tap's run.) Of the nets `of` takes, on the pad's own layers: the board's
+    // text after it, the pieces taken and the board read again, or `None` where no pad stands on any.
+    let off_middle = |rd0: &Read, sc0: &Scene, of: &dyn Fn(&str) -> bool| -> Result<Option<(String, usize, (Read, Scene))>, String> {
+        let mut cur: Option<(String, usize, (Read, Scene))> = None;
+        for (k, (_, _, new)) in went.iter().enumerate() {
+            let (rd, sc) = cur.as_ref().map_or((rd0, sc0), |x| (&x.2 .0, &x.2 .1));
+            let Some(p) = moved_pad(sc, k).filter(|&p| sc.pads[p].net != 0 && of(&sc.nets[sc.pads[p].net as usize].name)) else { continue };
+            let (pad, m) = (&sc.pads[p], super::scoot::pad_mask(sc, p));
+            let on: Vec<&crate::scene::OldTrack> = sc.copper.tracks.iter().filter(|t| t.net == pad.net && !t.drawn && m >> t.layer & 1 == 1 && track_lines(t).iter().any(|s| pad.shape.dist_seg(s.0, s.1) <= t.width / 2.0 - crate::check::TOUCH)).collect();
+            if on.is_empty() {
+                continue;
+            }
+            let half = on.iter().map(|t| t.width / 2.0).fold(0.0, f64::max);
+            let named = [(sc.nets[pad.net as usize].name.clone(), on.iter().flat_map(|t| track_ends(t)).collect::<Vec<_>>(), Vec::new())];
+            let l = super::scoot::lift_at_named(rd, sc, &[(*new, half + sc.rules.clearance, m, None, Some(pad.shape.clone()))], &named)?;
+            if took(&l) {
+                let n = cur.as_ref().map_or(0, |x| x.1) + l.tracks;
+                let again = reread(l.text.clone(), run.board)?;
+                cur = Some((l.text, n, again));
+            }
+        }
+        Ok(cur)
+    };
+    let cut = super::scoot::lift_at(rd_c, sc_c, &at_old, &not_own_fixed).and_then(|mut a| {
+        let mut r1 = if took(&a) { Some(reread(a.text.clone(), run.board)?) } else { None };
+        // (of a moved pad's own fixed net, what the pad's going leaves on no pad comes up with it: the
+        // rest of a track that stood on it as far as its first joint, a via that was the pad's alone)
+        let lone = lone_of(r1.as_ref().map_or(sc_c, |x| &x.1), &own_fixed);
+        if !lone.is_empty() {
+            let (rd1, sc1) = r1.as_ref().map_or((rd_c, sc_c), |x| (&x.0, &x.1));
+            let l = super::scoot::lift_named(rd1, sc1, &lone)?;
+            a.tracks += l.tracks;
+            a.vias += l.vias;
+            a.nets.extend(l.nets.into_iter().filter(|n| !a.nets.contains(n)).collect::<Vec<_>>());
+            a.text = l.text;
+            r1 = Some(reread(a.text.clone(), run.board)?);
+        }
         let (rd1, sc1) = r1.as_ref().map_or((rd_c, sc_c), |x| (&x.0, &x.1));
-        let b = super::scoot::lift_at(rd1, sc1, &at_new, &frees)?;
+        let mut b = super::scoot::lift_at(rd1, sc1, &at_new, &frees)?;
         // (the free nets the pads now stand on: found by a lift that is not kept)
         let c = super::scoot::lift_at(rd1, sc1, &at_new, &[])?;
         // (the least: the free nets' copper the pads now stand on, and their own where they stood)
         let d = if went_new.is_empty() {
+            // (above the least a pad's own net that can be laid again comes up whole; of one whose
+            // copper is fixed the track the pad now stands on or touches comes up, as in the least)
+            if !own_fixed.is_empty() {
+                let r2 = if took(&b) { Some(reread(b.text.clone(), run.board)?) } else { None };
+                let (rd2, sc2) = r2.as_ref().map_or((rd1, sc1), |x| (&x.0, &x.1));
+                if let Some((text, n, _)) = off_middle(rd2, sc2, &|n| own_fixed.iter().any(|m| m == n))? {
+                    b.tracks += n;
+                    b.text = text;
+                }
+            }
             None
         } else {
             let r2 = if took(&b) { Some(reread(b.text.clone(), run.board)?) } else { None };
@@ -548,48 +622,26 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
             d.nets.extend(o.nets);
             d.nets.sort();
             d.nets.dedup();
-            // The track of its own net that a moved pad now stands on, or touches, comes up as far as the
-            // clearance from the pad, by the track's edge: left, it joins the pad off the pad's middle, or
-            // by its rim alone, and the net reads as joined. Cut, the net's job lays the pad's way to its
-            // middle. (A via stays, and a tap's run.)
+            // (the track of its own net that a moved pad now stands on, or touches: `off_middle`)
             let mut r3 = if o_took { Some(reread(d.text.clone(), run.board)?) } else { None };
-            for (k, (_, _, new)) in went.iter().enumerate() {
+            let lifted = {
                 let (rd3, sc3) = r3.as_ref().map_or((rd2o, sc2o), |x| (&x.0, &x.1));
-                let Some(p) = moved_pad(sc3, k).filter(|&p| sc3.pads[p].net != 0) else { continue };
-                let pad = &sc3.pads[p];
-                let on: Vec<&crate::scene::OldTrack> = sc3.copper.tracks.iter().filter(|t| t.net == pad.net && !t.drawn && mask(sc3, p) >> t.layer & 1 == 1 && track_lines(t).iter().any(|s| pad.shape.dist_seg(s.0, s.1) <= t.width / 2.0 - crate::check::TOUCH)).collect();
-                if on.is_empty() {
-                    continue;
-                }
-                let half = on.iter().map(|t| t.width / 2.0).fold(0.0, f64::max);
-                let named = [(sc3.nets[pad.net as usize].name.clone(), on.iter().flat_map(|t| track_ends(t)).collect::<Vec<_>>(), Vec::new())];
-                let l = super::scoot::lift_at_named(rd3, sc3, &[(*new, half + sc3.rules.clearance, mask(sc3, p), None, Some(pad.shape.clone()))], &named)?;
-                if took(&l) {
-                    d.tracks += l.tracks;
-                    r3 = Some(reread(l.text.clone(), run.board)?);
-                    d.text = l.text;
-                }
+                off_middle(rd3, sc3, &|_| true)?
+            };
+            if let Some((text, n, again)) = lifted {
+                d.tracks += n;
+                d.text = text;
+                r3 = Some(again);
             }
             // What the cut leaves joined to no pad comes up with it (the stretch of a track between two
             // moved pads): left standing it is copper its net's job has to come back to, and the net's
             // new track runs along it. (What hung on no pad as the board came is the board's own.)
             let (rd3, sc3) = r3.as_ref().map_or((rd2o, sc2o), |x| (&x.0, &x.1));
-            let hung = |sc: &Scene, n: &String| -> (Vec<Vec<((f64, f64), (f64, f64))>>, Vec<(f64, f64)>) {
-                let (ts, vs) = sc.nets.iter().position(|m| m.name == *n).map_or((Vec::new(), Vec::new()), |k| padless(sc, k));
-                (ts.iter().map(|&i| track_ends(&sc.copper.tracks[i])).collect(), vs.iter().map(|&i| (sc.copper.vias[i].x, sc.copper.vias[i].y)).collect())
-            };
             // (and of a moved pad's own net that was not cut, what the pad's going leaves on no pad)
             let mut left: Vec<String> = d.nets.iter().cloned().chain(own.iter().filter(|n| gives(n)).cloned()).collect();
             left.sort();
             left.dedup();
-            let lone: Vec<super::scoot::Named> = left
-                .iter()
-                .map(|n| {
-                    let ((t0, v0), (t1, v1)) = (hung(sc_in, n), hung(sc3, n));
-                    (n.clone(), t1.into_iter().filter(|t| !t0.contains(t)).flatten().collect(), v1.into_iter().filter(|v| !v0.contains(v)).collect())
-                })
-                .filter(|n: &super::scoot::Named| !n.1.is_empty() || !n.2.is_empty())
-                .collect();
+            let lone = lone_of(sc3, &left);
             if !lone.is_empty() {
                 let l = super::scoot::lift_named(rd3, sc3, &lone)?;
                 d.text = l.text;

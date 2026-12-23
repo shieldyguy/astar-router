@@ -655,6 +655,53 @@ fn a_move_says_a_pad_left_standing_on_the_rim_of_its_nets_via() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Copper of a moved pad's own net is not in the pad's way, here on a net whose copper is fixed (by a
+/// locked piece at R2: nothing of it is laid again but at the pad). A via of the net 0.2 mm from where
+/// the pad comes to stand stays, and the pad is joined to it by a track. A via 0.1 mm from where the pad stood
+/// that other copper of the net ends on stays, with the pad's track to it as far as the pad's old
+/// edge, and the pad is joined to that. A via that was the pad's alone comes up, with the rest of the
+/// pad's track to it.
+#[test]
+fn copper_of_a_moved_pads_own_net_is_not_in_the_pads_way() {
+    let locked = |a: (f64, f64), b: (f64, f64)| seg(a, b, "F.Cu").replace("\t\t(width 0.2)\n", "\t\t(width 0.2)\n\t\t(locked yes)\n");
+    let moved = |name: &str, copper: &[String], by: &str| {
+        let (dir, board) = drawn(name, copper);
+        assert!(scene(&board).copper.tracks.iter().any(|t| t.locked), "the board's last piece is locked");
+        let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+        let (code, said) = astar(&["move", &board, "-o", &out, "--part", "R1", "--by", by]);
+        assert_eq!(code, Some(0), "{}", said);
+        assert!(!said.contains("is joined by") && !said.contains("stands on the rim"), "{}", said);
+        let after = scene(&out);
+        let (code, again) = astar(&["route", &out, "-o", dir.join("again.kicad_pcb").to_str().unwrap()]);
+        assert_eq!(code, Some(0), "{}", again);
+        assert!(again.contains("1 of 1 nets joined, 0.0 mm, 0 vias"), "{}\n{}", said, again);
+        std::fs::remove_dir_all(&dir).ok();
+        (after, said)
+    };
+    let vias = |sc: &Scene| {
+        let mut v: Vec<(f64, f64)> = sc.copper.vias.iter().map(|v| (v.x, v.y)).collect();
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v
+    };
+    // where the pad comes to stand: the via beside it and the track under the board stay as drawn, and
+    // one straight track joins the pad's middle to the via
+    let (after, said) = moved("ownbeside", &[seg((2.0, 5.0), (3.2, 5.0), "F.Cu"), via_at(3.2, 5.0), seg((3.2, 5.0), (11.0, 5.0), "B.Cu"), via_at(11.0, 5.0), locked((11.0, 5.0), (12.0, 5.0))], "0.3,0");
+    assert_eq!(vias(&after), vec![(3.2, 5.0), (11.0, 5.0)], "{}", said);
+    assert_eq!(lines_on(&after, 0), vec![[2.3, 5.0, 3.2, 5.0], [11.0, 5.0, 12.0, 5.0]], "{}", said);
+    assert_eq!(lines_on(&after, 1), vec![[3.2, 5.0, 11.0, 5.0]], "{}", said);
+    // where the pad stood: the via the track under the board ends on stays, and the pad's track to it
+    // from the pad's old edge (5.4); the pad is joined to that end
+    let (after, said) = moved("ownstood", &[seg((2.0, 5.0), (2.0, 5.8), "F.Cu"), via_at(2.0, 5.8), seg((2.0, 5.8), (12.0, 5.8), "B.Cu"), via_at(12.0, 5.8), locked((12.0, 5.8), (12.0, 5.0))], "0,-2");
+    assert_eq!(vias(&after), vec![(2.0, 5.8), (12.0, 5.8)], "{}", said);
+    assert_eq!(lines_on(&after, 0), vec![[2.0, 3.0, 2.0, 5.4], [2.0, 5.4, 2.0, 5.8], [12.0, 5.0, 12.0, 5.8]], "{}", said);
+    assert_eq!(lines_on(&after, 1), vec![[2.0, 5.8, 12.0, 5.8]], "{}", said);
+    // a via nothing but the pad's track ends on: it and that track go with the pad
+    let (after, said) = moved("ownalone", &[seg((2.0, 5.0), (11.0, 5.0), "F.Cu"), locked((11.0, 5.0), (12.0, 5.0)), seg((2.0, 5.0), (2.0, 5.8), "F.Cu"), via_at(2.0, 5.8)], "0,-2");
+    assert!(vias(&after).is_empty(), "{:?}\n{}", vias(&after), said);
+    let lines = lines_on(&after, 0);
+    assert!(!lines.iter().any(|v| v[1].max(v[3]) > 5.0 + 1e-9), "track is left below where the pad stood: {:?}\n{}", lines, said);
+}
+
 /// A move lifts the least. C1 half a millimetre aside: its own net is cut where its pad stood and
 /// joined again there, the ground under its other pad is cut at the pad, and that is all. Nothing
 /// is laid further than 2 mm from where C1's pads were or are, the rest of +5V stands as the board

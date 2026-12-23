@@ -115,10 +115,13 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   down to its net's plane or pour (a track and a via beside the pad, below) comes up whole, via and
   all, and is laid again where the pad now is.
   What comes up is the least that closes, of three lifts, and the move says where it needed more.
-  The least is the copper at the moved pads and no more. Of a moved pad's own net: the track that
-  stood on the pad where it stood, by its middle line in the pad's own shape (a via there stays), and
-  the track the pad now stands on or touches, as far as the clearance from the pad: left, it would
-  join the pad off its middle or by its rim, and the pad's way is laid from its middle. Of
+  The least is the copper at the moved pads and no more. Of a moved pad's own net, whether it can be
+  laid again whole or its copper is fixed (a plane, a pour, a tap, a pair, a locked piece): the track
+  that stood on the pad where it stood, by its middle line in the pad's own shape (a via there stays),
+  and the track the pad now stands on or touches, as far as the clearance from the pad: left, it would
+  join the pad off its middle or by its rim, and the pad's way is laid from its middle. A via of its
+  own net beside the pad, where it stood or where it stands, is not in its way: it stays, and the
+  pad is joined to the net's copper as that lies. Of
   any other net: what the pad now stands on or nearer than the clearance, on the pad's own layers (a
   track on the far side of the board from a pad on one side stays). What a cut leaves on no pad comes
   up with it. Every net then stands as it lies, its copper its own job's (`route/warm.rs`), and each
