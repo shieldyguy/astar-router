@@ -341,6 +341,8 @@ struct Begun {
     sc_in: Scene,
     /// (REF.NUM, where it was, where it is)
     pads: Vec<(String, (f64, f64), (f64, f64))>,
+    /// which pad of the scene each of those is (`scoot::Moved::idx`)
+    idx: Vec<usize>,
     rd0: Read,
     sc0: Scene,
     /// the courtyards the move puts further into another's
@@ -396,7 +398,7 @@ fn begin(run: &BoardRun, cfg: &Cfg, parts: &[String], how: &super::scoot::Shift)
         v.sort();
         eprintln!("astar: move: the board as it came was not whole: {}", v.join(", "));
     }
-    Ok(Begun { t0, names, rd_in, sc_in, pads: moved.pads, rd0, sc0, yards, whole_board, had, detours, came })
+    Ok(Begun { t0, names, rd_in, sc_in, pads: moved.pads, idx: moved.idx, rd0, sc0, yards, whole_board, had, detours, came })
 }
 
 /// `move_board` at one of its three lifts: 0 the least, the copper at the moved pads; 1 the nets the
@@ -430,8 +432,16 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     let free_at = whole_again(&sc0, cfg);
     let free = |name: &str| net_at(name).map_or(false, |k| free_at[k]);
     // the pads that did move, their nets, and the circles about them
-    let went: Vec<&(String, (f64, f64), (f64, f64))> = moved_pads.iter().filter(|(_, old, new)| (old.0 - new.0).hypot(old.1 - new.1) > 1e-9).collect();
-    let mut own: Vec<String> = went.iter().filter_map(|(name, _, _)| pad_of(&sc_in, name)).filter(|&p| sc_in.pads[p].net != 0).map(|p| sc_in.nets[sc_in.pads[p].net as usize].name.clone()).collect();
+    let rows: Vec<usize> = (0..moved_pads.len()).filter(|&k| (moved_pads[k].1 .0 - moved_pads[k].2 .0).hypot(moved_pads[k].1 .1 - moved_pads[k].2 .1) > 1e-9).collect();
+    let went: Vec<&(String, (f64, f64), (f64, f64))> = rows.iter().map(|&k| &moved_pads[k]).collect();
+    // (which pad each is: the pad of that place among the scene's, not the first of its name. A
+    // footprint may have several pads of one name, a tab numbered as its pin, a shell's four. The
+    // board read again has its pads in the same order)
+    let moved_pad = |sc: &Scene, k: usize| -> Option<usize> {
+        let name = &went[k].0;
+        begun.idx.get(rows[k]).copied().filter(|&p| sc.pads.get(p).map_or(false, |q| format!("{}.{}", q.ref_, q.num) == *name)).or_else(|| pad_of(sc, name))
+    };
+    let mut own: Vec<String> = (0..went.len()).filter_map(|k| moved_pad(&sc_in, k)).filter(|&p| sc_in.pads[p].net != 0).map(|p| sc_in.nets[sc_in.pads[p].net as usize].name.clone()).collect();
     own.sort();
     own.dedup();
     let is_moved = |pad: &str| went.iter().any(|(name, _, _)| name == pad);
@@ -439,8 +449,8 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     // of the board from a pad on one side stays as it lies. Where more is lifted the reach is through
     // the board: what is under a pad comes up with what is on its side)
     let mask = |sc: &Scene, p: usize| if least { super::scoot::pad_mask(sc, p) } else { u32::MAX };
-    let at_old: Vec<super::scoot::Window> = went.iter().filter_map(|(name, old, _)| pad_of(&sc_in, name).map(|p| (*old, reach.unwrap_or(corner(&sc_in.pads[p])), mask(sc_in, p), None, None))).collect();
-    let at_new: Vec<super::scoot::Window> = went.iter().filter_map(|(name, _, new)| pad_of(&sc_in, name).map(|p| (*new, reach.unwrap_or(corner(&sc_in.pads[p]) + sc_in.rules.clearance), mask(sc_in, p), None, None))).collect();
+    let at_old: Vec<super::scoot::Window> = went.iter().enumerate().filter_map(|(k, (_, old, _))| moved_pad(&sc_in, k).map(|p| (*old, reach.unwrap_or(corner(&sc_in.pads[p])), mask(sc_in, p), None, None))).collect();
+    let at_new: Vec<super::scoot::Window> = went.iter().enumerate().filter_map(|(k, (_, _, new))| moved_pad(&sc_in, k).map(|p| (*new, reach.unwrap_or(corner(&sc_in.pads[p]) + sc_in.rules.clearance), mask(sc_in, p), None, None))).collect();
     // The least: of a net that can be laid again whole, only what a moved pad itself forces comes up
     // before the route: any such net's copper the pad now stands on or nearer than the clearance, as of
     // fixed copper. The rest stands as it lies, and gives way only where the rounds lay a net through it.
@@ -455,9 +465,10 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     let gives = |n: &str| reach.is_none() && free(n);
     let (went_old, went_new): (Vec<super::scoot::Window>, Vec<super::scoot::Window>) = if least {
         (
-            if reach.is_some() { at_old.clone() } else { went.iter().filter_map(|(name, old, _)| pad_of(&sc_in, name).map(|p| (*old, 0.0, mask(sc_in, p), None, Some(sc_in.pads[p].shape.clone())))).collect() },
+            if reach.is_some() { at_old.clone() } else { went.iter().enumerate().filter_map(|(k, (_, old, _))| moved_pad(&sc_in, k).map(|p| (*old, 0.0, mask(sc_in, p), None, Some(sc_in.pads[p].shape.clone())))).collect() },
             went.iter()
-                .filter_map(|(name, _, new)| pad_of(&sc_in, name).map(|p| (p, *new)))
+                .enumerate()
+                .filter_map(|(k, (_, _, new))| moved_pad(&sc_in, k).map(|p| (p, *new)))
                 .map(|(p, new)| {
                     let n = &sc_in.nets[sc_in.pads[p].net as usize].name;
                     (new, reach.unwrap_or(corner(&sc_in.pads[p]) + sc_in.rules.clearance + half_most), mask(sc_in, p), if sc_in.pads[p].net != 0 && gives(n) { Some(n.clone()) } else { None }, None)
@@ -542,9 +553,9 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
             // by its rim alone, and the net reads as joined. Cut, the net's job lays the pad's way to its
             // middle. (A via stays, and a tap's run.)
             let mut r3 = if o_took { Some(reread(d.text.clone(), run.board)?) } else { None };
-            for (name, _, new) in went.iter() {
+            for (k, (_, _, new)) in went.iter().enumerate() {
                 let (rd3, sc3) = r3.as_ref().map_or((rd2o, sc2o), |x| (&x.0, &x.1));
-                let Some(p) = pad_of(sc3, name).filter(|&p| sc3.pads[p].net != 0) else { continue };
+                let Some(p) = moved_pad(sc3, k).filter(|&p| sc3.pads[p].net != 0) else { continue };
                 let pad = &sc3.pads[p];
                 let on: Vec<&crate::scene::OldTrack> = sc3.copper.tracks.iter().filter(|t| t.net == pad.net && !t.drawn && mask(sc3, p) >> t.layer & 1 == 1 && track_lines(t).iter().any(|s| pad.shape.dist_seg(s.0, s.1) <= t.width / 2.0 - crate::check::TOUCH)).collect();
                 if on.is_empty() {
@@ -744,7 +755,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         stand.copper.vias.extend(w.3.iter().cloned());
     }
     let mut at_move = changed(&sc_in, &stand);
-    at_move.extend(went.iter().flat_map(|(name, _, _)| [pad_of(&sc_in, name).map(|p| sc_in.pads[p].shape.bbox()), pad_of(&sc0, name).map(|p| sc0.pads[p].shape.bbox())]).flatten());
+    at_move.extend((0..went.len()).flat_map(|k| [moved_pad(&sc_in, k).map(|p| sc_in.pads[p].shape.bbox()), moved_pad(&sc0, k).map(|p| sc0.pads[p].shape.bbox())]).flatten());
     at_move.extend(pad_ids.iter().map(|&p| sc.pads[p].shape.bbox()));
     patch.pairs_at = Some(at_move);
     // With `--laid-first` the nets the move is for, the moved pads' own and those that went the long way round them, are
@@ -948,8 +959,8 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
     }
     // (a moved pad that copper of its own net only overlaps: no track comes onto it by its middle line
     // and no via is in it. A via stays where a pad comes to stand on its rim, and the board reads joined)
-    for (name, _, _) in went.iter() {
-        let Some(p) = pad_of(&sc3, name).filter(|&p| sc3.pads[p].net != 0) else { continue };
+    for (k, (name, _, _)) in went.iter().enumerate() {
+        let Some(p) = moved_pad(&sc3, k).filter(|&p| sc3.pads[p].net != 0) else { continue };
         let pad = &sc3.pads[p];
         let (nl, on) = (sc3.layers.len(), super::scoot::pad_mask(&sc3, p));
         let reach = |t: &crate::scene::OldTrack| track_lines(t).iter().map(|s| pad.shape.dist_seg(s.0, s.1)).fold(f64::MAX, f64::min);

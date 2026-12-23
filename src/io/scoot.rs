@@ -19,7 +19,7 @@
 
 use super::num::{arc_pts, centre3, mm};
 use super::scene::Read;
-use super::sexpr::{Edits, Id};
+use super::sexpr::{Doc, Edits, Id};
 use super::write::num;
 use crate::geom::{hypot, seg_dist2, Shape};
 use crate::route::Guide;
@@ -1275,17 +1275,42 @@ pub fn edit(rd: &Read, sc: &Scene, what: &What, by: Pt, lead: f64) -> Result<Sco
     }
 }
 
+/// The points of the rule areas a footprint carries: every `xy` of a zone's outlines and fills, and an
+/// arc's three. Where the footprint is placed by `at` they are written in board coordinates
+/// (`copper.rs` reads them so, as KiCad does), and they go with the part when it moves or turns.
+fn zone_points(d: &Doc, fp: Id) -> Vec<Id> {
+    fn walk(d: &Doc, k: Id, in_arc: bool, out: &mut Vec<Id>) {
+        for c in d.lists(k) {
+            match d.head(c) {
+                "xy" => out.push(c),
+                "start" | "mid" | "end" if in_arc => out.push(c),
+                h => walk(d, c, h == "arc", out),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if d.find(fp, "at").is_some() {
+        for z in d.all(fp, "zone") {
+            walk(d, z, false, &mut out);
+        }
+    }
+    out
+}
+
 /// A part moved in the board's text and nothing else: where its pads were and are.
 pub struct Moved {
     pub text: String,
     /// (REF.NUM, where it was, where it is)
     pub pads: Vec<(String, Pt, Pt)>,
+    /// which pad of the scene each of those is (a footprint may have several pads of one name)
+    pub idx: Vec<usize>,
     /// vias that stood in its pads and went with it
     pub vias: usize,
 }
 
-/// The part moved by `by`, with the vias that stand in its pads. No track is touched: the copper that
-/// came to it is left where it was, for a lift round the old and the new places and a route to see to.
+/// The part moved by `by`, with the vias that stand in its pads and the rule areas it carries. No
+/// track is touched: the copper that came to it is left where it was, for a lift round the old and
+/// the new places and a route to see to.
 pub fn move_part(rd: &Read, sc: &Scene, name: &str, by: Pt) -> Result<Moved, String> {
     let w = Work::new(rd, sc);
     let d = &rd.board.doc;
@@ -1304,6 +1329,12 @@ pub fn move_part(rd: &Read, sc: &Scene, name: &str, by: Pt) -> Result<Moved, Str
         Some((at, with)) => edits.replace(d, at, with),
         None => return Err(format!("{} has no place on the board to move from", name)),
     }
+    // (its own rule areas with it)
+    for k in zone_points(d, fp) {
+        if let Some(with) = w.shifted(k, by) {
+            edits.replace(d, k, with);
+        }
+    }
     let mut vias = 0;
     for v in w.vias.iter().filter(|v| pads.iter().any(|&p| sc.pads[p].net != 0 && w.pad_net(p) == v.net && (v.lo..=v.hi).any(|l| w.pad_on(p, l)) && sc.pads[p].shape.dist(v.at.0, v.at.1) <= 0.0)) {
         if let Some((at, with)) = d.find(v.id, "at").and_then(|at| w.shifted(at, by).map(|with| (at, with))) {
@@ -1311,7 +1342,7 @@ pub fn move_part(rd: &Read, sc: &Scene, name: &str, by: Pt) -> Result<Moved, Str
             vias += 1;
         }
     }
-    Ok(Moved { text: edits.apply(d)?, pads: pads.iter().map(|&p| (w.pad_name(p), (sc.pads[p].x, sc.pads[p].y), (sc.pads[p].x + by.0, sc.pads[p].y + by.1))).collect(), vias })
+    Ok(Moved { text: edits.apply(d)?, pads: pads.iter().map(|&p| (w.pad_name(p), (sc.pads[p].x, sc.pads[p].y), (sc.pads[p].x + by.0, sc.pads[p].y + by.1))).collect(), idx: pads, vias })
 }
 
 /// How a group of parts is moved as one.
@@ -1325,9 +1356,10 @@ pub enum Shift {
     To { at: Pt, rot: Option<f64> },
 }
 
-/// The parts moved as one body in the board's text, with the vias that stand in their pads. No track
-/// is touched. A turn turns each footprint about the one point: its place, its own angle, and the
-/// angles its pads and texts carry (a footprint's children state their angle with the footprint's in it).
+/// The parts moved as one body in the board's text, with the vias that stand in their pads and the
+/// rule areas they carry (`zone_points`). No track is touched. A turn turns each footprint about the
+/// one point: its place, its own angle, and the angles its pads and texts carry (a footprint's
+/// children state their angle with the footprint's in it).
 pub fn move_parts(rd: &Read, sc: &Scene, names: &[String], how: &Shift) -> Result<Moved, String> {
     let w = Work::new(rd, sc);
     let d = &rd.board.doc;
@@ -1346,7 +1378,7 @@ pub fn move_parts(rd: &Read, sc: &Scene, names: &[String], how: &Shift) -> Resul
         fps.push((fp, at, (x, y), d.arg_num(at, 2).unwrap_or(0.0)));
     }
     // (no part named: the board as it is, nothing moved)
-    let Some(first) = fps.first() else { return Ok(Moved { text: d.text().to_string(), pads: Vec::new(), vias: 0 }) };
+    let Some(first) = fps.first() else { return Ok(Moved { text: d.text().to_string(), pads: Vec::new(), idx: Vec::new(), vias: 0 }) };
     let (pivot, turn, by) = match how {
         Shift::By { by, turn, about } => (about.unwrap_or_else(|| (fps.iter().map(|f| f.2 .0).sum::<f64>() / fps.len() as f64, fps.iter().map(|f| f.2 .1).sum::<f64>() / fps.len() as f64)), *turn, *by),
         Shift::To { at, rot } => (first.2, rot.map_or(0.0, |r| r - first.3), (at.0 - first.2 .0, at.1 - first.2 .1)),
@@ -1375,6 +1407,12 @@ pub fn move_parts(rd: &Read, sc: &Scene, names: &[String], how: &Shift) -> Resul
                 edits.replace(d, kat, format!("(at {} {} {}{})", num(x), num(y), num(angle(d.arg_num(kat, 2).unwrap_or(0.0))), more));
             }
         }
+        // (its own rule areas with it, moved and turned as the part is)
+        for k in zone_points(d, fp) {
+            let (Some(x), Some(y)) = (d.arg_num(k, 0), d.arg_num(k, 1)) else { continue };
+            let to = xf((x, y));
+            edits.replace(d, k, format!("({} {} {})", d.head(k), num(to.0), num(to.1)));
+        }
     }
     let pads: Vec<usize> = (0..sc.pads.len()).filter(|&p| names.iter().any(|n| *n == sc.pads[p].ref_)).collect();
     let mut vias = 0;
@@ -1386,7 +1424,7 @@ pub fn move_parts(rd: &Read, sc: &Scene, names: &[String], how: &Shift) -> Resul
             vias += 1;
         }
     }
-    Ok(Moved { text: edits.apply(d)?, pads: pads.iter().map(|&p| (w.pad_name(p), (sc.pads[p].x, sc.pads[p].y), xf((sc.pads[p].x, sc.pads[p].y)))).collect(), vias })
+    Ok(Moved { text: edits.apply(d)?, pads: pads.iter().map(|&p| (w.pad_name(p), (sc.pads[p].x, sc.pads[p].y), xf((sc.pads[p].x, sc.pads[p].y)))).collect(), idx: pads, vias })
 }
 
 /// What a window lift took off the board.

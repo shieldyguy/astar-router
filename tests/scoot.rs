@@ -952,3 +952,95 @@ fn a_move_does_not_call_the_boards_own_doubled_track_laid() {
     assert_eq!(lines.iter().filter(|v| v[0] == 2.0 && v[2] == 2.0 && v[3] == 7.0).count(), 2, "{:?}\n{}", lines, said);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A footprint may have several pads of one name, and each moved pad is the pad of its place, not
+/// the first of that name. U1 has a pin 2, 0.4 mm square, and a tab numbered 2 as well, 3 mm by
+/// 1 mm. Moved 3.5 mm down, the tab's end stands on X's straight track, 1.2 mm from the tab's
+/// middle: X is cut by the tab's own reach and goes round its end. (By the pin's reach X's track
+/// stayed under the tab.)
+#[test]
+fn a_moved_pad_is_the_pad_of_its_place_and_not_the_first_of_its_name() {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-same-name-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("T1", 16.0, 2.0, "V"), ("X1", 8.2, 10.0, "X"), ("X2", 8.2, 5.0, "X")]);
+    let id = |n: usize| format!("00000000-0000-4000-8000-{:012}", n);
+    let pin = |at: &str, size: &str, n: usize| format!("\t\t(pad \"2\" smd rect\n\t\t\t(at {})\n\t\t\t(size {})\n\t\t\t(layers \"F.Cu\")\n\t\t\t(net \"V\")\n\t\t\t(uuid \"{}\")\n\t\t)\n", at, size, id(n));
+    let u1 = format!(
+        "\t(footprint \"t:tab\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"{}\")\n\t\t(at 7 2)\n\t\t(property \"Reference\" \"U1\"\n\t\t\t(at 0 -1 0)\n\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"{}\")\n\t\t)\n{}{}\t)\n",
+        id(500),
+        id(501),
+        pin("0 0", "0.4 0.4", 502),
+        pin("0 1.5", "3 1", 503)
+    );
+    let text = std::fs::read_to_string(&bare).unwrap();
+    assert!(text.contains("\t(gr_line"));
+    std::fs::write(&bare, text.replacen("\t(gr_line", &format!("{}\t(gr_line", u1), 1)).unwrap();
+    let board = dir.join("routed.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["route", &bare, "-o", &board]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(straight(&scene(&board), "X", (8.2, 5.0), (8.2, 10.0)), "X is one straight track as the board comes");
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "U1", "--by", "0,3.5"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(!said.contains("stands too near"), "{}", said);
+    // the tab stands at 7,7, from 5.5 to 8.5 and from 6.5 to 7.5: X's track keeps off it
+    let after = scene(&out);
+    let x = after.nets.iter().position(|n| n.name == "X").unwrap() as u16;
+    let tab = after.pads.iter().find(|p| p.ref_ == "U1" && (p.y - 7.0).abs() < 1e-6).unwrap();
+    for t in after.copper.tracks.iter().filter(|t| t.net == x) {
+        for piece in &t.path {
+            if let PathPiece::Line(v) = piece {
+                assert!(tab.shape.dist_seg((v[0], v[1]), (v[2], v[3])) > t.width / 2.0 + 0.1, "X at {:?} is on the tab\n{}", v, said);
+            }
+        }
+    }
+    let (code, said) = astar(&["route", &out, "-o", dir.join("whole.kicad_pcb").to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(said.contains("2 of 2 nets joined, 0.0 mm, 0 vias"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A footprint's own rule area goes with it. K1 at 5,5 carries a keep-out for tracks and vias, 2 mm
+/// by 1 mm, below it: KiCad writes its points in board coordinates. Moved, the area is where the part
+/// is; turned a quarter, it is turned about the part with it.
+#[test]
+fn a_parts_own_rule_area_moves_and_turns_with_it() {
+    let dir = std::env::temp_dir().join(format!("astar-scoot-area-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bare = pads_board(&dir, &[("K1", 5.0, 5.0, "V"), ("T1", 15.0, 5.0, "V")]);
+    let zone = "\t\t(zone\n\t\t\t(net 0)\n\t\t\t(net_name \"\")\n\t\t\t(layers \"F.Cu\" \"B.Cu\")\n\t\t\t(uuid \"00000000-0000-4000-8000-000000000700\")\n\t\t\t(name \"K\")\n\t\t\t(hatch edge 0.5)\n\t\t\t(connect_pads\n\t\t\t\t(clearance 0)\n\t\t\t)\n\t\t\t(min_thickness 0.25)\n\t\t\t(keepout\n\t\t\t\t(tracks not_allowed)\n\t\t\t\t(vias not_allowed)\n\t\t\t\t(pads allowed)\n\t\t\t\t(copperpour allowed)\n\t\t\t\t(footprints allowed)\n\t\t\t)\n\t\t\t(fill\n\t\t\t\t(thermal_gap 0.5)\n\t\t\t\t(thermal_bridge_width 0.5)\n\t\t\t)\n\t\t\t(polygon\n\t\t\t\t(pts\n\t\t\t\t\t(xy 4 6) (xy 6 6) (xy 6 7) (xy 4 7)\n\t\t\t\t)\n\t\t\t)\n\t\t)\n";
+    let text = std::fs::read_to_string(&bare).unwrap();
+    // (into K1, the first footprint: before the line that closes it)
+    let k1 = text.find("\t(footprint").unwrap();
+    let at = k1 + text[k1..].find("\t)\n\t(footprint").unwrap();
+    std::fs::write(&bare, format!("{}{}{}", &text[..at], zone, &text[at..])).unwrap();
+    let board = dir.join("routed.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["route", &bare, "-o", &board]);
+    assert_eq!(code, Some(0), "{}", said);
+    let area = |b: &str| -> (f64, f64, f64, f64) {
+        let sc = scene(b);
+        let k: Vec<_> = sc.keepouts.iter().filter(|k| !k.name.starts_with("tap ")).collect();
+        assert_eq!(k.len(), 1, "{:?}", k.iter().map(|k| &k.name).collect::<Vec<_>>());
+        let (xs, ys): (Vec<f64>, Vec<f64>) = k[0].poly.iter().copied().unzip();
+        let r = |v: f64| (v * 1e6).round() / 1e6;
+        (r(xs.iter().cloned().fold(f64::MAX, f64::min)), r(ys.iter().cloned().fold(f64::MAX, f64::min)), r(xs.iter().cloned().fold(f64::MIN, f64::max)), r(ys.iter().cloned().fold(f64::MIN, f64::max)))
+    };
+    assert_eq!(area(&board), (4.0, 6.0, 6.0, 7.0));
+    let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &out, "--part", "K1", "--by", "3,1"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert_eq!(pad(&scene(&out), "K1.1"), (8.0, 6.0));
+    assert_eq!(area(&out), (7.0, 7.0, 9.0, 8.0));
+    // a quarter turn about the part: the area that was below it is beside it, 1 mm by 2 mm
+    let turned = dir.join("turned.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["move", &board, "-o", &turned, "--part", "K1", "--turn", "90"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert_eq!(pad(&scene(&turned), "K1.1"), (5.0, 5.0));
+    assert_eq!(area(&turned), (6.0, 4.0, 7.0, 6.0));
+    // and a slide by `astar free --move` takes it too
+    let slid = dir.join("slid.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["free", &board, "-o", &slid, "--move", "K1", "--by", "0,-2"]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert_eq!(area(&slid), (4.0, 4.0, 6.0, 5.0));
+    std::fs::remove_dir_all(&dir).ok();
+}
