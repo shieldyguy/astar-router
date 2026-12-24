@@ -86,10 +86,14 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       the pour's least width), and one thing is asked of the pour: that all it joined is
                       joined still, the pads of its net on it and over it and the ends of its net's tracks
                       in it. Where it would not be, the via goes through that net's copper: it costs what a
-                      via too near another net's hole costs (--rip). It is taken where no way clear of
-                      other nets' copper is found soon. A net's link and a near pair's way, in a route of
-                      the whole board, take it also where the clear way costs more. A net laid touching
-                      nothing, as after the rounds, never takes it
+                      via too near another net's hole costs (--rip). A search sets it aside while it looks
+                      for a way clear of other nets' copper, and takes it where that look ends without one:
+                      past its count of nodes, or with no ground left (a bypass pair's way has no count).
+                      A net's link and a near pair's way, in a route of the whole board, take it also
+                      where the clear way costs more. A net laid first in a route begun from standing
+                      copper (a pair's line, a move's nets with --laid-first) goes through it as through
+                      other copper. After the rounds the clashes are settled with none taken; a net still
+                      open then is laid through what stands in its way and may take one
          --tracks NET: the net is wired as a net though the board draws no pour of it (a ground)
          --once: a board that stays open is not routed again whole with the pad-exit rules firmer and then
                       without the style rules (the seconds on boards not kept): what is open is astar free's

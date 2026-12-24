@@ -569,11 +569,13 @@ impl Router {
     /// hole leaves fill on two sides of it and none round it or takes the fill an end of a track stands
     /// in, the via has gone through that net's copper as a track through a track does. So a marked site
     /// is another net's copper to the search: one that touches nothing (`Router::strict`: what follows
-    /// the rounds, but for a try of `mend`) never takes it; every other takes it where it finds no way
-    /// clear of other nets' copper soon; and one that weighs the two ways (`Ask::priced`: a net's link
-    /// and a near pair's way, where the whole board is laid) takes it also where the clear way costs
-    /// more. The pour's net is then laid again where it leans on fill that is gone (`pour_stale`):
-    /// after the rounds, touching nothing.
+    /// the rounds, but for a try of `mend`) never takes it; every other sets it aside while it looks
+    /// for a way clear of other nets' copper and takes it where that look ends without one (past its
+    /// count of nodes, `Ask::hard` or `Ask::cap`, or with no ground left); one that weighs the two
+    /// ways (`Ask::priced`: a net's link and a near pair's way, where the whole board is laid) takes
+    /// it also where the clear way costs more; and a net laid first (`laid_first`) goes through it
+    /// as through other copper, at no price. The pour's net is then laid again where it leans on fill
+    /// that is gone (`pour_stale`): after the rounds, touching nothing.
     pub(crate) fn mark_cuts(&mut self, ask: &super::solve::Ask, path: &[(u8, u16, u16)]) -> bool {
         let net = ask.net;
         let mut nets: Vec<u16> = self.pours.keys().copied().filter(|&p| p != net).collect();
