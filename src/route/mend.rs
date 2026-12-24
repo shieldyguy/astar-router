@@ -16,6 +16,7 @@ struct Kept {
     ends: (u32, u32),
     vias: Vec<(u16, u16)>,
     small: Vec<(u16, u16)>,
+    small_links: Vec<usize>,
     nodes: usize,
     open: Vec<usize>,
     done: bool,
@@ -37,6 +38,8 @@ struct Board {
     deps: Vec<Vec<usize>>,
     net_vias: Vec<Vec<(u16, u16)>>,
     via_owner: HashMap<(u16, u16, u16), usize>,
+    /// (a net's laying writes the nodes where it lays only its own via: `route_tree`)
+    full_at: std::collections::HashSet<(u16, usize, usize)>,
     pairs: PairsKept,
 }
 
@@ -66,6 +69,7 @@ impl Router {
                 ends: j.ends,
                 vias: j.vias.clone(),
                 small: j.small.clone(),
+                small_links: j.small_links.clone(),
                 nodes: j.nodes,
                 open: j.open.clone(),
                 done: j.done,
@@ -90,7 +94,7 @@ impl Router {
             room: self.room.clone(),
             near_not: self.near_not.clone(),
         };
-        Board { jobs, deps: self.deps.clone(), net_vias: self.net_vias.clone(), via_owner: self.via_owner.clone(), pairs }
+        Board { jobs, deps: self.deps.clone(), net_vias: self.net_vias.clone(), via_owner: self.via_owner.clone(), full_at: self.full_at.clone(), pairs }
     }
 
     /// Every job in `touched` back as the board kept it.
@@ -115,6 +119,7 @@ impl Router {
             job.ends = s.ends;
             job.vias = s.vias.clone();
             job.small = s.small.clone();
+            job.small_links = s.small_links.clone();
             job.nodes = s.nodes;
             job.open = s.open.clone();
             job.done = s.done;
@@ -137,6 +142,7 @@ impl Router {
         self.deps = was.deps;
         self.net_vias = was.net_vias;
         self.via_owner = was.via_owner;
+        self.full_at = was.full_at;
         self.bypass_job = was.pairs.job;
         self.bypass_to = was.pairs.to;
         self.bypass_fig = was.pairs.fig;
@@ -146,9 +152,13 @@ impl Router {
         self.near_not = was.pairs.near_not;
     }
 
-    /// A try is over: every job routed in it is touched, as every job lifted in it is. A job's route
-    /// lays another job's copper too: a net's job lays its pads' bypass pairs (`route_net`). A job that
-    /// was locked when the try began is not one of them: nothing lifts it and its route lays nothing.
+    /// A try is over: every job routed in it and every job lifted in it is touched, whoever routed or
+    /// lifted it (`route_job`, `route_duo` and `lift` note them while the try is on: `touch`). A job's
+    /// route lays and lifts other jobs' copper too: a net's job lays its pads' bypass pairs, a net of a
+    /// pair lays the pair's other net with it and lifts what that one had (`route_net`, `route_duo`),
+    /// and a net laid first lifts what its way ran through (`press`). A job that was locked when the
+    /// try began is not one of them: nothing lifts it (`lift` refuses a locked job) and its route lays
+    /// nothing.
     fn note_routed(&mut self, was: &Board, touched: &mut Vec<usize>) {
         for k in self.routed.take().unwrap_or_default() {
             if !was.jobs[k].locked && !touched.contains(&k) {
@@ -330,7 +340,8 @@ mod tests {
             let copper: Vec<(usize, usize, usize, usize)> = r.jobs.iter().map(|j| (j.objs.len(), j.tracks.len(), j.vias.len(), j.open.len())).collect();
             let alive = r.f.objs.iter().filter(|o| o.alive).count();
             let cells: u64 = r.f.cells.iter().map(|c| c.dd1 as u64 + c.dd2 as u64).sum();
-            (copper, alive, cells, r.net_vias.clone(), r.deps.clone())
+            let links: Vec<Vec<usize>> = r.jobs.iter().map(|j| j.small_links.clone()).collect();
+            (copper, alive, cells, r.net_vias.clone(), r.deps.clone(), links, r.full_at.clone())
         };
         let before = sum(&r);
         let was = r.keep();
@@ -340,8 +351,24 @@ mod tests {
             r.lift_noting(j, &mut touched);
         }
         assert!(!touched.is_empty() && sum(&r) != before);
+        // (what a net's laying writes beside its copper: the links it laid with the smaller via, and the
+        // nodes where it lays only its own)
+        let k = touched[0];
+        r.jobs[k].small_links.push(0);
+        r.full_at.insert((r.jobs[k].net, 1, 1));
         r.put_back(was, &touched);
         assert!(sum(&r) == before, "the copper, the field and what the router keeps about them are as they were");
+        // a job lifted while a try is on is one the try touched, whoever lifts it: a job's own routing
+        // lifts other jobs, and not through `lift_noting`
+        let was = r.keep();
+        let mut touched = Vec::new();
+        r.routed = Some(Vec::new());
+        let j = (0..r.jobs.len()).find(|&j| !r.jobs[j].objs.is_empty()).unwrap();
+        let up = r.lift(j);
+        r.note_routed(&was, &mut touched);
+        assert!(!up.is_empty() && up.iter().all(|k| touched.contains(k)) && sum(&r) != before, "what was lifted is touched");
+        r.put_back(was, &touched);
+        assert!(sum(&r) == before, "and goes back with the rest");
     }
 
     /// A try that lays a net lays that net's stated bypass pair too, in the pair's own job, and locks it
@@ -389,7 +416,11 @@ mod tests {
             let locked = r.f.objs.iter().filter(|o| o.alive && o.locked).count();
             let cells: u64 = r.f.cells.iter().map(|c| c.dd1 as u64 + c.dd2 as u64).sum();
             let laid: Vec<bool> = r.bypass_job.values().map(|x| x.1.is_some()).collect();
-            (copper, alive, locked, cells, laid, r.bypass_ok.clone(), r.room.clone(), r.net_vias.clone(), r.deps.clone())
+            let mut figs: Vec<(usize, u64, u64, String, Option<u64>, Option<u64>, Option<usize>, bool)> =
+                r.bypass_fig.iter().map(|(b, f)| (*b, f.gap.to_bits(), f.reach.to_bits(), f.other.clone(), f.mm.map(f64::to_bits), f.nh.map(f64::to_bits), f.to, f.pour)).collect();
+            figs.sort();
+            let pairs = (laid, r.bypass_ok.clone(), r.room.clone(), r.bypass_to.clone(), r.bypass_why.clone(), r.near_not.clone(), figs);
+            (copper, alive, locked, cells, pairs, r.net_vias.clone(), r.deps.clone(), r.via_owner.clone())
         };
         let before = sum(&r);
         assert!(r.jobs[pj].objs.is_empty() && r.jobs[j].objs.is_empty());
@@ -404,8 +435,59 @@ mod tests {
         r.note_routed(&was, &mut touched);
         assert!(r.jobs[pj].locked && !r.jobs[pj].objs.is_empty(), "the net's job laid the pair's track, in the pair's own job");
         assert!(touched.contains(&pj), "and the pair's job is one the try touched");
+        // (what `keep` holds beside the jobs' copper, each written here by hand: this try writes most of
+        // it as it was, so a line gone from `put_back` would go unseen. One capacitor on the pin: what
+        // the pair is joined to is its pin in the try as before it; where a second capacitor's track
+        // stands by then the pair goes on from that one, `chain`, and `route_pair` writes it)
+        r.bypass_to.insert(k, Vec::new());
+        r.bypass_fig.clear();
+        r.bypass_ok.push(usize::MAX);
+        r.bypass_why.insert(usize::MAX, String::new());
+        r.room.push((usize::MAX, usize::MAX));
+        r.near_not.push((usize::MAX, usize::MAX, String::new()));
+        r.via_owner.insert((u16::MAX, 0, 0), usize::MAX);
         r.put_back(was, &touched);
         assert!(!r.jobs[pj].locked && r.jobs[pj].objs.is_empty(), "put back, the pair's track is gone and its job is not locked");
         assert!(sum(&r) == before, "the copper, the locks, the field and what the router keeps about the pairs are as they were");
+        // once through `blame`, which makes the same try for a net open for want of room and always
+        // puts it back
+        let open = (0..r.sc.pads.len()).find(|&p| r.sc.pads[p].ref_ == "R1").unwrap();
+        r.jobs[j].open = vec![open];
+        let before = sum(&r);
+        assert!(r.for_room(j));
+        r.blame();
+        assert!(!r.jobs[pj].locked && r.jobs[pj].objs.is_empty(), "blame's try laid the pair's track and took it up again");
+        assert!(sum(&r) == before, "and the board is as blame found it");
+    }
+
+    /// A pair's routing lays both nets' jobs (`route_duo`). The one that is not being routed, with
+    /// nothing to lift, is laid without `route_job` or `lift`: it is touched all the same, and goes back.
+    #[test]
+    fn a_pairs_other_net_laid_in_a_try_is_put_back_with_it() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/pair.json")).unwrap();
+        let mut r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg::default()).unwrap().router;
+        let (pj, nj) = (r.net_job(r.duos[0].p).unwrap(), r.net_job(r.duos[0].n).unwrap());
+        assert!(r.jobs[pj].trunk.is_some() && r.jobs[nj].trunk.is_some(), "the route laid the pair side by side");
+        // the board as `mend` can find it: the pair up, both nets open
+        r.lift(pj);
+        assert!(r.jobs[pj].objs.is_empty() && r.jobs[nj].objs.is_empty() && !r.jobs[nj].done, "the mate comes up with the lead");
+        let sum = |r: &crate::route::Router| {
+            let copper: Vec<(usize, usize, usize, bool)> = r.jobs.iter().map(|j| (j.objs.len(), j.tracks.len(), j.vias.len(), j.done)).collect();
+            (copper, r.f.objs.iter().filter(|o| o.alive).count(), r.net_vias.clone(), r.deps.clone())
+        };
+        let before = sum(&r);
+        // a try by each of the two nets: the other is laid with it
+        for (j, other) in [(pj, nj), (nj, pj)] {
+            let was = r.keep();
+            let mut touched = Vec::new();
+            r.routed = Some(Vec::new());
+            r.lift_noting(j, &mut touched);
+            r.route_job(j);
+            r.note_routed(&was, &mut touched);
+            assert!(!r.jobs[other].objs.is_empty() && sum(&r) != before, "the net's routing laid the pair's other net");
+            assert!(touched.contains(&other), "which is touched, though nothing lifted it and it was not the job routed");
+            r.put_back(was, &touched);
+            assert!(sum(&r) == before, "and the board is as the try found it");
+        }
     }
 }

@@ -555,6 +555,10 @@ impl Router {
     /// other pads. `pj`, `nj`: the jobs of the pair's two nets, the lead's first. A pair that finds no
     /// way side by side three times running is routed as two nets, and the plan says why.
     pub(crate) fn route_duo(&mut self, di: usize, pj: usize, nj: usize) {
+        // (both nets' jobs are laid here, whichever of the two is being routed: a try of `mend` has
+        // touched both)
+        self.touch(pj);
+        self.touch(nj);
         // (the mate stands or falls with the lead)
         if self.jobs[nj].done || !self.jobs[nj].objs.is_empty() {
             self.lift(nj);
