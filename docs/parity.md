@@ -52,8 +52,9 @@ The reader's notes (`source.notes`, and `astar: board:` lines on stderr) name wh
 - custom rules of the `.kicad_dru` it cannot read, by name. Read: a clearance or a width with no condition,
   on all layers or on some (`rules.layers`); a clearance between named classes (`class_pairs`): a condition
   of `A.NetClass == 'X'`, of `B.NetClass == 'Y'`, or of the two joined by `&&`, where each name is a class
-  of the project as written (KiCad compares without case and takes wildcards) and neither `A` nor `B` is
-  named twice (twice is KiCad's rule for a net in both classes, against anything, and is not read), with
+  of the project as written (KiCad compares without case and takes wildcards), neither `A` nor `B` is
+  named twice (twice is KiCad's rule for a net in both classes, against anything, and is not read) and
+  the rule names no layer (KiCad holds such a rule on that layer; it is not read), with
   the layers on which the pair came after the layer's clearance in the file (`over`: of two rules that
   match, the later holds); the most any rule asks from the edge, a hole, or between holes (`rules.edge`,
   `hole_clearance`, `hole_to_hole`);

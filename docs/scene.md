@@ -115,7 +115,8 @@ A net is named by its `name`; `""` is no net. An optional key left out takes the
   (any class the net is in): then that pair's `clearance` holds, larger or smaller, over a net's own
   `clearance` as over its class's; where several pairs name them, the last in the list. On a layer that
   has a clearance of its own (`rules.layers`) that clearance holds over the pair, unless the pair lists
-  the layer in `over` (optional: names of copper layers): there the pair holds. This is KiCad's order:
+  the layer in `over` (optional: names of copper layers): there the pair holds. Where several pairs
+  name the two nets, only the last is asked whether it holds over a layer. This is KiCad's order:
   of the custom rules that match, the last in the file replaces what stood. A scene made from a board
   keeps the file's order: a rule with no condition is a rule of `rules.layers`, on every layer when it
   names none, and a pair lists in `over` each layer whose clearance was given before the pair in the
