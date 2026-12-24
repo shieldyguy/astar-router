@@ -34,6 +34,7 @@ pub use net::NET;
 pub use exact::{StaticIndex, StaticObj};
 pub(crate) use solve::Ask;
 pub(crate) use duo::carried;
+pub(crate) use old::{joints, pieces_of, Src};
 
 use crate::estimate::Stackup;
 use crate::field::{Dist, Field, Kind, TICK};
