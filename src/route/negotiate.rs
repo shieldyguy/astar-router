@@ -34,6 +34,11 @@ impl Router {
 
     pub(crate) fn route_job(&mut self, j: usize) {
         self.stats.routings += 1;
+        if let Some(log) = &mut self.routed {
+            if !log.contains(&j) {
+                log.push(j);
+            }
+        }
         let kind = self.jobs[j].kind;
         self.clock.enter(passes::index(kind.pass).unwrap_or(passes::FIELD));
         (kind.route)(self, j);
