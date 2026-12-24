@@ -18,7 +18,7 @@
 use super::{Node, Router};
 use crate::field::sdist;
 use crate::geom::{arc_points, hypot, seg_seg_dist2, Shape};
-use crate::scene::PathPiece;
+use crate::scene::{PathPiece, Scene};
 use std::collections::HashMap;
 
 /// Pieces of old copper of one net that touch, with the pads they touch.
@@ -135,6 +135,62 @@ fn find(up: &mut [usize], mut a: usize) -> usize {
     a
 }
 
+/// One net's pieces (`ks`, among `pieces`) and its pads, where they touch: each joint as two of them,
+/// the pieces counted first (0..ks.len()) and the net's pads after them. This is the route's reading of
+/// what copper joins, and the one place it is made: the islands are made of it (`Router::touching`),
+/// and a move asks it which copper may stand as one pad's own (`io::free::plane_drops`).
+pub(crate) fn joints(sc: &Scene, net: u16, pieces: &[Piece], ks: &[usize]) -> Vec<(usize, usize)> {
+    let nl = sc.layers.len();
+    let all: u32 = (1u32 << nl) - 1;
+    let pads = &sc.nets[net as usize].pads;
+    let n = ks.len();
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let boxes: Vec<(f64, f64, f64, f64)> = ks.iter().map(|&k| (pieces[k].a.0.min(pieces[k].b.0) - pieces[k].r, pieces[k].a.1.min(pieces[k].b.1) - pieces[k].r, pieces[k].a.0.max(pieces[k].b.0) + pieces[k].r, pieces[k].a.1.max(pieces[k].b.1) + pieces[k].r)).collect();
+    for i in 0..n {
+        for j in i + 1..n {
+            let (p, q) = (&pieces[ks[i]], &pieces[ks[j]]);
+            let (bi, bj) = (boxes[i], boxes[j]);
+            if p.lmask & q.lmask == 0 || bi.0 > bj.2 || bj.0 > bi.2 || bi.1 > bj.3 || bj.1 > bi.3 {
+                continue;
+            }
+            if p.touches(q) {
+                out.push((i, j));
+            }
+        }
+    }
+    let pmask = |p: usize| if sc.pads[p].tht { all } else if sc.pads[p].back { 1 << (nl - 1) } else { 1 };
+    let pboxes: Vec<(f64, f64, f64, f64)> = pads.iter().map(|&p| sc.pads[p].shape.bbox()).collect();
+    for pi in 0..pads.len() {
+        for pj in pi + 1..pads.len() {
+            let (bi, bj) = (pboxes[pi], pboxes[pj]);
+            if pmask(pads[pi]) & pmask(pads[pj]) == 0 || bi.0 > bj.2 || bj.0 > bi.2 || bi.1 > bj.3 || bj.1 > bi.3 {
+                continue;
+            }
+            if sc.pads[pads[pi]].shape.overlaps(&sc.pads[pads[pj]].shape, TOUCH) {
+                out.push((n + pi, n + pj));
+            }
+        }
+    }
+    for (pi, &p) in pads.iter().enumerate() {
+        let pad = &sc.pads[p];
+        let pmask = pmask(p);
+        let pb = pboxes[pi];
+        for i in 0..n {
+            let q = &pieces[ks[i]];
+            let bi = boxes[i];
+            if pmask & q.lmask == 0 || bi.0 > pb.2 || pb.0 > bi.2 || bi.1 > pb.3 || pb.1 > bi.3 {
+                continue;
+            }
+            // (a pad a move set down on the rim of its net's copper, `Scene::rim`: the overlap is
+            // no joint, and the pad's job lays its way)
+            if if sc.rim.contains(&p) { q.line_on(&pad.shape) } else { q.on(&pad.shape) } {
+                out.push((i, n + pi));
+            }
+        }
+    }
+    out
+}
+
 impl Old {
     /// How many pads of how many nets stand on its copper.
     pub fn stand(&self) -> (usize, usize) {
@@ -151,62 +207,14 @@ impl Router {
         self.old.of_pad.get(&pad).copied()
     }
 
-    /// One net's pieces (`ks`, among `pieces`) and its pads, joined where they touch: for each piece, then
-    /// each pad of the net, the one it is joined up to (`find`).
+    /// One net's pieces (`ks`, among `pieces`) and its pads, joined where they touch (`joints`): for each
+    /// piece, then each pad of the net, the one it is joined up to (`find`).
     fn touching(&self, net: u16, pieces: &[Piece], ks: &[usize]) -> Vec<usize> {
-        let sc = &self.sc;
-        let nl = sc.layers.len();
-        let all: u32 = (1u32 << nl) - 1;
-        let pads = &sc.nets[net as usize].pads;
-        let n = ks.len();
-        let mut up: Vec<usize> = (0..n + pads.len()).collect();
-        let join = |up: &mut Vec<usize>, a: usize, b: usize| {
-            let (ra, rb) = (find(up, a), find(up, b));
+        let mut up: Vec<usize> = (0..ks.len() + self.sc.nets[net as usize].pads.len()).collect();
+        for (a, b) in joints(&self.sc, net, pieces, ks) {
+            let (ra, rb) = (find(&mut up, a), find(&mut up, b));
             if ra != rb {
                 up[ra.max(rb)] = ra.min(rb);
-            }
-        };
-        let boxes: Vec<(f64, f64, f64, f64)> = ks.iter().map(|&k| (pieces[k].a.0.min(pieces[k].b.0) - pieces[k].r, pieces[k].a.1.min(pieces[k].b.1) - pieces[k].r, pieces[k].a.0.max(pieces[k].b.0) + pieces[k].r, pieces[k].a.1.max(pieces[k].b.1) + pieces[k].r)).collect();
-        for i in 0..n {
-            for j in i + 1..n {
-                let (p, q) = (&pieces[ks[i]], &pieces[ks[j]]);
-                let (bi, bj) = (boxes[i], boxes[j]);
-                if p.lmask & q.lmask == 0 || bi.0 > bj.2 || bj.0 > bi.2 || bi.1 > bj.3 || bj.1 > bi.3 {
-                    continue;
-                }
-                if p.touches(q) {
-                    join(&mut up, i, j);
-                }
-            }
-        }
-        let pmask = |p: usize| if sc.pads[p].tht { all } else if sc.pads[p].back { 1 << (nl - 1) } else { 1 };
-        let pboxes: Vec<(f64, f64, f64, f64)> = pads.iter().map(|&p| sc.pads[p].shape.bbox()).collect();
-        for pi in 0..pads.len() {
-            for pj in pi + 1..pads.len() {
-                let (bi, bj) = (pboxes[pi], pboxes[pj]);
-                if pmask(pads[pi]) & pmask(pads[pj]) == 0 || bi.0 > bj.2 || bj.0 > bi.2 || bi.1 > bj.3 || bj.1 > bi.3 {
-                    continue;
-                }
-                if sc.pads[pads[pi]].shape.overlaps(&sc.pads[pads[pj]].shape, TOUCH) {
-                    join(&mut up, n + pi, n + pj);
-                }
-            }
-        }
-        for (pi, &p) in pads.iter().enumerate() {
-            let pad = &sc.pads[p];
-            let pmask = pmask(p);
-            let pb = pboxes[pi];
-            for i in 0..n {
-                let q = &pieces[ks[i]];
-                let bi = boxes[i];
-                if pmask & q.lmask == 0 || bi.0 > pb.2 || pb.0 > bi.2 || bi.1 > pb.3 || pb.1 > bi.3 {
-                    continue;
-                }
-                // (a pad a move set down on the rim of its net's copper, `Scene::rim`: the overlap is
-                // no joint, and the pad's job lays its way)
-                if if sc.rim.contains(&p) { q.line_on(&pad.shape) } else { q.on(&pad.shape) } {
-                    join(&mut up, i, n + pi);
-                }
             }
         }
         up
