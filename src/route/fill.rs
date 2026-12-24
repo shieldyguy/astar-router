@@ -651,20 +651,47 @@ impl Router {
         true
     }
 
-    /// The ends of net p's tracks in its pour's fill (`Job::pour_ends`), as layer, x, y.
+    /// The ends of net p's tracks in its pour's fill as the jobs have them (`Job::pour_ends`), as
+    /// layer, x, y. Whether one stands is `end_stands`' to say.
     fn pour_end_nodes(&self, p: u16) -> Vec<(usize, usize, usize)> {
         let (w, per) = (self.f.w, self.f.w * self.f.h);
         self.jobs.iter().filter(|j| j.net == p && j.done).flat_map(|j| j.pour_ends.iter()).map(|e| (e.0 as usize / per, e.0 as usize % per % w, e.0 as usize % per / w)).collect()
     }
 
+    /// Does the end of a track of net p at node (ex, ey) of layer l stand once a via of `net`, `r` in
+    /// radius, stands at node (x, y): routed copper of p is on the end's node, and the via is clear of
+    /// that copper?
+    /// An end with no copper on it is none: no track ends there, and a hole beside it takes nothing
+    /// from the net. A job keeps the node where its link reached the fill (`Job::pour_ends`) whatever
+    /// copper is there, so where the link went down a via that another job of the net laid (a pad's
+    /// own way down) and that job has since been laid elsewhere, the node is bare. And a via that
+    /// stands in the end's copper (as the search and the lay measure a via: `thr`) is through it
+    /// already: the two jobs settle that as any two that clash do, and the end is laid again or the
+    /// via is.
+    fn end_stands(&self, p: u16, (l, ex, ey): (usize, usize, usize), net: u16, x: usize, y: usize, r: f64) -> bool {
+        let f = &self.f;
+        let (at, via) = ((f.wx(ex), f.wy(ey)), (f.wx(x), f.wy(y)));
+        let reach = Self::thr(self.cfg.pitch, r, self.net_clr(net), false) as f64 * TICK + 1e-6;
+        let more = self.more_clr(p);
+        let (mut on, mut hit) = (false, false);
+        f.each_near(l, at, at, |o| {
+            if o.net == p && crate::geom::seg_dist2(at.0, at.1, o.ax, o.ay, o.bx, o.by).sqrt() <= o.r - more + 1e-6 {
+                on = true;
+                hit |= crate::geom::seg_dist2(via.0, via.1, o.ax, o.ay, o.bx, o.by).sqrt() - o.r < reach;
+            }
+        });
+        on && !hit
+    }
+
     /// Would the hole of a via of `net`, `r` in radius, at node (x, y) take the fill an end of this
-    /// pour's net's tracks stands in (`ends`: such an end is in no fill then, whatever the fill round
-    /// the hole does, and `pour_stale` reads its track as cut off), or leave fill of this pour on two
+    /// pour's net's tracks stands in (`ends`, those that stand with the via, `end_stands`: such an end
+    /// is in no fill then, whatever the fill round the hole does, and `pour_stale` reads its track as
+    /// cut off), or leave fill of this pour on two
     /// sides of it, as far as the fill near the hole shows: the fill as `filled` has it, in a window
     /// four times the hole's reach each way? The layer where it would, and whether it is an end the
     /// hole takes. A side counts where it goes on past the window, or holds something the pour joins
-    /// (a pad of the net the pour runs into or that stands over it, an end of the net's tracks): a
-    /// pocket of fill with nothing in it loses nothing. Where every node just outside the hole is fill,
+    /// (a pad of the net the pour runs into or that stands over it, an end of the net's tracks that
+    /// stands): a pocket of fill with nothing in it loses nothing. Where every node just outside the hole is fill,
     /// the fill goes round and there is no side to ask about.
     /// (Where a hole leaves fill in two with something on both sides, this never says no: it says yes
     /// too often, where two sides are one further off than the window shows, and the window's size
@@ -677,7 +704,7 @@ impl Router {
         for &l in &base.layers {
             let need = r + base.clr[l].max(self.net_clr(net)) + base.half[l] + EPS;
             let fill = |xx: usize, yy: usize| get(&base.open, l * per + yy * w + xx) && !get(&base.gap, l * per + yy * w + xx);
-            if ends.iter().any(|&(el, ex, ey)| el == l && hypot(f.wx(ex) - cx, f.wy(ey) - cy) < need && fill(ex, ey)) {
+            if ends.iter().any(|&(el, ex, ey)| el == l && hypot(f.wx(ex) - cx, f.wy(ey) - cy) < need && fill(ex, ey) && self.end_stands(p, (el, ex, ey), net, x, y, r)) {
                 return Some((l, true));
             }
             // the hole takes fill, and the nodes just outside it are not all fill (routed copper of another
@@ -769,7 +796,7 @@ impl Router {
                 }
             }
             for &(el, ex, ey) in ends {
-                if el == l && (x0..=x1).contains(&ex) && (y0..=y1).contains(&ey) {
+                if el == l && (x0..=x1).contains(&ex) && (y0..=y1).contains(&ey) && self.end_stands(p, (el, ex, ey), net, x, y, r) {
                     thing[(ey - y0) * ww + (ex - x0)] = true;
                 }
             }
@@ -805,8 +832,8 @@ impl Router {
     /// With a via of `net` standing at node (x, y), does this pour join all it joins now? What it joins:
     /// the pads of its net it runs into, the pads of its net that stand over a piece of it (each goes
     /// down into the piece under its middle), and the ends of its net's tracks in it (`ends`, as
-    /// `pour_end_nodes` gives them). As `pour_stale` reads a net once the via stands: what says yes here
-    /// leaves no net of the pour's stale by this via.
+    /// `pour_end_nodes` gives them, those that stand with the via: `end_stands`). As `pour_stale` reads
+    /// a net once the via stands: what says yes here leaves no net of the pour's stale by this via.
     fn hole_keeps(&self, base: &PourBase, p: u16, net: u16, x: usize, y: usize, r: f64, ends: &[(usize, usize, usize)]) -> bool {
         let f = &self.f;
         let (w, per) = (f.w, f.w * f.h);
@@ -835,6 +862,9 @@ impl Router {
             }
         }
         for &(l, ex, ey) in ends {
+            if !self.end_stands(p, (l, ex, ey), net, x, y, r) {
+                continue;
+            }
             let cell = l * per + ey * w + ex;
             let (c0, c1) = (now.comp[cell] as usize, then.comp[cell] as usize);
             // (an end the hole takes stands in no fill: its track is cut off, as `pour_stale` has it)
@@ -1217,7 +1247,8 @@ mod tests {
     /// takes the fill from under the end (the hole is the via, the clearance and half the pour's least
     /// width; the track is narrower than that width), though the fill goes round the hole. That is
     /// asked about and not passed, as `pour_stale` reads the net once the via stands; a site a step
-    /// further off is not asked about at all.
+    /// further off is not asked about at all. Nor is a via that stands in the track's own copper, nor
+    /// one beside an end that no copper of the net stands on.
     #[test]
     fn a_via_that_takes_the_fill_from_under_a_tracks_end_is_not_passed() {
         use crate::field::{DynObj, Kind, ALL_LAYERS};
@@ -1254,6 +1285,12 @@ mod tests {
         let (sx, sy, d) = nearest(rr + clr + half_track + 1e-6);
         assert!(d < need, "a via the clearance off the end ({} mm) has the end in its hole ({} mm)", d, need);
         let (fx, fy, _) = nearest(need + 1e-3);
+        // a site in the track's own copper, two steps on from its end; and a node in open fill with no
+        // copper on it, with a site as near it as the first is to the end
+        let (ix, iy) = (ex + 2, ey);
+        assert!(off(2, 0) < rr + clr + half_track - r.f.pitch / 2.0, "a via two steps on from the end stands in the track");
+        let (bx, by) = (ex + 90, ey + 25);
+        let (vx, vy) = (bx + sx - ex, by + sy - ey);
         {
             let base = &r.pours[&vcc];
             assert_eq!(r.hole_parts(base, vcc, sig, sx, sy, rr, &ends), Some((0, true)), "the hole takes the fill from under the end");
@@ -1265,6 +1302,25 @@ mod tests {
         assert!(!r.mark_cuts(&ask, &[(0, fy as u16, fx as u16), (1, fy as u16, fx as u16)]), "the further site is passed");
         assert!(r.mark_cuts(&ask, &[(0, sy as u16, sx as u16), (1, sy as u16, sx as u16)]), "the nearer is not");
         assert!(r.cut_sites.contains(&((sy * r.f.w + sx) as u32)) && !r.cut_sites.contains(&((fy * r.f.w + fx) as u32)));
+        // a via in the track's own copper is the two nets' to settle, as any two that clash: the end
+        // does not stand with it, and the pour is not asked
+        assert!(r.end_stands(vcc, (0, ex, ey), sig, sx, sy, rr) && !r.end_stands(vcc, (0, ex, ey), sig, ix, iy, rr));
+        assert_eq!(r.hole_parts(&r.pours[&vcc], vcc, sig, ix, iy, rr, &ends), None, "a via in the track's own copper is not asked about its end");
+        assert!(!r.mark_cuts(&ask, &[(0, iy as u16, ix as u16), (1, iy as u16, ix as u16)]), "and its way is passed");
+        // an end the job has kept where no copper of the net stands is none: a via as near it as the
+        // clearance let one stand to the track's end is not asked about it
+        let cell = r.f.idx(0, by, bx);
+        let group = {
+            let pm = r.pour(vcc).unwrap();
+            assert!(pm.comp[cell] != 0, "the bare node is in the pour's fill");
+            pm.comp_group[pm.comp[cell] as usize]
+        };
+        r.jobs[j].pour_ends.push((cell as u32, group));
+        let ends = r.pour_end_nodes(vcc);
+        assert!(ends.contains(&(0, bx, by)) && !r.end_stands(vcc, (0, bx, by), sig, vx, vy, rr));
+        assert_eq!(r.hole_parts(&r.pours[&vcc], vcc, sig, vx, vy, rr, &ends), None, "an end no copper stands on is none");
+        assert!(!r.mark_cuts(&ask, &[(0, vy as u16, vx as u16), (1, vy as u16, vx as u16)]), "and a way with a via beside it is passed");
+        r.jobs[j].pour_ends.pop();
         // and that is how the net is read once a via stands there
         let via = |r: &crate::route::Router, x: usize, y: usize| DynObj { kind: Kind::Via, net: sig, job: crate::field::NO_JOB, locked: true, layer: ALL_LAYERS, ax: r.f.wx(x), ay: r.f.wy(y), bx: r.f.wx(x), by: r.f.wy(y), r: rr + r.more_clr(sig), alive: true };
         let far = via(&r, fx, fy);
