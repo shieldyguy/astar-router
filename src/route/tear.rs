@@ -344,15 +344,22 @@ mod tests {
 
     /// 20 x 12 mm, nets A and B, the bottom kept out: one layer to route on.
     fn scene(pads: &[String]) -> Scene {
+        scene_of(pads, r#"{"name": "A"}, {"name": "B"}"#, "")
+    }
+
+    /// `scene`, its nets as stated and `more` added to it.
+    fn scene_of(pads: &[String], nets: &str, more: &str) -> Scene {
         let text = format!(
             r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
  "outline": [{{"line": [0, 0, 20, 0]}}, {{"line": [20, 0, 20, 12]}}, {{"line": [20, 12, 0, 12]}}, {{"line": [0, 12, 0, 0]}}],
  "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
- "nets": [{{"name": "A"}}, {{"name": "B"}}],
+ "nets": [{}],
  "pads": [{}],
  "keepouts": [{{"layers": ["B.Cu"], "poly": [[0, 0], [20, 0], [20, 12], [0, 12]], "forbid": ["tracks", "vias"]}}],
- "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
-            pads.join(", ")
+ "copper": {{"tracks": [], "vias": [], "zones": []}}{}}}"#,
+            nets,
+            pads.join(", "),
+            more
         );
         Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap()
     }
@@ -382,7 +389,11 @@ mod tests {
     /// A's track stands from one edge of the board to the other, its pads against the edges, and B's
     /// two pads are on either side of it: B has no way but through it.
     fn crossed(tear: bool) -> Routed {
-        let mut sc = scene(&[pad("A1", "A", 0.7, 6.0), pad("A2", "A", 19.3, 6.0), pad("B1", "B", 10.0, 3.0), pad("B2", "B", 10.0, 9.0)]);
+        crossed_in(tear, scene(&[pad("A1", "A", 0.7, 6.0), pad("A2", "A", 19.3, 6.0), pad("B1", "B", 10.0, 3.0), pad("B2", "B", 10.0, 9.0)]))
+    }
+
+    /// `crossed`, on a scene that states those four pads.
+    fn crossed_in(tear: bool, mut sc: Scene) -> Routed {
         assert_eq!((sc.nets[1].name.as_str(), sc.nets[2].name.as_str()), ("A", "B"));
         sc.warm.push((1, None, vec![track(1, (0.7, 6.0), (19.3, 6.0))], vec![]));
         sc.tear = tear;
@@ -391,17 +402,13 @@ mod tests {
         r
     }
 
-    #[test]
-    fn a_net_laid_through_standing_copper_lifts_only_the_stretch_it_crosses() {
-        let r = crossed(true);
+    /// What stands of A's track after the cut: each piece from its left end to its right, along y = 6.
+    fn stands(r: &Routed) -> Vec<(f64, f64)> {
         let torn = r.router.torn();
         assert_eq!(torn.len(), 1);
         let (net, rest) = (torn[0].0, torn[0].1);
         assert!(net == 1 && rest.cut);
-        // what stands is the board's own, to the digit, but for the two ends at the cut: all of the
-        // track that is further from B's than their clearance
-        let ends: Vec<(f64, f64)> = rest
-            .tracks
+        rest.tracks
             .iter()
             .map(|t| match t.path[0] {
                 PathPiece::Line(v) => {
@@ -410,7 +417,15 @@ mod tests {
                 }
                 PathPiece::Arc(v) => panic!("{:?}", v),
             })
-            .collect();
+            .collect()
+    }
+
+    #[test]
+    fn a_net_laid_through_standing_copper_lifts_only_the_stretch_it_crosses() {
+        let r = crossed(true);
+        // what stands is the board's own, to the digit, but for the two ends at the cut: all of the
+        // track that is further from B's than their clearance
+        let ends = stands(&r);
         assert!(ends.iter().any(|e| e.0 == 0.7 && e.1 > 9.0 && e.1 < 9.8), "{:?}", ends);
         assert!(ends.iter().any(|e| e.1 == 19.3 && e.0 < 11.0 && e.0 > 10.2), "{:?}", ends);
         assert!(ends.iter().map(|e| e.1 - e.0).sum::<f64>() > 17.5, "{:?}", ends);
@@ -419,6 +434,25 @@ mod tests {
         assert!(!a.is_empty() && a.iter().all(|s| s[0] > 8.0 && s[2] > 8.0 && s[0] < 12.0 && s[2] < 12.0), "{:?}", a);
         assert!(mm(&a) < 12.0, "{} mm: {:?}", mm(&a), a);
         assert!((mm(&laid(&r, "B")) - 6.0).abs() < 0.2, "{:?}", laid(&r, "B"));
+    }
+
+    /// The cut is as wide as the two nets keep from each other. B's track crosses A's square. At the
+    /// board's 0.2 mm what stands of A's track ends 0.4 mm from B's middle line on either side (the
+    /// clearance and the two half widths). With A in one class, B in another and a rule of 0.5 mm
+    /// between the two classes it ends 0.7 mm from it.
+    #[test]
+    fn standing_copper_is_cut_as_far_from_a_net_as_a_rule_between_their_classes_asks() {
+        let pads = [pad("A1", "A", 0.7, 6.0), pad("A2", "A", 19.3, 6.0), pad("B1", "B", 10.0, 3.0), pad("B2", "B", 10.0, 9.0)];
+        let (nets, classes) = (r#"{"name": "A", "class": "QUIET"}, {"name": "B", "class": "LOUD"}"#, r#", "classes": [{"name": "QUIET"}, {"name": "LOUD"}]"#);
+        for (rule, off) in [("", 0.4), (r#", "class_pairs": [{"a": "QUIET", "b": "LOUD", "clearance": 0.5}]"#, 0.7)] {
+            let r = crossed_in(true, scene_of(&pads, nets, &format!("{}{}", classes, rule)));
+            let b = laid(&r, "B");
+            let at: Vec<f64> = b.iter().filter(|s| s[0] == s[2] && (s[1] - 6.0) * (s[3] - 6.0) < 0.0).map(|s| s[0]).collect();
+            assert!(at.len() == 1 && b.iter().all(|s| (s[0] - at[0]).abs() < 1.0), "B crosses once, square: {:?}", b);
+            let ends = stands(&r);
+            assert!(ends.iter().any(|e| e.0 == 0.7 && (e.1 - (at[0] - off)).abs() < 1e-6), "{} off {}: {:?}", off, at[0], ends);
+            assert!(ends.iter().any(|e| e.1 == 19.3 && (e.0 - (at[0] + off)).abs() < 1e-6), "{} off {}: {:?}", off, at[0], ends);
+        }
     }
 
     #[test]

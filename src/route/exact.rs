@@ -186,7 +186,63 @@ impl Tight<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::stamped;
+    use super::{stamped, StaticIndex, StaticObj, Tight};
+    use crate::field::{DynObj, Field, Kind};
+    use crate::geom::Shape;
+    use crate::route::pairs::tests::{reach_of, scene, NETS, THREE};
+    use crate::route::pairs::PairTab;
+    use std::sync::Arc;
+
+    /// QUIET is net 1, LOUD net 2, net 3 of neither: 0.5 mm between QUIET and LOUD, on a board that
+    /// keeps 0.2 mm.
+    fn table() -> PairTab {
+        let sc = scene("", THREE, r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.5}"#, NETS);
+        PairTab::new(&sc, &[], &reach_of(&sc), 0.1).expect("a table")
+    }
+
+    #[test]
+    fn a_piece_keeps_the_rule_between_two_classes_from_fixed_copper_and_from_copper_only() {
+        let (q, l, d) = (1u16, 2u16, 3u16);
+        let pad = || StaticObj::fixed(Kind::Pad, Shape::Poly { pts: vec![(4.5, 4.5), (5.5, 4.5), (5.5, 5.5), (4.5, 5.5)], r: 0.0 }, 1, q, 0.0);
+        let mut ix = StaticIndex::new(0.0, 0.0, 20.0, 20.0, 0.8, Some(Arc::new(table())));
+        ix.add(pad());
+        ix.add(StaticObj::fixed(Kind::Hole, Shape::Circle { x: 15.0, y: 5.0, r: 0.5 }, 1, q, 0.0));
+        // a piece 0.2 mm wide over the pad (at x 5) or the hole (at x 15), its edge `gap` above it
+        let clear = |ix: &StaticIndex, gap: f64, x: f64, net: u16| ix.track_clear((x - 1.0, 5.6 + gap), (x + 1.0, 5.6 + gap), 0.1, 0.2, 1, net);
+        assert!(clear(&ix, 0.3, 5.0, d) && !clear(&ix, 0.19, 5.0, d), "a net of neither class keeps the board's clearance");
+        assert!(!clear(&ix, 0.3, 5.0, l) && !clear(&ix, 0.49, 5.0, l) && clear(&ix, 0.5, 5.0, l), "LOUD keeps the rule from QUIET's pad");
+        assert!(clear(&ix, 0.3, 15.0, l) && !clear(&ix, 0.19, 15.0, l), "a hole is no copper: the rule asks nothing of it");
+        assert!(ix.track_clear((4.0, 5.9), (6.0, 5.9), 0.1, 0.2, 2, l), "on the other layer the pad is not there");
+        // with no rule the same piece is clear at the board's clearance
+        let mut plain = StaticIndex::new(0.0, 0.0, 20.0, 20.0, 0.8, None);
+        plain.add(pad());
+        assert!(clear(&plain, 0.3, 5.0, l));
+    }
+
+    #[test]
+    fn a_piece_keeps_the_rule_between_two_classes_from_routed_copper() {
+        let t = table();
+        let (q, l, d) = (1u16, 2u16, 3u16);
+        let ix = StaticIndex::new(0.0, 0.0, 6.0, 6.0, 0.8, None);
+        let mut f = Field::new(0.0, 0.0, 6.0, 6.0, 0.1, 2, 0.5, (0.0, 0.0));
+        f.set_pairs(t.layer_of.clone(), t.reach.clone(), vec![0.0; 5]);
+        // a routed track of QUIET along y = 1, 0.2 mm wide
+        f.add_obj(DynObj { kind: Kind::Track, net: q, job: 7, locked: false, layer: 0, ax: 1.0, ay: 1.0, bx: 4.0, by: 1.0, r: 0.1, alive: true });
+        let (clr, more) = (vec![0.2; 5], vec![0.0; 5]);
+        let tight = Tight { statics: &ix, clr: &clr, more: &more, pairs: Some(&t) };
+        // a piece 0.2 mm wide beside it, `gap` between the two edges
+        let clear = |tight: &Tight, gap: f64, net: u16| tight.routed(&f, (1.0, 1.2 + gap), (4.0, 1.2 + gap), 0.1, net, 0);
+        assert!(clear(&tight, 0.3, d) && !clear(&tight, 0.19, d), "a net of neither class keeps the board's clearance");
+        assert!(!clear(&tight, 0.3, l) && !clear(&tight, 0.49, l) && clear(&tight, 0.5, l), "LOUD keeps the rule from QUIET's track");
+        let mut hits = Vec::new();
+        tight.routed_hits(&f, (1.0, 1.5), (4.0, 1.5), 0.1, l, 0, &mut hits);
+        assert_eq!(hits, [(7, q)]);
+        hits.clear();
+        tight.routed_hits(&f, (1.0, 1.5), (4.0, 1.5), 0.1, d, 0, &mut hits);
+        assert!(hits.is_empty());
+        let plain = Tight { statics: &ix, clr: &clr, more: &more, pairs: None };
+        assert!(clear(&plain, 0.3, l), "with no rule: the board's clearance");
+    }
 
     /// Two nodes a diagonal step apart, a corner that asks no clearance anywhere beside them: wherever
     /// the grid is sure of both nodes, the track between them is clear of the corner.

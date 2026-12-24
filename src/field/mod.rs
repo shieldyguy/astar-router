@@ -725,6 +725,11 @@ mod tests {
         assert!(near(f.pair_s(c8, 3, &[(0, 60)], sdist(&f.cells[c8], 3)), 20));
         assert_eq!(f.pair_s(c8, 2, &[(0, 60)], sdist(&f.cells[c8], 2)), FAR);
         assert_eq!(f.pair_s(c8, 3, &[], sdist(&f.cells[c8], 3)), FAR, "a net that reads no layer has the cell's");
+        // whose fixed copper leaves such a net too little: net 2's; and nobody's leaves net 2 itself any less
+        assert_eq!(f.pair_by(c8, 3, &[(0, 60)], 30), Some(2));
+        assert_eq!(f.pair_by(c8, 3, &[(0, 60)], 15), None, "20 ticks are left it there");
+        assert_eq!(f.pair_by(c8, 2, &[(0, 60)], 30), None, "the net's own copper");
+        assert_eq!(f.pair_by(c12, 3, &[(0, 60)], 30), None, "past the layer's reach");
         // a routed track of net 2, 0.2 mm wide, 0.1 mm wider in the field
         let t = f.add_obj(DynObj { kind: Kind::Track, net: 2, job: 7, locked: false, layer: 0, ax: 1.0, ay: 1.0, bx: 4.0, by: 1.0, r: 0.2, alive: true });
         let (d4, d9) = (at(&f, 2.0, 1.4), at(&f, 2.0, 1.9));

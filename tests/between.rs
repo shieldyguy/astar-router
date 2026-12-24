@@ -264,6 +264,30 @@ fn a_loud_pour_keeps_the_rule_from_quiet_pads() {
     }
 }
 
+/// A board of `board` made 30 mm by 12 mm: room for a pair laid side by side.
+fn wide(text: String) -> String {
+    let made = text.replace(r#"{"line": [0, 0, 20, 0]}, {"line": [20, 0, 20, 10]}, {"line": [20, 10, 0, 10]}, {"line": [0, 10, 0, 0]}"#, r#"{"line": [0, 0, 30, 0]}, {"line": [30, 0, 30, 12]}, {"line": [30, 12, 0, 12]}, {"line": [0, 12, 0, 0]}"#);
+    assert!(made.contains("[30, 12, 0, 12]"));
+    made
+}
+
+/// The nets DP and DM as a pair, 0.2 mm wide and 0.2 mm apart.
+const USB: &str = r#", "pairs": [{"name": "USB", "p": "DP", "n": "DM", "width": 0.2, "gap": 0.2}]"#;
+
+/// What the plan says of its pair.
+fn pair_said(plan: &J) -> String {
+    plan.get("notes").arr().iter().find(|n| n.get("kind").s() == Some("pair")).map(|n| n.get("detail").s().unwrap().to_string()).unwrap_or_default()
+}
+
+/// The long piece of each net of the pair DP and DM: where the lower runs, and how far the two are
+/// apart, middle to middle.
+fn pair_runs(plan: &J) -> (f64, f64) {
+    let long = |net: &str| pieces(plan, net, "F.Cu").into_iter().max_by(|a, b| (a.1 .0 - a.0 .0).abs().total_cmp(&(b.1 .0 - b.0 .0).abs())).unwrap();
+    let (a, b) = (long("DP"), long("DM"));
+    assert!(a.0 .1 == a.1 .1 && b.0 .1 == b.1 .1, "{:?} {:?}", a, b);
+    (b.0 .1, b.0 .1 - a.0 .1)
+}
+
 /// Scene 10. A differential pair of two QUIET nets keeps its own gap, 0.2 mm: the rule asks nothing
 /// between the two. A LOUD pad stands 0.3 mm from the pair's lower track where the pair runs with
 /// nothing near it. With no rule the pair runs there still; with the rule it goes by the pad side by
@@ -271,26 +295,15 @@ fn a_loud_pour_keeps_the_rule_from_quiet_pads() {
 #[test]
 fn a_pair_of_two_quiet_nets_keeps_its_gap_and_the_rule_from_a_loud_pad() {
     let nets = [("DP", "QUIET"), ("DM", "QUIET"), ("L", "LOUD")];
-    let wide = |text: String| text.replace(r#"{"line": [0, 0, 20, 0]}, {"line": [20, 0, 20, 10]}, {"line": [20, 10, 0, 10]}, {"line": [0, 10, 0, 0]}"#, r#"{"line": [0, 0, 30, 0]}, {"line": [30, 0, 30, 12]}, {"line": [30, 12, 0, 12]}, {"line": [0, 12, 0, 0]}"#);
-    let usb = r#", "pairs": [{"name": "USB", "p": "DP", "n": "DM", "width": 0.2, "gap": 0.2}]"#;
-    let pair_said = |plan: &J| plan.get("notes").arr().iter().find(|n| n.get("kind").s() == Some("pair")).map(|n| n.get("detail").s().unwrap().to_string()).unwrap_or_default();
-    // the long piece of each net of the pair: where the lower runs, and how far the two are apart
-    let runs = |plan: &J| {
-        let long = |net: &str| pieces(plan, net, "F.Cu").into_iter().max_by(|a, b| (a.1 .0 - a.0 .0).abs().total_cmp(&(b.1 .0 - b.0 .0).abs())).unwrap();
-        let (a, b) = (long("DP"), long("DM"));
-        assert!(a.0 .1 == a.1 .1 && b.0 .1 == b.1 .1, "{:?} {:?}", a, b);
-        (b.0 .1, b.0 .1 - a.0 .1)
-    };
     // the board with the LOUD pad's middle at y: the scene, and that pad
     let with = |y: f64, pairs: &str| -> (String, [(f64, f64); 4]) {
         let pads = [("J1.1", "DP", 4.0, 5.6, 1.0, 0.4), ("J1.2", "DM", 4.0, 6.4, 1.0, 0.4), ("U1.1", "DP", 26.0, 5.6, 1.0, 0.4), ("U1.2", "DM", 26.0, 6.4, 1.0, 0.4), ("L1", "L", 15.0, y, 1.0, 1.0), ("L2", "L", 15.0, 10.5, 1.0, 1.0)];
-        let text = wide(board("", CLASSES, pairs, &nets, &pads, usb));
-        assert!(text.contains("[30, 12, 0, 12]"));
+        let text = wide(board("", CLASSES, pairs, &nets, &pads, USB));
         let r = rect(&pads[4]);
         (text, [r[0], r[1], r[2], r[3]])
     };
     let (plan, _) = routed(&with(9.0, "").0);
-    let (at, apart) = runs(&plan);
+    let (at, apart) = pair_runs(&plan);
     assert!((apart - 0.4).abs() < 1e-6, "DM runs {:.4} below DP", apart);
     let y = at + 0.1 + 0.3 + 0.5;
     for (pairs, ruled) in [("", false), (PAIR, true)] {
@@ -298,7 +311,7 @@ fn a_pair_of_two_quiet_nets_keeps_its_gap_and_the_rule_from_a_loud_pad() {
         let (plan, rep) = routed(&text);
         assert!(rep.clean(), "{}", said(&rep));
         assert!(pair_said(&plan).starts_with("laid as a pair on F.Cu"), "{}", pair_said(&plan));
-        assert!((runs(&plan).1 - 0.4).abs() < 1e-6, "DM runs {:.4} below DP", runs(&plan).1);
+        assert!((pair_runs(&plan).1 - 0.4).abs() < 1e-6, "DM runs {:.4} below DP", pair_runs(&plan).1);
         let shape = Shape::Poly { pts: pad.to_vec(), r: 0.0 };
         let air = pieces(&plan, "DM", "F.Cu").iter().map(|&(a, b, half)| shape.dist_seg(a, b) - half).fold(f64::MAX, f64::min);
         assert!(if ruled { air >= 0.5 - TOL } else { (air - 0.3).abs() < TOL }, "{}: DM passes the LOUD pad at {:.4}", if ruled { "with the rule" } else { "with no rule" }, air);
@@ -326,4 +339,190 @@ fn a_later_rule_for_a_layer_that_asks_more_than_the_pair_is_kept() {
     assert!(rep.clean(), "{}", said(&rep));
     assert!(vias(&plan, "A").is_empty() != vias(&plan, "B").is_empty(), "one of the two goes round: {:?} {:?}", vias(&plan, "A"), vias(&plan, "B"));
     assert!(air_between(&plan, "A", "B", "B.Cu") >= 0.6 - TOL, "{:.4}", air_between(&plan, "A", "B", "B.Cu"));
+}
+
+/// Where a net's tracks on the front cross the line x = `x`: each crossing's y.
+fn crossings(plan: &J, net: &str, x: f64) -> Vec<f64> {
+    pieces(plan, net, "F.Cu")
+        .iter()
+        .filter(|&&(a, b, _)| (a.0 - x) * (b.0 - x) <= 0.0 && a.0 != b.0)
+        .map(|&(a, b, _)| a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0))
+        .collect()
+}
+
+/// Scene 11. A wall with two gaps, on a board whose back takes no track across it. The first gap,
+/// 0.9 mm, is on the short way of both nets and has room for the two at the board's 0.2 mm, not at the
+/// rule's 0.5 mm. The second is between two pads of LOUD nets 1.0 mm apart: the LOUD net fits there
+/// and the QUIET net, which keeps 0.5 mm from each pad, does not. Laid first, the LOUD net takes the
+/// first gap, and the QUIET net then has no way that is clear of it: it is laid through the gap all
+/// the same, the two are found too near each other by the rule, and the LOUD net goes round by its
+/// own gap. Whichever is laid first, the QUIET net ends in the first gap, the LOUD net in the second,
+/// and the check finds nothing.
+#[test]
+fn a_net_with_no_way_but_the_one_gap_gets_it_and_the_other_goes_round() {
+    let wall = r#", "keepouts": [{"layers": ["F.Cu"], "poly": [[9.5, 0], [10.5, 0], [10.5, 4.55], [9.5, 4.55]], "forbid": ["tracks"]},
+        {"layers": ["F.Cu"], "poly": [[9.5, 5.45], [10.5, 5.45], [10.5, 7.0], [9.5, 7.0]], "forbid": ["tracks"]},
+        {"layers": ["F.Cu"], "poly": [[9.5, 9.1], [10.5, 9.1], [10.5, 10], [9.5, 10]], "forbid": ["tracks"]},
+        {"layers": ["B.Cu"], "poly": [[9.5, 0], [10.5, 0], [10.5, 10], [9.5, 10]], "forbid": ["tracks"]}]"#;
+    let pads = [
+        ("L1", "L", 2.0, 6.0, 1.0, 0.3),
+        ("L2", "L", 18.0, 6.0, 1.0, 0.3),
+        ("Q1", "Q", 2.0, 4.0, 1.0, 0.3),
+        ("Q2", "Q", 18.0, 4.0, 1.0, 0.3),
+        ("X1", "XA", 10.0, 7.25, 1.0, 0.5),
+        ("X2", "XB", 10.0, 8.8, 1.0, 0.6),
+    ];
+    let first = |y: &f64| *y > 4.55 && *y < 5.45;
+    let second = |y: &f64| *y > 7.5 && *y < 8.5;
+    for nets in [[("L", "LOUD"), ("Q", "QUIET"), ("XA", "LOUD"), ("XB", "LOUD")], [("Q", "QUIET"), ("L", "LOUD"), ("XA", "LOUD"), ("XB", "LOUD")]] {
+        // with no rule both take the first gap
+        let (plan, rep) = routed(&board("", CLASSES, "", &nets, &pads, wall));
+        assert!(rep.clean(), "{}", said(&rep));
+        let (l, q) = (crossings(&plan, "L", 10.0), crossings(&plan, "Q", 10.0));
+        assert!(l.len() == 1 && q.len() == 1 && first(&l[0]) && first(&q[0]), "{} first: L {:?}, Q {:?}", nets[0].0, l, q);
+        let (plan, rep) = routed(&board("", CLASSES, PAIR, &nets, &pads, wall));
+        assert!(rep.clean(), "{} first: {}", nets[0].0, said(&rep));
+        let (l, q) = (crossings(&plan, "L", 10.0), crossings(&plan, "Q", 10.0));
+        assert!(l.len() == 1 && q.len() == 1 && second(&l[0]) && first(&q[0]), "{} first: L {:?}, Q {:?}", nets[0].0, l, q);
+        assert!(air_between(&plan, "L", "Q", "F.Cu") >= 0.5 - TOL, "{:.4}", air_between(&plan, "L", "Q", "F.Cu"));
+        assert!(vias(&plan, "L").is_empty() && vias(&plan, "Q").is_empty());
+    }
+}
+
+/// A board closed to vias everywhere but in one place, 0.7 mm square about (10, 5).
+const ONE_VIA: &str = r#", "keepouts": [
+        {"layers": ["F.Cu", "B.Cu"], "poly": [[0, 0], [9.65, 0], [9.65, 10], [0, 10]], "forbid": ["vias"]},
+        {"layers": ["F.Cu", "B.Cu"], "poly": [[10.35, 0], [20, 0], [20, 10], [10.35, 10]], "forbid": ["vias"]},
+        {"layers": ["F.Cu", "B.Cu"], "poly": [[9.65, 0], [10.35, 0], [10.35, 4.65], [9.65, 4.65]], "forbid": ["vias"]},
+        {"layers": ["F.Cu", "B.Cu"], "poly": [[9.65, 5.35], [10.35, 5.35], [10.35, 10], [9.65, 10]], "forbid": ["vias"]}]"#;
+
+/// Scene 12. A QUIET net from a pad on the front to a pad on the back, on a board with one place where
+/// a via may stand (everywhere else is closed to vias), and a LOUD net whose straight way on the front
+/// passes 0.4 mm from the copper of a via in that place: room at the board's 0.2 mm and not at the
+/// rule's 0.5 mm. With no rule the LOUD net runs straight past the via. With the rule, whichever of the
+/// two is laid first (the shorter is: the LOUD net between pads 5 mm apart, then between pads 16 mm
+/// apart), the via stands in its place and the LOUD net's track keeps 0.5 mm from it: laid first, the
+/// track is found too near the via by the rule, and is laid again round it.
+#[test]
+fn a_via_with_one_place_to_stand_gets_it_and_a_track_laid_before_it_moves_off() {
+    let nets = [("L", "LOUD"), ("Q", "QUIET")];
+    // the least air between the LOUD net's tracks on the front and the QUIET net's vias (0.6 mm across)
+    let via_air = |plan: &J| -> f64 {
+        let l = pieces(plan, "L", "F.Cu");
+        vias(plan, "Q").iter().flat_map(|v| l.iter().map(|&(a, b, half)| seg_seg_dist2(a, b, (v[0], v[1]), (v[0], v[1])).sqrt() - half - 0.3).collect::<Vec<_>>()).fold(f64::MAX, f64::min)
+    };
+    for (x1, x2) in [(7.5, 12.5), (2.0, 18.0)] {
+        let pads = [("L1", "L", x1, 5.8, 1.0, 0.3), ("L2", "L", x2, 5.8, 1.0, 0.3), ("Q1", "Q", 10.0, 2.0, 0.6, 0.6), ("Q2", "Q", 10.0, 8.0, 0.6, 0.6)];
+        let (plan, rep) = routed(&board_on("", CLASSES, "", &nets, &pads, &["Q2"], ONE_VIA));
+        assert!(rep.clean(), "{}", said(&rep));
+        assert_eq!(vias(&plan, "Q"), [vec![10.0, 5.0]]);
+        assert!((via_air(&plan) - 0.4).abs() < TOL, "L from {}: {:.4}", x1, via_air(&plan));
+        let (plan, rep) = routed(&board_on("", CLASSES, PAIR, &nets, &pads, &["Q2"], ONE_VIA));
+        assert!(rep.clean(), "L from {}: {}", x1, said(&rep));
+        assert_eq!(vias(&plan, "Q"), [vec![10.0, 5.0]]);
+        assert!(via_air(&plan) >= 0.5 - TOL, "L from {}: {:.4}", x1, via_air(&plan));
+    }
+}
+
+/// Scene 13. A board that has a smaller via (0.35 mm) beside its own (0.6 mm), and one place where a
+/// via may stand. A QUIET net, laid first (the shorter), whose straight way on the front passes 0.5 mm
+/// from the middle of that place: room beside it for the small via at the board's 0.2 mm, none for the
+/// full one. A LOUD net from a pad on the front to a pad on the back. With no rule the LOUD net lays
+/// the small via and the QUIET track stays straight. With the rule the small via is not the LOUD
+/// net's to lay (the places it may stand are found with the board's clearance alone): its via is the
+/// full one, and the QUIET track goes round it, 0.5 mm off or more.
+#[test]
+fn a_net_that_a_rule_asks_more_of_lays_its_own_via_not_the_small_one() {
+    let small = r#", "floors": {"via": 0.35, "drill": 0.15}"#;
+    let nets = [("Q", "QUIET"), ("L", "LOUD")];
+    let pads = [("Q1", "Q", 7.5, 5.5, 1.0, 0.3), ("Q2", "Q", 12.5, 5.5, 1.0, 0.3), ("L1", "L", 10.0, 2.0, 0.6, 0.6), ("L2", "L", 10.0, 8.0, 0.6, 0.6)];
+    // the LOUD net's vias, each with its size, and the least air between them and the QUIET net's tracks
+    let via_of = |plan: &J| -> Vec<(Vec<f64>, f64)> {
+        plan.get("nets").arr().iter().find(|n| n.get("name").s() == Some("L")).map_or(Vec::new(), |n| n.get("vias").arr().iter().map(|v| (v.get("at").nums(), v.get("size").f().unwrap())).collect())
+    };
+    let via_air = |plan: &J| -> f64 {
+        let q = pieces(plan, "Q", "F.Cu");
+        via_of(plan).iter().flat_map(|(at, size)| q.iter().map(|&(a, b, half)| seg_seg_dist2(a, b, (at[0], at[1]), (at[0], at[1])).sqrt() - half - size / 2.0).collect::<Vec<_>>()).fold(f64::MAX, f64::min)
+    };
+    let (plan, rep) = routed(&board_on(small, CLASSES, "", &nets, &pads, &["L2"], ONE_VIA));
+    assert!(rep.clean(), "{}", said(&rep));
+    let v = via_of(&plan);
+    assert!(v.len() == 1 && v[0].1 == 0.35 && (v[0].0[0] - 10.0).abs() < 0.11 && (v[0].0[1] - 5.0).abs() < 0.11, "{:?}", v);
+    assert_eq!(crossings(&plan, "Q", 10.0), [5.5]);
+    let (plan, rep) = routed(&board_on(small, CLASSES, PAIR, &nets, &pads, &["L2"], ONE_VIA));
+    assert!(rep.clean(), "{}", said(&rep));
+    assert_eq!(via_of(&plan), [(vec![10.0, 5.0], 0.6)]);
+    assert!(via_air(&plan) >= 0.5 - TOL, "{:.4}", via_air(&plan));
+}
+
+/// A plan but for the times the run took, which no two runs share.
+fn untimed(plan: &str) -> String {
+    let kept: Vec<&str> = plan.lines().filter(|l| !l.contains("\"timing_s\"") && !l.trim_start().starts_with("\"passes\"")).collect();
+    assert_eq!(kept.len() + 2, plan.lines().count(), "the plan's times are two lines");
+    kept.join("\n")
+}
+
+/// A rule that asks no more than the nets keep already changes nothing. Scene 4's board, where with no
+/// rule both nets go through the gap. With 0.2 mm between the two classes, the board's own clearance,
+/// the plan is the plan with no rule to the byte, but for the times. With 0.1 mm, less than the nets keep of every net,
+/// the copper is the same again and the plan says, once, that the route keeps the larger. A rule that
+/// asks more is not spoken of so.
+#[test]
+fn a_rule_that_asks_no_more_than_the_nets_keep_changes_nothing_and_one_that_asks_less_is_said() {
+    let wall = r#", "keepouts": [{"layers": ["F.Cu"], "poly": [[9.5, 0], [10.5, 0], [10.5, 4.55], [9.5, 4.55]], "forbid": ["tracks"]}, {"layers": ["F.Cu"], "poly": [[9.5, 5.45], [10.5, 5.45], [10.5, 10], [9.5, 10]], "forbid": ["tracks"]}]"#;
+    let pads = [("A1", "A", 2.0, 4.4, 1.0, 0.3), ("A2", "A", 18.0, 4.4, 1.0, 0.3), ("B1", "B", 2.0, 5.6, 1.0, 0.3), ("B2", "B", 18.0, 5.6, 1.0, 0.3)];
+    let nets = [("A", "QUIET"), ("B", "LOUD")];
+    let rule_said = |plan: &str| -> Vec<String> {
+        astar::json::parse(plan).unwrap().get("notes").arr().iter().filter(|n| n.get("kind").s() == Some("rule")).map(|n| n.get("detail").s().unwrap().to_string()).collect()
+    };
+    let none = plan_of(&board("", CLASSES, "", &nets, &pads, wall));
+    assert!(rule_said(&none).is_empty());
+    let same = plan_of(&board("", CLASSES, r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.2}"#, &nets, &pads, wall));
+    assert!(untimed(&same) == untimed(&none), "0.2 mm between the classes on a board of 0.2 mm: the plan is not the plan with no rule");
+    let less = plan_of(&board("", CLASSES, r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.1}"#, &nets, &pads, wall));
+    let (a, b) = (astar::json::parse(&none).unwrap(), astar::json::parse(&less).unwrap());
+    for net in ["A", "B"] {
+        assert!(!pieces(&a, net, "F.Cu").is_empty() && pieces(&a, net, "F.Cu") == pieces(&b, net, "F.Cu"), "{}", net);
+        assert!(vias(&a, net).is_empty() && vias(&b, net).is_empty(), "{}", net);
+    }
+    let said = rule_said(&less);
+    assert!(said.len() == 1 && said[0].contains("between QUIET and LOUD: 0.1 mm asked, 0.2 mm kept"), "{:?}", said);
+    assert!(rule_said(&plan_of(&board("", CLASSES, PAIR, &nets, &pads, wall))).is_empty());
+}
+
+/// Scene 14. A pair laid side by side whose own two nets a rule holds apart: one net QUIET and the
+/// other LOUD, or both of a class HV with 0.5 mm asked between HV and itself. The pair states a gap of
+/// 0.2 mm; its pads have 0.5 mm of air between them. With no rule it runs 0.2 mm apart. With the rule
+/// it is laid as a pair still, 0.5 mm apart, and its two tracks have 0.5 mm of air between them from
+/// end to end, the turns from the pads onto the pair's line included: the check finds nothing.
+#[test]
+fn the_two_halves_of_a_pair_keep_the_rule_between_their_own_classes() {
+    let hv = r#"{"name": "HV"}"#;
+    let pads = [("J1.1", "DP", 4.0, 5.5, 1.0, 0.4), ("J1.2", "DM", 4.0, 6.4, 1.0, 0.4), ("U1.1", "DP", 26.0, 5.5, 1.0, 0.4), ("U1.2", "DM", 26.0, 6.4, 1.0, 0.4)];
+    for (classes, pairs, p, n, gap) in [(hv, "", "HV", "HV", 0.2), (CLASSES, PAIR, "QUIET", "LOUD", 0.5), (hv, r#"{"a": "HV", "b": "HV", "clearance": 0.5}"#, "HV", "HV", 0.5)] {
+        let (plan, rep) = routed(&wide(board("", classes, pairs, &[("DP", p), ("DM", n)], &pads, USB)));
+        assert!(rep.clean(), "{} and {}: {}", p, n, said(&rep));
+        assert!(pair_said(&plan).starts_with("laid as a pair on F.Cu"), "{} and {}: {}", p, n, pair_said(&plan));
+        assert!((pair_runs(&plan).1 - 0.2 - gap).abs() < 1e-6, "{} and {}: DM runs {:.4} below DP", p, n, pair_runs(&plan).1);
+        let air = air_between(&plan, "DP", "DM", "F.Cu");
+        assert!(air >= gap - TOL && air < gap + 1e-6, "{} and {}: {:.4} of air between the two", p, n, air);
+    }
+}
+
+/// Scene 15. A rule of a class with itself, on scene 4's board: two nets of a class HV at the one gap
+/// in the wall, 0.9 mm, and 0.5 mm asked between HV and HV. With no rule both go through the gap. With
+/// the rule one goes through and the other round by the back, the two keep 0.5 mm on the front, and
+/// the check finds nothing.
+#[test]
+fn a_rule_of_a_class_with_itself_is_kept_between_two_nets_of_it() {
+    let wall = r#", "keepouts": [{"layers": ["F.Cu"], "poly": [[9.5, 0], [10.5, 0], [10.5, 4.55], [9.5, 4.55]], "forbid": ["tracks"]}, {"layers": ["F.Cu"], "poly": [[9.5, 5.45], [10.5, 5.45], [10.5, 10], [9.5, 10]], "forbid": ["tracks"]}]"#;
+    let pads = [("A1", "A", 2.0, 4.4, 1.0, 0.3), ("A2", "A", 18.0, 4.4, 1.0, 0.3), ("B1", "B", 2.0, 5.6, 1.0, 0.3), ("B2", "B", 18.0, 5.6, 1.0, 0.3)];
+    let (nets, hv) = ([("A", "HV"), ("B", "HV")], r#"{"name": "HV"}"#);
+    let (plan, rep) = routed(&board("", hv, "", &nets, &pads, wall));
+    assert!(rep.clean(), "{}", said(&rep));
+    assert!(vias(&plan, "A").is_empty() && vias(&plan, "B").is_empty(), "both through the gap");
+    let (plan, rep) = routed(&board("", hv, r#"{"a": "HV", "b": "HV", "clearance": 0.5}"#, &nets, &pads, wall));
+    assert!(rep.clean(), "{}", said(&rep));
+    assert!(vias(&plan, "A").is_empty() != vias(&plan, "B").is_empty(), "one of the two goes round: {:?} {:?}", vias(&plan, "A"), vias(&plan, "B"));
+    assert!(air_between(&plan, "A", "B", "F.Cu") >= 0.5 - TOL, "{:.4}", air_between(&plan, "A", "B", "F.Cu"));
 }

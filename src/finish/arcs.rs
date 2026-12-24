@@ -284,3 +284,37 @@ impl Router {
         (total, rounded)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Seg, SegIndex, CHORD, EPS};
+    use crate::route::pairs::tests::{reach_of, scene, NETS, THREE};
+    use crate::route::pairs::PairTab;
+
+    /// A piece of an arc keeps from another net's routed copper what a rule between their two classes
+    /// asks, and finds that copper as far off as the rule reaches. A LOUD track 0.2 mm wide, and a
+    /// piece 0.2 mm wide beside it: a QUIET piece is clear of it with 0.5 mm of air and what the pass
+    /// keeps over (`EPS` and `CHORD`), a piece of a net of neither class with the board's 0.2 mm; with
+    /// no table the QUIET piece keeps the board's 0.2 mm too. The same where the track lies in the next
+    /// bucket of the index from the piece, further off than the board's clearance reaches.
+    #[test]
+    fn a_piece_of_an_arc_keeps_the_rule_between_two_classes_from_routed_copper() {
+        let sc = scene("", THREE, r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.5}"#, NETS);
+        let tab = PairTab::new(&sc, &[], &reach_of(&sc), 0.1).expect("a table");
+        let (q, l, d) = (1u16, 2u16, 3u16);
+        let clr = vec![0.2; sc.nets.len()];
+        let over = EPS + CHORD;
+        // (the index's buckets are a millimetre square, their edges on whole millimetres: the track at
+        // y 5.85 and a piece less than 0.75 mm under it share one; the track at y 5.15 and a piece
+        // under it lie in two)
+        for y in [5.85, 5.15] {
+            let mut ix = SegIndex::new(0.0, 0.0, 20.0, 10.0);
+            ix.add(Seg { a: (2.0, y), b: (18.0, y), half: 0.1, net: l, lmask: 1 });
+            let clear = |air: f64, net: u16, lmask: u32, pairs: Option<&PairTab>| ix.clear((9.0, y - 0.2 - air), (11.0, y - 0.2 - air), 0.1, net, lmask, &clr, pairs);
+            assert!(!clear(0.5 + over - 0.001, q, 1, Some(&tab)) && clear(0.5 + over + 0.001, q, 1, Some(&tab)), "the track at y {}: a QUIET piece keeps the rule", y);
+            assert!(!clear(0.2 + over - 0.001, d, 1, Some(&tab)) && clear(0.2 + over + 0.001, d, 1, Some(&tab)), "the track at y {}: a net of neither class keeps the board's clearance", y);
+            assert!(!clear(0.2 + over - 0.001, q, 1, None) && clear(0.2 + over + 0.001, q, 1, None), "the track at y {}: with no rule a QUIET piece keeps the board's clearance", y);
+            assert!(clear(0.0, l, 1, Some(&tab)) && clear(0.0, q, 2, Some(&tab)), "the track at y {}: its own net's copper, and copper on another layer, are not in its way", y);
+        }
+    }
+}

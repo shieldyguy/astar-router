@@ -1344,6 +1344,110 @@ mod tests {
         assert!(r.pour_stale(j), "the via at the clearance leaves the track with its end in no fill");
     }
 
+    /// A 20 x 10 mm board of two layers with a rule of 0.5 mm between the classes QUIET and LOUD. L, of
+    /// LOUD, has a pour on the front in the shape of an H on its side: a bar along the top (y 1 to 4),
+    /// a bar along the bottom (y 6 to 9), and between them a neck 2 mm wide (x 9 to 11) whose fill is
+    /// 1.6 mm wide; a pad of L in each bar, joined solid, so nothing is laid. QA, of QUIET, has one pad
+    /// and a pour of its own that goes first, in the notch right of the neck; X, of no class, one pad
+    /// in the notch left of it.
+    fn ruled() -> crate::route::Router {
+        let pad = |r: &str, net: &str, x: f64, y: f64| format!(r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{x}, {y}], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#, x - 0.4, y - 0.4, x + 0.4, y - 0.4, x + 0.4, y + 0.4, x - 0.4, y + 0.4);
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+                "outline": [{{"line": [0, 0, 20, 0]}}, {{"line": [20, 0, 20, 10]}}, {{"line": [20, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+                "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+                "classes": [{{"name": "QUIET"}}, {{"name": "LOUD"}}], "class_pairs": [{{"a": "QUIET", "b": "LOUD", "clearance": 0.5}}],
+                "nets": [{{"name": "L", "class": "LOUD"}}, {{"name": "QA", "class": "QUIET"}}, {{"name": "X"}}],
+                "pads": [{}, {}, {}, {}],
+                "copper": {{"zones": [
+                    {{"net": "L", "layer": "F.Cu", "outline": [[1, 1], [19, 1], [19, 4], [11, 4], [11, 6], [19, 6], [19, 9], [1, 9], [1, 6], [9, 6], [9, 4], [1, 4]], "pads": "solid", "min_width": 0.25}},
+                    {{"net": "QA", "layer": "F.Cu", "outline": [[13, 4.2], [19, 4.2], [19, 5.8], [13, 5.8]], "pads": "solid", "min_width": 0.25, "priority": 1}}]}}}}"#,
+            pad("L1", "L", 5.0, 2.5),
+            pad("L2", "L", 5.0, 7.5),
+            pad("QA1", "QA", 17.0, 5.0),
+            pad("X1", "X", 3.0, 5.0)
+        );
+        let r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg::default()).unwrap().router;
+        assert!(r.jobs.iter().all(|j| j.open.is_empty() && j.tracks.is_empty() && j.vias.is_empty()), "the pour joins L's two pads: nothing is laid");
+        r
+    }
+
+    fn net_of(r: &crate::route::Router, name: &str) -> u16 {
+        (0..r.sc.nets.len()).find(|&n| r.sc.nets[n].name == name).unwrap() as u16
+    }
+
+    /// A pour's fill stands off the copper of a net that a rule between classes holds its own net off
+    /// by that rule: off another net's pour that goes first, and off routed copper.
+    #[test]
+    fn a_pours_fill_keeps_the_rule_between_classes_from_another_pour_and_from_routed_copper() {
+        use crate::field::{DynObj, Kind, NO_JOB};
+        let mut r = ruled();
+        let (l, qa, x) = (net_of(&r, "L"), net_of(&r, "QA"), net_of(&r, "X"));
+        let fill = |r: &crate::route::Router, px: f64, py: f64| {
+            let (nx, ny) = r.f.node_near(px, py);
+            r.pour(l).unwrap().comp[r.f.idx(0, ny, nx)] != 0
+        };
+        // the top bar's own line is at y 4, QUIET's pour's line at y 4.2. Where no other pour is near
+        // the fill comes to 0.2 mm from its own line; it stays the rule and half its least width from
+        // QUIET's line (0.655 mm as the fill is made)
+        assert!(fill(&r, 7.0, 3.8) && !fill(&r, 7.0, 3.9));
+        assert!(fill(&r, 15.0, 3.5) && !fill(&r, 15.0, 3.6) && !fill(&r, 15.0, 3.8));
+        // a track along y = 7, 0.2 mm wide, in the bottom bar: QUIET's, then one of no class
+        let track = |net: u16| DynObj { kind: Kind::Track, net, job: NO_JOB, locked: false, layer: 0, ax: 12.0, ay: 7.0, bx: 16.0, by: 7.0, r: 0.1, alive: true };
+        let id = r.f.add_obj(track(qa));
+        assert!(!fill(&r, 14.0, 7.7) && fill(&r, 14.0, 7.8), "the rule from QUIET's track: no fill within 0.755 mm of its middle");
+        r.f.remove_objs(&[id]);
+        r.f.add_obj(track(x));
+        assert!(!fill(&r, 14.0, 7.4) && fill(&r, 14.0, 7.5), "the pour's clearance from another's: 0.455 mm");
+    }
+
+    /// The hole a via makes in a pour is as wide as the rule between the two nets' classes, and the
+    /// fill beside the hole is read as the rule leaves it beside each net's routed copper.
+    #[test]
+    fn a_hole_in_a_pour_and_the_fill_beside_it_are_as_the_rule_between_classes_leaves_them() {
+        use crate::field::{DynObj, Kind, NO_JOB};
+        let mut r = ruled();
+        let (l, qa, x) = (net_of(&r, "L"), net_of(&r, "QA"), net_of(&r, "X"));
+        let (vx, vy) = r.f.node_near(10.0, 5.0);
+        let rr = r.kind(x).r;
+        let parts = |r: &crate::route::Router, net: u16| r.hole_parts(&r.pours[&l], l, net, vx, vy, rr, &[]);
+        // the neck's fill is 1.6 mm wide. The hole of a via of no class in its middle is 1.31 mm across:
+        // fill goes round it on both sides. QUIET's is 0.3 mm more each way: it takes the neck, and the
+        // two bars are two sides
+        assert_eq!(parts(&r, x), None);
+        assert_eq!(parts(&r, qa), Some((0, false)));
+        // a track on each side of the neck, outside the pour, 0.5 mm of air from the fill: of no class,
+        // it takes none of the fill; QUIET's takes 0.2 mm of it on each side, all that the first hole left
+        let beside = |net: u16, tx: f64| DynObj { kind: Kind::Track, net, job: NO_JOB, locked: false, layer: 0, ax: tx, ay: 4.2, bx: tx, by: 5.8, r: 0.1, alive: true };
+        let ids = [r.f.add_obj(beside(x, 8.6)), r.f.add_obj(beside(x, 11.4))];
+        assert_eq!(parts(&r, x), None);
+        r.f.remove_objs(&ids);
+        r.f.add_obj(beside(qa, 8.6));
+        r.f.add_obj(beside(qa, 11.4));
+        assert_eq!(parts(&r, x), Some((0, false)));
+    }
+
+    /// A via that a rule between classes holds off the end of a track is in clash with the track, as
+    /// one inside the board's clearance of it is: such an end does not stand with the via.
+    #[test]
+    fn an_end_does_not_stand_with_a_via_that_a_rule_between_classes_holds_off_it() {
+        use crate::field::{DynObj, Kind, NO_JOB};
+        let mut r = ruled();
+        let (l, qa, x) = (net_of(&r, "L"), net_of(&r, "QA"), net_of(&r, "X"));
+        // a track of L's along y = 7.5, 0.2 mm wide, its end at x 15
+        r.f.add_obj(DynObj { kind: Kind::Track, net: l, job: NO_JOB, locked: false, layer: 0, ax: 13.0, ay: 7.5, bx: 15.0, by: 7.5, r: 0.1, alive: true });
+        let (ex, ey) = r.f.node_near(15.0, 7.5);
+        let rr = r.kind(x).r;
+        let stands = |r: &crate::route::Router, net: u16, off: f64| {
+            let (vx, vy) = r.f.node_near(15.0 + off, 7.5);
+            r.end_stands(l, (0, ex, ey), net, vx, vy, rr)
+        };
+        // a via with its middle 0.8 mm past the end leaves 0.4 mm of air: room for a net of no class,
+        // not for QUIET; at 1.0 mm QUIET's leaves 0.6 mm
+        assert!(stands(&r, x, 0.8) && !stands(&r, qa, 0.8));
+        assert!(stands(&r, qa, 1.0));
+    }
+
     /// The pour on the back, the pads on the front: no pad touches the fill, each goes down to it by a via.
     /// A track then laid across the back cuts the fill between two of those vias, and the net is found
     /// to stand on fill that is no longer one piece.

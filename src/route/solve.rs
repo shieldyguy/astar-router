@@ -407,6 +407,7 @@ impl Router {
 #[cfg(test)]
 mod tests {
     use super::Ask;
+    use crate::field::{DynObj, Kind, NO_JOB};
     use crate::route::{Cfg, Router};
     use crate::scene::Scene;
 
@@ -438,5 +439,177 @@ mod tests {
             assert_eq!(r.no_way, walled);
             r.search.clear_targets();
         }
+    }
+
+    /// A board of two layers, 20 by 10 mm, the back shut to tracks and vias unless `back` leaves it
+    /// open, with a rule of 1 mm between the classes QUIET and LOUD: L is LOUD, Q is QUIET. Pads
+    /// 0.6 mm square, on the front, or on the back where they are named so. Nothing is routed.
+    fn scene(pads: &[(&str, &str, f64, f64, bool)], back: bool, keepouts: &str) -> Scene {
+        let pads_j: Vec<String> = pads
+            .iter()
+            .map(|&(r, net, x, y, b)| {
+                format!(
+                    r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{x}, {y}], "tht": false, "side": "{}", "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+                    if b { "B" } else { "F" },
+                    x - 0.3,
+                    y - 0.3,
+                    x + 0.3,
+                    y - 0.3,
+                    x + 0.3,
+                    y + 0.3,
+                    x - 0.3,
+                    y + 0.3
+                )
+            })
+            .collect();
+        let shut = r#"{"layers": ["B.Cu"], "poly": [[0, 0], [20, 0], [20, 10], [0, 10]], "forbid": ["tracks", "vias"]}"#;
+        let keep: Vec<&str> = (if back { None } else { Some(shut) }).into_iter().chain((!keepouts.is_empty()).then_some(keepouts)).collect();
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+                "outline": [{{"line": [0, 0, 20, 0]}}, {{"line": [20, 0, 20, 10]}}, {{"line": [20, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+                "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+                "classes": [{{"name": "QUIET"}}, {{"name": "LOUD"}}], "class_pairs": [{{"a": "QUIET", "b": "LOUD", "clearance": 1.0}}],
+                "nets": [{{"name": "L", "class": "LOUD"}}, {{"name": "Q", "class": "QUIET"}}],
+                "pads": [{}], "keepouts": [{}]}}"#,
+            pads_j.join(", "),
+            keep.join(", ")
+        );
+        Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap()
+    }
+
+    fn ruled(pads: &[(&str, &str, f64, f64, bool)], back: bool, keepouts: &str) -> Router {
+        let mut r = Router::new(scene(pads, back, keepouts), Cfg::default()).unwrap();
+        r.find_via_sites();
+        r
+    }
+
+    /// The ask for L's link from pad `from` to pad `to`, as a net's link is asked, with a search that
+    /// runs to its end.
+    fn link(r: &mut Router, from: &str, to: &str) -> Ask {
+        let pad = |r: &Router, name: &str| r.sc.pads.iter().position(|p| p.ref_ == name).unwrap();
+        let (from, to) = (pad(r, from), pad(r, to));
+        let mut sources = Vec::new();
+        r.pad_sources(from, &mut sources);
+        let a = r.acc[to][0].clone();
+        let mut tlayers = 0;
+        for l in r.pad_layers(to) {
+            r.search.mark_target(&r.f, l, a.y as usize, a.x as usize);
+            tlayers |= 1 << l;
+        }
+        Ask { net: r.sc.pads[from].net, sources, tbox: (a.x as i32, a.y as i32, a.x as i32, a.y as i32), tlayers, plane_goal: None, own_vias: vec![], own_pads: vec![], via_mm: r.cfg.via_mm, rip_mm: r.cfg.rip_mm, hard: 200_000, cap: 2_000_000, priced: false, shut: false, down: false, full: false, what: String::new() }
+    }
+
+    fn net_of(r: &Router, name: &str) -> u16 {
+        r.sc.nets.iter().position(|n| n.name == name).unwrap() as u16
+    }
+
+    /// A track of Q's laid by hand on the front, 0.2 mm wide, in no job.
+    fn q_track(r: &mut Router, a: (f64, f64), b: (f64, f64)) -> u32 {
+        let q = net_of(r, "Q");
+        r.f.add_obj(DynObj { kind: Kind::Track, net: q, job: NO_JOB, locked: false, layer: 0, ax: a.0, ay: a.1, bx: b.0, by: b.1, r: 0.1, alive: true })
+    }
+
+    /// In a mend's later try the search keeps off the copper of the nets the try before went through
+    /// (`Router::shun`), and as far off as a rule between the two classes asks where that is further
+    /// than the field holds that copper: a step. A track of Q's comes down to (10, 4) and a wall
+    /// stands from y 5.25 up: L's ways between them are all within the rule's 1 mm of the track's end,
+    /// and those from y 4.8 on are further from it than the field holds it (0.73 mm from its middle).
+    #[test]
+    fn a_step_keeps_off_a_shunned_nets_copper_as_far_as_the_rule_asks() {
+        let wall = r#"{"layers": ["F.Cu"], "poly": [[9.5, 5.25], [10.5, 5.25], [10.5, 10], [9.5, 10]], "forbid": ["tracks"]}"#;
+        let mut r = ruled(&[("L1", "L", 2.0, 5.0, false), ("L2", "L", 18.0, 5.0, false), ("Q1", "Q", 10.0, 0.9, false)], false, wall);
+        q_track(&mut r, (10.0, 0.9), (10.0, 4.0));
+        let a = link(&mut r, "L1", "L2");
+        let (path, clash) = r.solve(&a).expect("a way between the track's end and the wall");
+        assert!(clash, "inside the rule: the two nets' to settle");
+        let x10 = r.f.node_near(10.0, 5.0).0;
+        let ys: Vec<f64> = path.iter().filter(|n| n.2 as usize == x10).map(|n| r.f.wy(n.1 as usize)).collect();
+        assert!(!ys.is_empty() && ys.iter().all(|&y| y > 4.75 && y < 5.15), "{:?}", ys);
+        r.shun.push(net_of(&r, "Q"));
+        assert!(r.solve(&a).is_none(), "with Q's copper kept off there is none");
+        r.search.clear_targets();
+    }
+
+    /// The same of a via: one place where a via may stand, 1.3 mm from the middle of a track of Q's on
+    /// the front (the via's copper 0.9 mm from the track's: inside the rule, and further than the field
+    /// holds the track). The tracks to the place are clear of it.
+    #[test]
+    fn a_via_keeps_off_a_shunned_nets_copper_as_far_as_the_rule_asks() {
+        let one = r#"{"layers": ["F.Cu", "B.Cu"], "poly": [[0, 0], [9.65, 0], [9.65, 10], [0, 10]], "forbid": ["vias"]},
+            {"layers": ["F.Cu", "B.Cu"], "poly": [[10.35, 0], [20, 0], [20, 10], [10.35, 10]], "forbid": ["vias"]},
+            {"layers": ["F.Cu", "B.Cu"], "poly": [[9.65, 0], [10.35, 0], [10.35, 4.65], [9.65, 4.65]], "forbid": ["vias"]},
+            {"layers": ["F.Cu", "B.Cu"], "poly": [[9.65, 5.35], [10.35, 5.35], [10.35, 10], [9.65, 10]], "forbid": ["vias"]}"#;
+        let mut r = ruled(&[("L1", "L", 10.0, 2.0, false), ("L2", "L", 10.0, 8.0, true), ("Q1", "Q", 2.0, 9.0, false)], true, one);
+        q_track(&mut r, (7.0, 6.3), (13.0, 6.3));
+        let a = link(&mut r, "L1", "L2");
+        let (path, clash) = r.solve(&a).expect("a way by the one via");
+        assert!(clash && path.iter().any(|n| n.0 == 1), "a via inside the rule: the two nets' to settle");
+        r.shun.push(net_of(&r, "Q"));
+        assert!(r.solve(&a).is_none(), "with Q's copper kept off there is none");
+        r.search.clear_targets();
+    }
+
+    /// A way through copper that stays is taken only where there is none that does not: it is looked
+    /// for again with that copper shut, and shut as far off as a rule between the two classes asks.
+    /// A track of Q's that stays comes down to (10, 5), across L's straight way. A search that gives
+    /// up the way clear of other copper at once and goes through copper for next to nothing takes the
+    /// straight way; asked again with the track shut, it goes round the track's end no nearer than the
+    /// rule, not at the board's clearance.
+    #[test]
+    fn copper_that_stays_is_shut_as_far_off_as_the_rule_asks() {
+        let mut r = ruled(&[("L1", "L", 2.0, 5.0, false), ("L2", "L", 18.0, 5.0, false), ("Q1", "Q", 2.0, 9.0, false), ("Q2", "Q", 4.0, 9.0, false)], false, "");
+        r.make_net_jobs();
+        let q = net_of(&r, "Q");
+        let jq = r.jobs.iter().position(|j| j.net == q).unwrap();
+        let id = r.f.add_obj(DynObj { kind: Kind::Track, net: q, job: jq as u32, locked: false, layer: 0, ax: 10.0, ay: 0.2, bx: 10.0, by: 5.0, r: 0.1, alive: true });
+        r.jobs[jq].objs.push(id);
+        r.lock_job(jq);
+        let mut a = link(&mut r, "L1", "L2");
+        a.hard = 50;
+        a.rip_mm = 0.01;
+        let (path, _) = r.solve(&a).expect("a way");
+        let x10 = r.f.node_near(10.0, 5.0).0;
+        let ys: Vec<f64> = path.iter().filter(|n| n.2 as usize == x10).map(|n| r.f.wy(n.1 as usize)).collect();
+        assert!(!ys.is_empty() && ys.iter().all(|&y| y > 6.15), "L passes the track's end at y {:?}", ys);
+        r.search.clear_targets();
+    }
+
+    /// What shuts a pad in is named by its rim (`shut_by`): where copper the board came with leaves a
+    /// track room by the board's clearance and a rule between classes holds the net off it, the rim
+    /// is that copper's net's. Two tracks of Q's that the board came with stand in a line across the
+    /// board with 1.6 mm between their ends: room for L at the board's 0.2 mm, none at the rule's 1 mm.
+    #[test]
+    fn the_rim_names_the_net_a_rule_holds_a_pad_off() {
+        use crate::scene::{OldTrack, PathPiece};
+        let old = |y0: f64, y1: f64| OldTrack { net: 2, layer: 0, width: 0.2, path: vec![PathPiece::Line([10.0, y0, 10.0, y1])], locked: false, drawn: false };
+        let build = |pair: bool| {
+            let mut sc = scene(&[("L1", "L", 2.0, 4.8, false), ("L2", "L", 18.0, 4.8, false), ("Q1", "Q", 2.0, 9.0, false)], false, "");
+            if !pair {
+                sc.class_pairs.clear();
+            }
+            sc.copper.tracks = vec![old(0.4, 4.0), old(5.6, 9.6)];
+            let mut r = Router::new(sc, Cfg::default()).unwrap();
+            r.find_via_sites();
+            r
+        };
+        let mut r = build(true);
+        assert_eq!(net_of(&r, "Q"), 2);
+        let a = link(&mut r, "L1", "L2");
+        let to = r.sc.pads.iter().position(|p| p.ref_ == "L2").unwrap();
+        let targets: Vec<usize> = r.acc[to].iter().map(|n| r.f.idx(0, n.y as usize, n.x as usize)).collect();
+        assert!(r.walled_in(&a), "the rule leaves L no way between the two ends");
+        let by = r.shut_by(&a, &targets);
+        assert_eq!(by.len(), 1);
+        assert_eq!(by[0].0, 2, "Q's copper");
+        // the rim between the two ends, at y 4.8: 0.8 mm from each, where the board's clearance leaves room
+        let per = r.f.w * r.f.h;
+        let y48 = r.f.node_near(10.0, 4.8).1;
+        assert!(by[0].1.iter().any(|&n| (n % per) / r.f.w == y48), "the rim is Q's between the ends too");
+        r.search.clear_targets();
+        // with no rule the board leaves the way
+        let mut r = build(false);
+        let a = link(&mut r, "L1", "L2");
+        assert!(!r.walled_in(&a));
+        r.search.clear_targets();
     }
 }

@@ -264,4 +264,53 @@ mod tests {
             assert!(tied > 0, "{}: no row of a net with a tie", name);
         }
     }
+
+    /// Copper that a rule between classes holds a net further off than their clearances do stands in
+    /// the net's way from as far off as the rule asks more, and its line names the rule. A QUIET net's
+    /// straight way passes 0.25 mm from the pad of a LOUD net. With no rule nothing stands in its way.
+    /// With 0.5 mm between the two classes, 0.3 mm more than the board's 0.2 mm, the pad does, for as
+    /// much of the leg as lies within 0.3 mm of it.
+    #[test]
+    fn a_pad_that_a_rule_holds_a_net_off_stands_in_its_way_as_far_off_as_the_rule_asks_more() {
+        let routed = |pairs: &str| {
+            let pad = |r: &str, net: &str, x: f64, y: f64, w: f64, h: f64| {
+                format!(
+                    r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{x}, {y}], "tht": false, "side": "F", "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]]}}}}"#,
+                    x - w / 2.0,
+                    y - h / 2.0,
+                    x + w / 2.0,
+                    y - h / 2.0,
+                    x + w / 2.0,
+                    y + h / 2.0,
+                    x - w / 2.0,
+                    y + h / 2.0
+                )
+            };
+            let text = format!(
+                r#"{{"version": 2, "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "classes": [{{"name": "QUIET"}}, {{"name": "LOUD"}}], "class_pairs": [{}],
+ "outline": [{{"line": [0, 0, 20, 0]}}, {{"line": [20, 0, 20, 10]}}, {{"line": [20, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+ "nets": [{{"name": "Q", "class": "QUIET"}}, {{"name": "L", "class": "LOUD"}}],
+ "pads": [{}, {}, {}]}}"#,
+                pairs,
+                pad("Q1", "Q", 2.0, 5.1, 1.0, 0.3),
+                pad("Q2", "Q", 18.0, 5.1, 1.0, 0.3),
+                pad("L1", "L", 10.0, 4.65, 1.0, 0.4)
+            );
+            route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg::default()).unwrap().router
+        };
+        let r = routed("");
+        let q = rows(&r).into_iter().find(|w| w.net == "Q").expect("a row for Q");
+        assert!(q.way.is_empty(), "{}", q.line());
+        let r = routed(r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.5}"#);
+        let q = rows(&r).into_iter().find(|w| w.net == "Q").expect("a row for Q");
+        assert_eq!(q.way.len(), 1, "{}", q.line());
+        let b = &q.way[0];
+        assert!(b.what == "pad" && b.net == "L" && b.pad.as_deref() == Some("L1.1"), "{}", q.line());
+        assert_eq!(b.rule, Some(("QUIET".to_string(), "LOUD".to_string(), 0.5)));
+        // (the pad is 1.0 mm long: 0.25 mm off it the leg is within 0.3 mm of it for 0.17 mm past each end)
+        assert!((b.mm - 1.33).abs() < 0.11, "{} mm", b.mm);
+        assert!(q.line().contains("kept 0.50 mm off by the rule between the classes QUIET and LOUD"), "{}", q.line());
+    }
 }

@@ -210,12 +210,12 @@ impl PairTab {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A scene of four pads a net, on a board of two layers: `classes`, `pairs` and `rules` as scene 2
     /// states them, and the nets by name and class.
-    fn scene(rules: &str, classes: &str, pairs: &str, nets: &[(&str, &str)]) -> Scene {
+    pub(crate) fn scene(rules: &str, classes: &str, pairs: &str, nets: &[(&str, &str)]) -> Scene {
         let nets_j: Vec<String> = nets.iter().map(|(n, c)| format!(r#"{{"name": "{}", "class": "{}"}}"#, n, c)).collect();
         let pads: Vec<String> = nets
             .iter()
@@ -257,12 +257,12 @@ mod tests {
         Scene::parse(&text).expect("the scene reads")
     }
 
-    const THREE: &str = r#"{"name": "QUIET"}, {"name": "SURGE"}, {"name": "LOUD"}"#;
+    pub(crate) const THREE: &str = r#"{"name": "QUIET"}, {"name": "SURGE"}, {"name": "LOUD"}"#;
     const MADE: &str = r#"{"name": "QUIET"}, {"name": "SURGE"}, {"name": "LOUD"}, {"name": "SURGE,QUIET", "of": ["SURGE", "QUIET"]}"#;
-    const NETS: &[(&str, &str)] = &[("Q", "QUIET"), ("L", "LOUD"), ("D", "Default"), ("S", "SURGE")];
+    pub(crate) const NETS: &[(&str, &str)] = &[("Q", "QUIET"), ("L", "LOUD"), ("D", "Default"), ("S", "SURGE")];
 
     /// (a net's reach as the router gives it: half a track and the board's clearance)
-    fn reach_of(sc: &Scene) -> Vec<f64> {
+    pub(crate) fn reach_of(sc: &Scene) -> Vec<f64> {
         sc.nets.iter().enumerate().map(|(i, x)| if i == 0 { 0.0 } else { x.width / 2.0 + sc.rules.clearance.max(x.clearance) }).collect()
     }
 
@@ -295,6 +295,15 @@ mod tests {
             assert!((r - (0.1 + 0.2 + 0.3 + 0.1 + 0.03)).abs() < 1e-9, "{}", r);
         }
         assert!((t.beyond(q, l) - 0.3).abs() < 1e-12 && t.beyond(q, d) == 0.0);
+    }
+
+    #[test]
+    fn the_most_a_net_is_asked_is_over_every_net_there_is() {
+        let pairs = r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.5}, {"a": "SURGE", "b": "LOUD", "clearance": 1.0}"#;
+        let sc = scene("", THREE, pairs, NETS);
+        let t = PairTab::new(&sc, &[], &reach_of(&sc), 0.1).expect("a table");
+        let (q, l, d, s) = (1u16, 2u16, 3u16, 4u16);
+        assert_eq!((t.most(q), t.most(l), t.most(d), t.most(s)), (0.5, 1.0, 0.0, 1.0));
     }
 
     #[test]
@@ -374,5 +383,71 @@ mod tests {
         // LOUD reads QUIET's layer; the line's reach is its own and what is asked more
         assert_eq!(t.foes(3), &[(t.layer_of[1], 30)]);
         assert!((t.reach[t.layer_of[3] as usize] - (reach[4] + 0.3 + 0.1 + 0.03)).abs() < 1e-9);
+    }
+
+    /// The router takes a rule that names one class as its nets' own clearance: the field keeps it,
+    /// and there is no layer.
+    #[test]
+    fn the_router_takes_a_rule_of_one_class_as_its_nets_own_clearance() {
+        use crate::route::{Cfg, Router};
+        let all = ["Default", "QUIET", "SURGE", "LOUD"].iter().map(|c| format!(r#"{{"a": "QUIET", "b": "{}", "clearance": 0.5}}"#, c)).collect::<Vec<_>>().join(", ");
+        let r = Router::new(scene("", THREE, &all, NETS), Cfg::default()).expect("a router");
+        assert_eq!((r.net_clr(1), r.net_clr(2), r.net_clr(3), r.net_clr(4)), (0.5, 0.2, 0.2, 0.2));
+        assert_eq!(r.f.pk, 0, "no layer");
+        assert!((1..5).all(|n| r.foes(n).is_empty()));
+    }
+
+    /// The layers are counted with the field's nodes against the most the router takes
+    /// (`Cfg::max_cells`), and one too many is said before any is made.
+    #[test]
+    fn layers_the_router_has_no_room_for_are_said() {
+        use crate::route::{Cfg, Router};
+        let pair = r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.5}"#;
+        let cells = Router::new(scene("", THREE, "", NETS), Cfg::default()).expect("a router").f.cells.len();
+        let cfg = |n: usize| Cfg { max_cells: n, ..Cfg::default() };
+        assert!(Router::new(scene("", THREE, "", NETS), cfg(2 * cells)).is_ok(), "the board alone fits");
+        let said = Router::new(scene("", THREE, pair, NETS), cfg(2 * cells)).err().expect("two layers more do not fit");
+        assert!(said.contains("2 more layers of the field"), "{}", said);
+        assert!(Router::new(scene("", THREE, pair, NETS), cfg(3 * cells)).is_ok(), "with room for the two they do");
+    }
+
+    /// The exact index is asked after fixed copper as far from a piece of track as the widest rule
+    /// reaches: 2 mm here, on a board whose field looks 0.63 mm.
+    #[test]
+    fn the_exact_index_finds_fixed_copper_as_far_off_as_a_rule_asks() {
+        use crate::route::{Cfg, Router};
+        let r = Router::new(scene("", THREE, r#"{"a": "QUIET", "b": "LOUD", "clearance": 2.0}"#, NETS), Cfg::default()).expect("a router");
+        // QUIET's pad is 1 mm square at (2, 2), its edge at y 2.5; a piece of LOUD's, 0.2 mm wide, lies
+        // level with that edge, its middle `off` from it
+        let clear = |off: f64| r.statics.track_clear((1.5, 2.5 + off), (2.5, 2.5 + off), 0.1, 0.2, 1, 2);
+        for i in 0..18 {
+            let off = 0.35 + 0.1 * i as f64;
+            assert!(!clear(off), "{:.2} mm from the pad", off);
+        }
+        assert!(clear(2.15));
+    }
+
+    /// A net with a clearance of its own stands that much wider in the field (`DynObj::r`); its layer
+    /// holds its copper as it is, so what a rule asks of another net is measured from the copper.
+    #[test]
+    fn a_layer_holds_the_copper_of_a_net_with_a_clearance_of_its_own_as_it_is() {
+        use crate::field::{DynObj, Kind, NO_JOB};
+        use crate::route::{Cfg, Router};
+        let mut sc = scene("", THREE, r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.5}"#, NETS);
+        sc.nets[1].clearance = 0.3;
+        let mut r = Router::new(sc, Cfg::default()).expect("a router");
+        let (q, l, d) = (1u16, 2u16, 3u16);
+        assert!((r.more_clr(q) - 0.1).abs() < 1e-12);
+        // a track of QUIET's along y = 10, 0.2 mm wide, as the router lays it: 0.1 mm wider each side
+        r.f.add_obj(DynObj { kind: Kind::Track, net: q, job: NO_JOB, locked: false, layer: 0, ax: 5.0, ay: 10.0, bx: 15.0, by: 10.0, r: 0.1 + r.more_clr(q), alive: true });
+        let (x, y) = r.f.node_near(10.0, 10.7);
+        let off = (r.f.wy(y) - 10.0).abs();
+        let ticks = |mm: f64| (mm / TICK).round() as i64;
+        // LOUD has what is left to the copper, less the 0.3 mm the rule asks it beyond its own 0.2 mm
+        let left = r.droom(r.f.idx(0, y, x), l) as i64;
+        assert!((left - ticks(off - 0.1 - 0.3)).abs() <= 1, "{} ticks, {:.3} mm off the line", left, off);
+        // a net of neither class reads the field, where QUIET's copper stands 0.1 mm wider
+        let left = r.droom(r.f.idx(0, y, x), d) as i64;
+        assert!((left - ticks(off - 0.2)).abs() <= 1, "{} ticks", left);
     }
 }
