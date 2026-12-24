@@ -249,8 +249,9 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
   between two classes is kept between the nets of the two classes only, and on every layer: between
   two nets `astar route` keeps the largest of their own clearances and what the rule between their
   classes asks, the rule `astar check` holds between the two (`docs/scene.md`): its tracks and vias,
-  the fill it works out for a pour, the centre line of a pair laid side by side, and `astar move`
-  when it lays a net again. Where the check
+  the fill it works out for a pour, a pair laid side by side (its centre line from other nets'
+  copper, and its two halves from each other, at their pads as along the run, where the rule is
+  between the pair's own classes), and `astar move` when it lays a net again. Where the check
   follows KiCad to less (a rule between classes that asks less than a class does; a layer's own
   clearance, which takes the rule's place on that layer) the route keeps the larger, and `-v` says so
   for a rule that asks less than the nets of its classes keep (`rule:`). A track width for one layer
