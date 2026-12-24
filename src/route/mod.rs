@@ -224,7 +224,9 @@ pub struct Router {
     pub(crate) keeps: HashMap<u16, crate::search::Keep>,
     pub(crate) tried: Vec<u16>,
     pub(crate) shun: Vec<u16>,
-    /// while a try of `mend` is on: every job routed in it (`route_job`), to put back with what it lifted
+    /// while a try of `mend` is on: every job routed in it (`route_job`; both nets of a pair,
+    /// `route_duo`) and every job lifted in it (`lift`), whoever routes or lifts it (`touch`): what
+    /// the try touched, to put back
     pub(crate) routed: Option<Vec<usize>>,
     /// while a way is looked for again round a locked track (`solve`): how far that track is at every
     /// cell, and the cells written; empty otherwise

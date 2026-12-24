@@ -32,13 +32,18 @@ impl Router {
         self.halt || (self.cfg.budget_s > 0.0 && self.t0.elapsed().as_secs_f64() > self.cfg.budget_s)
     }
 
-    pub(crate) fn route_job(&mut self, j: usize) {
-        self.stats.routings += 1;
+    /// While a try of `mend` is on, job j is one the try touched (`Router::routed`).
+    pub(crate) fn touch(&mut self, j: usize) {
         if let Some(log) = &mut self.routed {
             if !log.contains(&j) {
                 log.push(j);
             }
         }
+    }
+
+    pub(crate) fn route_job(&mut self, j: usize) {
+        self.stats.routings += 1;
+        self.touch(j);
         let kind = self.jobs[j].kind;
         self.clock.enter(passes::index(kind.pass).unwrap_or(passes::FIELD));
         (kind.route)(self, j);
@@ -327,6 +332,11 @@ impl Router {
                     stack.push(v);
                 }
             }
+        }
+        // (while a try of `mend` is on, a job lifted is one the try touched, whoever lifts it: a job's
+        // own routing lifts other jobs, `route_net`, `route_duo`, `as_net`, `press`)
+        for &v in &all {
+            self.touch(v);
         }
         self.stats.lift_s += tl.elapsed().as_secs_f64();
         all
