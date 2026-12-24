@@ -122,7 +122,8 @@ every run.
    A net lays its class's via (its own, where the net says one; the board's, where neither does;
    never under the board's least via and hole). Where that does not fit, the smallest via the
    board's own rules allow is laid instead (never under 0.3 mm on a 0.15 mm hole), at a price; the
-   plan gives every via its size.
+   plan gives every via its size. A net that keeps more than the board's clearance, or that a rule
+   between net classes asks more of, lays its own via only.
    A net keeps its width (`src/route/stub.rs`): its track is one width, the width asked, along its
    whole run, and is never narrowed in the middle of it. It may be narrower, down to the fab's
    narrowest track, only in a stub at a pad of its own:
@@ -243,14 +244,17 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
   routed again. The fill a zone was last given is not read; astar works the fill out itself (10).
 - A differential pair runs side by side on one layer only, and its halves are not length-matched; a
   match group and an impedance target are carried and not used.
-- A clearance asked on one layer only, or between two classes only, is kept everywhere (the largest of
-  them): legal, and more room than the rule asks. It can be less in one case: two nets whose classes
-  are each made of others (nets in several classes) can keep less than a pair between a class of the
-  one and a class of the other asks. The route finds a pair for a net only where it names the net's
-  own class (a rule of two classes names neither such class; a rule of one class names every class),
-  and the two keep the larger of their own two clearances. `astar check` finds the place. `astar move`
-  lifts and faults by the rule as the check reads it, so beside a pad it moved it can lay such copper
-  and then fault the pad. A track width for one layer is not used.
+- A clearance asked on one layer only is kept everywhere (a net keeps the most its class asks on any
+  layer, the board the most any layer asks): legal, and more room than the rule asks. A clearance
+  between two classes is kept between the nets of the two classes only, and on every layer: between
+  two nets `astar route` keeps the largest of their own clearances and what the rule between their
+  classes asks, the rule `astar check` holds between the two (`docs/scene.md`): its tracks and vias,
+  the fill it works out for a pour, the centre line of a pair laid side by side, and `astar move`
+  when it lays a net again. Where the check
+  follows KiCad to less (a rule between classes that asks less than a class does; a layer's own
+  clearance, which takes the rule's place on that layer) the route keeps the larger, and `-v` says so
+  for a rule that asks less than the nets of its classes keep (`rule:`). A track width for one layer
+  is not used.
 - A board's custom rules (`.kicad_dru`) are not read as KiCad reads them in these cases. "The run
   says so" is a note, or exit 5 where the rule may ask more than is kept.
   - A condition that names `A` or `B` twice (`A.NetClass == 'X' && A.NetClass == 'Y'`) is not read,

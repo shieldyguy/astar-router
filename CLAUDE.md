@@ -143,8 +143,9 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   up with it. Every net then stands as it lies, its copper its own job's (`route/warm.rs`), and each
   net cut is joined again by its job from what stands of it: the standing ends are the ends of what
   is laid, so the net keeps its order. A net that stands gives way only where a net is laid through
-  it, and only by that stretch (`route/tear.rs`): its copper nearer the new copper than the two nets'
-  clearance comes up, a straight piece cut there, an arc or a via whole, and its job joins it again;
+  it, and only by that stretch (`route/tear.rs`): its copper nearer the new copper than the two nets
+  keep of each other (their clearance, or what a rule between their classes asks where that is more)
+  comes up, a straight piece cut there, an arc or a via whole, and its job joins it again;
   left a pad open for want of room, it is lifted whole the next time. A net the run states a tap, a
   near pair or a bypass pair on, and a pair, are cut at the pads like the rest and joined again, and
   give way to nothing. A join is the copper between the two things it joins: drawn, it starts where
@@ -388,7 +389,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   than going round the other nets' copper on that tree accounts for; `-v` gives a line a net (its
   length, the straight way, each track, via or pad of another net on it and where), the longest against
   its straight way first. The plan's `in_the_way` has every such net and its blockers, `detours` true
-  for the ones counted. Nothing is done about them.
+  for the ones counted. Copper that a rule between the two nets' classes holds the net further off
+  than their own clearances do stands that much wider in its way and is named with the rule (`..., kept
+  0.50 mm off by the rule between the classes QUIET and LOUD`; in the plan the blocker's `rule`:
+  `{"classes": [A, B], "mm": N}`). Nothing is done about them.
 - A net left open says what is in its way: `astar: open: NET: ...` names the pad or keep-out that shuts
   a pad in, or the nets whose copper the nearest way runs through, with the place.
 - **Pours are drawn on the board before the route.** A net's pour is a zone on the board: any layer, the
@@ -474,8 +478,9 @@ Read its notes on stderr: it says what it ignored, but the exit code does not ch
   a pour, and the most any rule asks from the edge, from a hole, or between holes. Without a
   condition, clearance and the least track, via, hole and ring are (`docs/parity.md`). Of a layer's
   clearance and a rule between classes, and of two rules between classes, `astar check` and
-  `astar move` hold the later in the file, as KiCad does; `astar route` keeps one clearance a net,
-  the most any rule that names its class asks (`docs/scene.md`). A rule not read that asks no more
+  `astar move` hold the later in the file, as KiCad does; between two nets `astar route` keeps the
+  largest of their own clearances and what the rule the check holds between their classes asks, on
+  every layer (`docs/scene.md`). A rule not read that asks no more
   than is kept anyway is a note; one that may ask more makes the run exit 5.
 - **Nothing is lifted.** It keeps the copper a board has and never moves it, so old copper stays where
   a part has since moved.
