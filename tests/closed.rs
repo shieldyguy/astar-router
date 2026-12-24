@@ -616,7 +616,7 @@ fn a_part_on_the_back_gives_the_courtyard_of_its_side_and_a_layer_goes_by_the_bo
 #[test]
 fn copper_the_board_came_with_that_lies_in_an_area_is_said_and_stays() {
     let (x, y) = ((8.5, 11.5), (4.0, 8.0));
-    let head = "astar: IN AN AREA: 1 piece of copper the board came with lies in an area that keeps its net out: of x, in \"under (U1)\"; the first, of x, at (";
+    let head = "astar: IN AN AREA: 1 piece of copper the board came with lies in an area that keeps it out: of x, in \"under (U1)\"; the first, of x, at (";
     let tail = "), on F.Cu. astar moves nothing the board came with; KiCad's DRC will count it";
     let found = |said: &str| {
         let lines: Vec<&str> = said.lines().filter(|l| l.contains("IN AN AREA")).collect();
@@ -643,7 +643,7 @@ fn copper_the_board_came_with_that_lies_in_an_area_is_said_and_stays() {
     add(&drawn, &through((10.0, 7.0), "m", 3100));
     let (code, said) = astar(&["route", &drawn, "-o", &file("both.kicad_pcb")]);
     assert_eq!(code, Some(5), "{}", said);
-    assert!(said.contains("astar: IN AN AREA: 3 pieces of copper the board came with lie in an area that keeps their nets out: of m, x, in \"under (U1)\"; the first, of x, at ("), "{}", said);
+    assert!(said.contains("astar: IN AN AREA: 3 pieces of copper the board came with lie in an area that keeps them out: of m, x, in \"under (U1)\"; the first, of x, at ("), "{}", said);
     // m's via alone, its track let in again: a via is a piece, said as one
     std::fs::write(dir.join("drawn.kicad_dru"), RULE.replace(" && A.NetName != 'm'", " && A.NetName != 'x'")).unwrap();
     let text = std::fs::read_to_string(&drawn).unwrap();
@@ -652,7 +652,7 @@ fn copper_the_board_came_with_that_lies_in_an_area_is_said_and_stays() {
     std::fs::write(&drawn, text.replace(track.as_str(), &[seg((2.0, 6.2), (2.0, 9.0), "F.Cu", "m", 2002, false), seg((2.0, 9.0), (18.0, 9.0), "F.Cu", "m", 3101, false), seg((18.0, 9.0), (18.0, 6.2), "F.Cu", "m", 3102, false)].concat())).unwrap();
     let (code, said) = astar(&["route", &drawn, "-o", &file("via.kicad_pcb")]);
     assert_eq!(code, Some(5), "{}", said);
-    assert!(said.contains("astar: IN AN AREA: 1 piece of copper the board came with lies in an area that keeps its net out: of m, in \"under (U1)\"; the first, of m, at (10.00, 7.00), a via. astar moves nothing the board came with; KiCad's DRC will count it"), "{}", said);
+    assert!(said.contains("astar: IN AN AREA: 1 piece of copper the board came with lies in an area that keeps it out: of m, in \"under (U1)\"; the first, of m, at (10.00, 7.00), a via. astar moves nothing the board came with; KiCad's DRC will count it"), "{}", said);
     std::fs::remove_dir_all(&dir).ok();
     // x drawn on the back where it passes under the courtyard, the rule being of the front: not said
     let (dir, bare) = crossed("stood-back", 6.0, false);
@@ -766,7 +766,8 @@ fn a_net_in_two_classes_is_kept_out_by_a_rule_on_one_of_them() {
 
 /// An area that lets a net in beside one of the same class that keeps it out. U1's courtyard is closed
 /// to LOUD but for m, U9's to all of LOUD: m runs through U1's and round U9's, x round both, and d (of
-/// no class) through both.
+/// no class) through both. Copper the board came with that lies in both is said once a piece, with both
+/// areas.
 #[test]
 fn a_net_let_into_one_area_is_kept_out_of_another_of_its_class() {
     let (dir, bare) = crossed("beside", 6.0, false);
@@ -786,5 +787,24 @@ fn a_net_let_into_one_area_is_kept_out_of_another_of_its_class() {
     assert!(stands(&sc, "m", u9.0, u9.1) > -TOL, "m stands {:.4} from the courtyard that keeps it out", stands(&sc, "m", u9.0, u9.1));
     assert!(stands(&sc, "x", u1.0, u1.1) > -TOL && stands(&sc, "x", u9.0, u9.1) > -TOL);
     assert!(stands(&sc, "d", u1.0, u1.1) < -TOL && stands(&sc, "d", u9.0, u9.1) < -TOL);
+    std::fs::remove_dir_all(&dir).ok();
+    // the three drawn straight through both: x's track lies in both areas and m's in U9's, and each area
+    // is named once; the first piece's place is said with the area it is in
+    let (dir, drawn) = crossed("beside-drawn", 6.0, true);
+    add(&drawn, &part("U9", (15.0, 6.0), (0.0, 1.2), "u9", Some((0.8, 1.5)), 400));
+    beside(&dir, "drawn", false);
+    std::fs::write(dir.join("drawn.kicad_dru"), format!("(version 1)\n{}{}", rule("under", "A.intersectsFrontCourtyard('U1') && A.NetName != 'm'"), rule("shut", "A.intersectsFrontCourtyard('U9')"))).unwrap();
+    let (code, said) = astar(&["route", &drawn, "-o", dir.join("ruled.kicad_pcb").to_str().unwrap()]);
+    assert_eq!(code, Some(5), "{}", said);
+    assert!(
+        said.contains("astar: IN AN AREA: 2 pieces of copper the board came with lie in 2 areas that keep them out: of m, x, in \"shut (U9)\", \"under (U1)\"; the first, of x, at (8.50, 5.40), on F.Cu, in \"under (U1)\". astar moves nothing the board came with; KiCad's DRC will count them"),
+        "{}",
+        said
+    );
+    // with m let into U9's too: x's one piece in the two
+    std::fs::write(dir.join("drawn.kicad_dru"), format!("(version 1)\n{}{}", rule("under", "A.intersectsFrontCourtyard('U1') && A.NetName != 'm'"), rule("shut", "A.intersectsFrontCourtyard('U9') && A.NetName != 'm'"))).unwrap();
+    let (code, said) = astar(&["route", &drawn, "-o", dir.join("ruled.kicad_pcb").to_str().unwrap()]);
+    assert_eq!(code, Some(5), "{}", said);
+    assert!(said.contains("astar: IN AN AREA: 1 piece of copper the board came with lies in 2 areas that keep it out: of x, in \"shut (U9)\", \"under (U1)\"; the first, of x, at (8.50, 5.40), on F.Cu, in \"under (U1)\". astar"), "{}", said);
     std::fs::remove_dir_all(&dir).ok();
 }

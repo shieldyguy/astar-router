@@ -266,9 +266,9 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
   keep-out. A pad of the class that lies in such a courtyard, of a net the rule does not let in, is
   left open, and the run names the rule and the part.
   Copper the board came with that lies in such an area and that the run does not move stays, and is
-  said: `astar: IN AN AREA: ...` with how many pieces, of which nets, in which areas and the first
-  place, and the run ends 5 with the board written (`astar route`, `astar move`, `astar scoot`,
-  `astar free`). A
+  said: `astar: IN AN AREA: ...` with how many pieces, of which nets, in which areas, and the first
+  piece's net, place, layer and area, and the run ends 5 with the board written (`astar route`,
+  `astar move`, `astar scoot`, `astar free`). A
   route moves no copper the board came with; a move leaves what is locked, what a stated pair or tap
   holds, and the nets it was not asked to lay. `astar check` judges the plan's copper only, so it says
   nothing of that copper.

@@ -118,16 +118,17 @@ impl Router {
     /// none there and stands none of a move's there (`stand_warm`); what nobody may move, and what was
     /// not asked to be routed, stays where it is, and KiCad's DRC will count it. The first such piece's
     /// net and place, and the whole in words: how many pieces (a straight track, an arc, a via: each
-    /// once), of which nets, in which areas.
+    /// once), of which nets, in which areas, and the first piece's layer and, of several areas, its own.
     pub(crate) fn stands_shut(&self) -> Option<(u16, (f64, f64), String)> {
         let t = self.pair_tab.as_ref().filter(|t| t.of_areas.contains(&true))?;
         let all: u32 = (1u32 << self.f.nl) - 1;
         let (mut pieces, mut nets, mut areas): (usize, Vec<u16>, Vec<usize>) = (0, Vec::new(), Vec::new());
-        let mut first: Option<(u16, (f64, f64), usize)> = None;
+        let mut first: Option<(u16, (f64, f64), usize, usize)> = None;
         let mut lies = |net: u16, at: (f64, f64), layer: usize, found: Vec<usize>| {
             if found.is_empty() {
                 return;
             }
+            first.get_or_insert((net, at, layer, found[0]));
             pieces += 1;
             if !nets.contains(&net) {
                 nets.push(net);
@@ -137,7 +138,6 @@ impl Router {
                     areas.push(a);
                 }
             }
-            first.get_or_insert((net, at, layer));
         };
         for tr in &self.sc.copper.tracks {
             for p in &tr.path {
@@ -167,7 +167,7 @@ impl Router {
         for v in &self.sc.copper.vias {
             lies(v.net, (v.x, v.y), usize::MAX, self.statics.shut_areas((v.x, v.y), (v.x, v.y), v.size / 2.0, all, v.net));
         }
-        let (net, at, layer) = first?;
+        let (net, at, layer, in_area) = first?;
         let some = |names: Vec<String>, most: usize| if names.len() <= most { names.join(", ") } else { format!("{}, and {} more", names[..most].join(", "), names.len() - most) };
         let mut net_names: Vec<String> = nets.iter().map(|&n| self.sc.nets[n as usize].name.clone()).collect();
         net_names.sort();
@@ -175,24 +175,25 @@ impl Router {
         area_names.sort();
         area_names.dedup();
         let on = if layer == usize::MAX { "a via".to_string() } else { format!("on {}", self.sc.layers[layer]) };
+        // (of several areas, the one the first piece lies in: the place, the layer and the area together
+        // are one thing to look at)
+        let its = if areas.len() == 1 { String::new() } else { format!(", in \"{}\"", self.sc.keepouts[t.keepout_of(in_area)].name) };
+        let them = if pieces == 1 { "it" } else { "them" };
         let text = format!(
-            "{} of copper the board came with {} in {} that {} out: of {}, in {}; the first, of {}, at ({:.2}, {:.2}), {}. astar moves nothing the board came with; KiCad's DRC will count {}",
+            "{} of copper the board came with {} in {} that {} {} out: of {}, in {}; the first, of {}, at ({:.2}, {:.2}), {}{}. astar moves nothing the board came with; KiCad's DRC will count {}",
             if pieces == 1 { "1 piece".to_string() } else { format!("{} pieces", pieces) },
             if pieces == 1 { "lies" } else { "lie" },
             if areas.len() == 1 { "an area".to_string() } else { format!("{} areas", areas.len()) },
-            match (areas.len() == 1, pieces == 1) {
-                (true, true) => "keeps its net",
-                (true, false) => "keeps their nets",
-                (false, true) => "keep its net",
-                (false, false) => "keep their nets",
-            },
+            if areas.len() == 1 { "keeps" } else { "keep" },
+            them,
             some(net_names, 8),
             some(area_names, 6),
             self.sc.nets[net as usize].name,
             at.0,
             at.1,
             on,
-            if pieces == 1 { "it" } else { "them" }
+            its,
+            them
         );
         Some((net, at, text))
     }

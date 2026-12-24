@@ -110,12 +110,13 @@ impl StaticIndex {
     /// The areas that keep a net out in which copper of the net lies: a straight piece a-b of
     /// half-width `half` on the layers of `lmask` (a via: its middle twice, its radius, every layer).
     /// In one by more than `SLACK`, the measure of everything. Each area once, by its place among the
-    /// areas (`PairTab::keepout_of`).
+    /// areas (`PairTab::keepout_of`). The piece is looked for as wide as it is: copper the board came
+    /// with may be wider than any the index was built to ask after (`reach`).
     pub(crate) fn shut_areas(&self, a: (f64, f64), b: (f64, f64), half: f64, lmask: u32, net: u16) -> Vec<usize> {
         let mut out: Vec<usize> = Vec::new();
         let Some(t) = self.pairs.as_deref() else { return out };
-        let (bx0, by0) = self.bucket(a.0.min(b.0), a.1.min(b.1));
-        let (bx1, by1) = self.bucket(a.0.max(b.0), a.1.max(b.1));
+        let (bx0, by0) = self.bucket(a.0.min(b.0) - half, a.1.min(b.1) - half);
+        let (bx1, by1) = self.bucket(a.0.max(b.0) + half, a.1.max(b.1) + half);
         for by in by0..=by1 {
             for bx in bx0..=bx1 {
                 for &i in &self.buckets[by * self.nx + bx] {
@@ -284,6 +285,9 @@ mod tests {
         assert!(!lies(&ix, 10.0, d, 1) && !lies(&ix, 10.0, q, 1), "no other net's does");
         assert!(!lies(&ix, 10.0, l, 2), "nor LOUD's on the back");
         assert!(!lies(&ix, 7.9, l, 1) && lies(&ix, 7.95, l, 1), "by more than the slack");
+        // a piece wider than the index was built to ask after (0.8 mm), its middle line 2.1 mm from the area
+        let wide = |ix: &StaticIndex, half: f64| ix.in_shut_area((9.0, 5.9), (11.0, 5.9), half, 1, l);
+        assert!(wide(&ix, 2.5) && !wide(&ix, 2.0), "a wide piece lies in it by its edge");
         // the same square as a keep-out of all is in every net's way
         let mut all = StaticIndex::new(0.0, 0.0, 20.0, 20.0, 0.8, None);
         all.add(StaticObj::fixed(Kind::Keepout, sq(), 1, 0, -0.2));
