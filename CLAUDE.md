@@ -468,9 +468,15 @@ Read its notes on stderr: it says what it ignored, but the exit code does not ch
   alone). That is all that is known of a net named: its copper is on the rim, inside
   what the tracks reach or on its far side as well as between the pair and its pads. A pair that is laid stays a pair: a pad of its nets that then finds no way is
   left open and said, and the run is not given up to join it. No length matching, no impedance.
-- **Custom rules (`.kicad_dru`) with a condition are not read.** Without one, clearance and the least
-  track, via, hole and ring are. A rule not read that asks no more than is kept anyway is a note; one
-  that may ask more makes the run exit 5.
+- **Of custom rules (`.kicad_dru`) with a condition, three kinds are read:** a clearance between net
+  classes (`A.NetClass == 'X'`, `B.NetClass == 'Y'`, or both; each name a class as written, neither
+  `A` nor `B` named twice), a clearance that every way of matching gives to a pour, and the most any
+  rule asks from the edge, from a hole, or between holes. Without a condition, clearance and the least
+  track, via, hole and ring are (`docs/parity.md`). Where two rules that are read give two nets a
+  clearance, `astar check` and `astar move` hold the later in the file, as KiCad does; `astar route`
+  keeps one clearance a net, the most any rule that names its class asks (`docs/scene.md`). A rule
+  not read that asks no more than is kept anyway is a note; one that may ask more makes the run
+  exit 5.
 - **Nothing is lifted.** It keeps the copper a board has and never moves it, so old copper stays where
   a part has since moved.
 - **A small fault KiCad calls an error**: a thermal relief can be left with one spoke.

@@ -269,14 +269,21 @@ impl Project {
             let name = d.arg_str(rule, 0).unwrap_or_default().into_owned();
             let cond = d.str_of(rule, "condition").map(|c| c.into_owned());
             let layer = d.str_of(rule, "layer").map(|l| l.into_owned());
-            // the classes a condition names, when it names nothing else
+            // the classes a condition names, when it names nothing else, and each of the two things once:
+            // a condition that names one of them twice (`A.NetClass == 'X' && A.NetClass == 'Y'`) is
+            // KiCad's rule for a net in both classes, against anything, and no rule between two classes
             let mut classes = Vec::new();
+            let mut sides: Vec<char> = Vec::new();
             let mut plain = true;
             if let Some(c) = &cond {
                 for term in c.split("&&") {
                     let t: String = term.chars().filter(|ch| !ch.is_whitespace()).collect();
+                    let side = if t.starts_with('A') { 'A' } else { 'B' };
                     match t.strip_prefix("A.NetClass=='").or_else(|| t.strip_prefix("B.NetClass=='")).and_then(|r| r.strip_suffix('\'')) {
-                        Some(cl) if !cl.contains('\'') => classes.push(cl.to_string()),
+                        Some(cl) if !cl.contains('\'') && !sides.contains(&side) => {
+                            classes.push(cl.to_string());
+                            sides.push(side);
+                        }
                         _ => plain = false,
                     }
                 }
@@ -413,5 +420,24 @@ mod tests {
         assert_eq!(asks, vec![("u1", false), ("hv", true), ("len", true), ("ww", true)]);
         assert_eq!((p.min_track, p.min_via), (0.25, 0.7), "a least value that holds everywhere is the board's minimum");
         let _ = both;
+    }
+
+    /// A condition that names one of the two things twice is KiCad's rule for a net that is in both
+    /// classes, against anything: it is no rule between the two classes. It is not read, and it is a
+    /// doubt where it asks more than is kept. Named once each, in either order, the two are a pair.
+    #[test]
+    fn a_rule_that_names_one_side_twice_is_not_a_pair() {
+        let kept = Kept { clearance: 0.15, track: 0.2, via: 0.5, drill: 0.3, annular: 0.1 };
+        for (a, b, pair) in [("A", "B", true), ("B", "A", true), ("A", "A", false), ("B", "B", false)] {
+            let mut p = Project::defaults();
+            p.read_dru(format!("(version 1)\n(rule both (condition \"{}.NetClass == 'HV' && {}.NetClass == 'Power'\") (constraint clearance (min 0.5mm)))\n", a, b)).unwrap();
+            let read: Vec<Vec<String>> = p.custom.iter().map(|c| c.classes.clone()).collect();
+            let doubts: Vec<(&str, bool)> = p.unread.iter().map(|u| (u.name.as_str(), u.may_ask_more(&kept))).collect();
+            if pair {
+                assert_eq!((read, doubts), (vec![vec!["HV".to_string(), "Power".to_string()]], vec![]), "{} and {}", a, b);
+            } else {
+                assert_eq!((read, doubts), (vec![], vec![("both", true)]), "{} and {}", a, b);
+            }
+        }
     }
 }

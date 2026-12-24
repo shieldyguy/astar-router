@@ -252,9 +252,9 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
   lifts and faults by the rule as the check reads it, so beside a pad it moved it can lay such copper
   and then fault the pad. A track width for one layer is not used.
 - A board's custom rules (`.kicad_dru`) are not read as KiCad reads them in three cases:
-  - A condition that names one of its two things twice (`A.NetClass == 'X' && A.NetClass == 'Y'`) is
-    read as a rule between the classes X and Y. In KiCad it is a rule for a net in both classes,
-    against anything.
+  - A condition that names `A` or `B` twice (`A.NetClass == 'X' && A.NetClass == 'Y'`) is not read,
+    and the run says so (a note, or exit 5 where the rule may ask more than is kept). In KiCad it is
+    a rule for a net in both classes, against anything.
   - Class names are compared exactly. KiCad compares them without case and takes wildcards. A rule
     that names a class by another case or by a wildcard is not read, and the run says so (a note, or
     exit 5 where the rule may ask more than is kept).
