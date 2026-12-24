@@ -70,6 +70,32 @@ impl Router {
         for (net, text) in said {
             self.note("pair", net, None, text);
         }
+        // a rule between two classes that asks less than their nets keep of every net: the larger is kept
+        if !self.sc.class_pairs.is_empty() {
+            let nc = self.sc.classes.len();
+            let mut least = vec![f64::MAX; nc];
+            for (i, x) in self.sc.nets.iter().enumerate().skip(1).filter(|(_, x)| !x.pads.is_empty()) {
+                least[x.netclass] = least[x.netclass].min(self.net_clr(i as u16));
+            }
+            let less: Vec<(usize, usize, f64, f64)> = (0..nc)
+                .flat_map(|c| (c..nc).map(move |d| (c, d)))
+                .filter(|&(c, d)| least[c] < f64::MAX && least[d] < f64::MAX)
+                .filter_map(|(c, d)| crate::route::pairs::holds(&self.sc, c, d).map(|p| (c, d, p.clearance, least[c].max(least[d]))))
+                .filter(|&(_, _, asked, kept)| asked < kept - 1e-9)
+                .collect();
+            if let Some(&(c, d, asked, kept)) = less.first() {
+                let text = format!(
+                    "{} between net classes ask{} less than the nets of the two classes keep of every net (between {} and {}: {} mm asked, {} mm kept): the route keeps the larger, where KiCad asks what the rule does",
+                    if less.len() == 1 { "a rule".to_string() } else { format!("{} rules", less.len()) },
+                    if less.len() == 1 { "s" } else { "" },
+                    self.sc.classes[c].name,
+                    self.sc.classes[d].name,
+                    crate::json::num(asked),
+                    crate::json::num(kept)
+                );
+                self.note("rule", 0, None, text);
+            }
+        }
         // copper the board came with, and what it joins
         let came = (self.old.pieces.0 - self.ties.len(), self.old.pieces.1);
         if came != (0, 0) {

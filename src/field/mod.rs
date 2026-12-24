@@ -8,6 +8,11 @@
 //!
 //! Distances are in ticks of 0.01 mm, rounded down, `FAR` = far (a `Dist` holds 655 mm of them: a wide
 //! rail's half-width and a mains net's clearance fit, as a signal's do).
+//!
+//! One distance a node holds one clearance a net. Where a rule asks more between the nets of two classes
+//! only, the copper it is about is held a second time, each kind in a layer of its own (`PairCell`), as
+//! the distance to the copper itself; a net that is asked more of that copper reads the layer beside the
+//! cell, less what it is asked more (`Field::pair_s`, `Field::pair_d`; `route::pairs` says who reads what).
 
 use crate::geom::{seg_dist2, Shape};
 
@@ -43,6 +48,26 @@ const _: () = assert!(std::mem::size_of::<Cell>() == 16);
 pub const NO_DIR: u8 = 255;
 const EMPTY: Cell = Cell { sd1: FAR, sd2: FAR, dd1: FAR, dd2: FAR, sn1: 0, dn1: 0, toll_net: 0, fdir: NO_DIR, toll: 0 };
 
+/// One node of a layer (`Field::pcells`): the two fields of a cell again, for one kind of copper by
+/// itself, each distance that to the copper as it is, with no clearance in it.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct PairCell {
+    pub sd1: Dist,
+    pub sd2: Dist,
+    pub dd1: Dist,
+    pub dd2: Dist,
+    pub sn1: u16,
+    pub dn1: u16,
+}
+
+const _: () = assert!(std::mem::size_of::<PairCell>() == 12);
+
+const PEMPTY: PairCell = PairCell { sd1: FAR, sd2: FAR, dd1: FAR, dd2: FAR, sn1: 0, dn1: 0 };
+
+/// The layer of a net whose copper is in none (`Field::set_pairs`).
+pub const NO_LAYER: u16 = u16::MAX;
+
 /// What an object in the field is (docs/hooks.md, "Copper kind").
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -58,6 +83,13 @@ pub enum Kind {
     Zone,
     /// copper the board came with
     Existing,
+}
+
+impl Kind {
+    /// Copper of a net, which a rule between net classes is about; not the edge, a hole or a keep-out.
+    pub fn copper(self) -> bool {
+        !matches!(self, Kind::Edge | Kind::Hole | Kind::Keepout)
+    }
 }
 
 /// `job` of an object that no job laid.
@@ -105,6 +137,17 @@ pub struct Field {
     pub hole_reach: f64,
     /// Per node (y * w + x): how many live routed vias stand nearer than `hole_reach`.
     pub holes: Vec<u16>,
+    /// The layers (`PairCell`), per node and layer (`ci * pk + k`); empty on a board with no rule
+    /// between net classes.
+    pub pcells: Vec<PairCell>,
+    /// How many layers there are.
+    pub pk: usize,
+    /// Per net: the layer its copper is in, or NO_LAYER.
+    p_of: Vec<u16>,
+    /// Per layer: how far from copper its distance is recorded, mm.
+    p_reach: Vec<f64>,
+    /// Per net: how much wider than its copper a routed piece of it stands (`DynObj::r`), mm.
+    p_more: Vec<f64>,
 }
 
 #[inline]
@@ -151,6 +194,32 @@ impl Field {
             dirty_mark: vec![false; bw * bh * nl],
             hole_reach: 0.0,
             holes: vec![0; w * h],
+            pcells: Vec::new(),
+            pk: 0,
+            p_of: Vec::new(),
+            p_reach: Vec::new(),
+            p_more: Vec::new(),
+        }
+    }
+
+    /// Give the field its layers, before anything is recorded. `of`: per net, the layer its copper is
+    /// in, or NO_LAYER. `reach`: per layer, how far from copper its distance is recorded, mm. `more`: per
+    /// net, how much wider than its copper a routed piece of it stands in the field (`DynObj::r`).
+    pub fn set_pairs(&mut self, of: Vec<u16>, reach: Vec<f64>, more: Vec<f64>) {
+        debug_assert!(self.objs.is_empty());
+        self.pk = reach.len();
+        self.pcells = vec![PEMPTY; self.cells.len() * self.pk];
+        self.p_of = of;
+        self.p_reach = reach;
+        self.p_more = more;
+    }
+
+    /// The layer a net's copper of this kind is in, with how far its distance is recorded there.
+    #[inline]
+    fn layer_of(&self, net: u16, kind: Kind) -> Option<(usize, f64)> {
+        match self.p_of.get(net as usize) {
+            Some(&k) if k != NO_LAYER && kind.copper() => Some((k as usize, self.p_reach[k as usize])),
+            _ => None,
         }
     }
 
@@ -186,25 +255,46 @@ impl Field {
     }
 
     /// Record a fixed object. `extra` (mm) is how much more than the board's clearance it asks for
-    /// (the edge rule, a fiducial's own clearance); negative for less (a keep-out wants none).
-    pub fn stamp_static(&mut self, shape: &Shape, lmask: u32, net: u16, extra: f64) {
-        let reach = self.rmax + extra.max(0.0);
+    /// (the edge rule, a fiducial's own clearance); negative for less (a keep-out wants none). Copper
+    /// of a net that has a layer goes into the layer too, as it is.
+    pub fn stamp_static(&mut self, shape: &Shape, lmask: u32, net: u16, extra: f64, kind: Kind) {
+        let layer = self.layer_of(net, kind);
+        let reach = (self.rmax + extra.max(0.0)).max(layer.map_or(0.0, |(_, r)| r));
         let (bx0, by0, bx1, by1) = shape.bbox();
         let Some((x0, y0, x1, y1)) = self.range(bx0 - reach, by0 - reach, bx1 + reach, by1 + reach) else { return };
         for y in y0..=y1 {
             let py = self.wy(y);
             for x in x0..=x1 {
-                let d = shape.dist(self.wx(x), py) - extra;
-                if d >= self.rmax {
-                    continue;
+                let d0 = shape.dist(self.wx(x), py);
+                let d = d0 - extra;
+                if d < self.rmax {
+                    let q = quant(d);
+                    for l in 0..self.nl {
+                        if lmask & (1 << l) == 0 {
+                            continue;
+                        }
+                        let i = (l * self.h + y) * self.w + x;
+                        let c = &mut self.cells[i];
+                        if net == c.sn1 {
+                            if q < c.sd1 {
+                                c.sd1 = q;
+                            }
+                        } else if q < c.sd1 {
+                            c.sd2 = c.sd1;
+                            c.sd1 = q;
+                            c.sn1 = net;
+                        } else if q < c.sd2 {
+                            c.sd2 = q;
+                        }
+                    }
                 }
-                let q = quant(d);
+                let Some((k, _)) = layer.filter(|(_, r)| d0 < *r) else { continue };
+                let q = quant(d0);
                 for l in 0..self.nl {
                     if lmask & (1 << l) == 0 {
                         continue;
                     }
-                    let i = (l * self.h + y) * self.w + x;
-                    let c = &mut self.cells[i];
+                    let c = &mut self.pcells[((l * self.h + y) * self.w + x) * self.pk + k];
                     if net == c.sn1 {
                         if q < c.sd1 {
                             c.sd1 = q;
@@ -221,13 +311,34 @@ impl Field {
         }
     }
 
+    /// A routed object in its layer: the layer, the radius of its copper as it is, and how far from its
+    /// middle line the layer records it.
+    #[inline]
+    fn obj_layer(&self, o: &DynObj) -> Option<(usize, f64, f64)> {
+        let (k, reach) = self.layer_of(o.net, o.kind)?;
+        let r = o.r - self.p_more[o.net as usize];
+        Some((k, r, r + reach))
+    }
+
+    /// The nodes an object's distance is recorded at, in the field or in its layer: where it is filed.
     fn obj_range(&self, o: &DynObj) -> Option<(usize, usize, usize, usize)> {
-        let m = o.r + self.rmax;
+        let m = (o.r + self.rmax).max(self.obj_layer(o).map_or(0.0, |(_, _, lim)| lim));
         self.range(o.ax.min(o.bx) - m, o.ay.min(o.by) - m, o.ax.max(o.bx) + m, o.ay.max(o.by) + m)
     }
 
     /// Write one object's distances into the dynamic field, within `clip` (nodes, inclusive) on layer l.
     fn stamp_obj(&mut self, id: usize, l: usize, clip: (usize, usize, usize, usize)) {
+        // (one text built twice, as the search is: copper with no layer is written by code that has
+        // none to write to, and takes the time it took before there were layers)
+        if self.obj_layer(&self.objs[id]).is_some() {
+            self.stamp_obj_as::<true>(id, l, clip)
+        } else {
+            self.stamp_obj_as::<false>(id, l, clip)
+        }
+    }
+
+    /// `LAYER`: the object's copper has a layer (`obj_layer`).
+    fn stamp_obj_as<const LAYER: bool>(&mut self, id: usize, l: usize, clip: (usize, usize, usize, usize)) {
         let o = &self.objs[id];
         let Some((mut x0, mut y0, mut x1, mut y1)) = self.obj_range(o) else { return };
         x0 = x0.max(clip.0);
@@ -240,43 +351,62 @@ impl Field {
         let (ax, ay, bx, by, r, net) = (o.ax, o.ay, o.bx, o.by, o.r, o.net);
         let lim = r + self.rmax;
         let lim2 = lim * lim;
+        // (in its layer too, as it is: `PairCell`)
+        let layer = if LAYER { self.obj_layer(o) } else { None };
+        let (k, rk, limk2) = layer.map_or((0, 0.0, -1.0), |(k, rk, lim)| (k, rk, lim * lim));
         for y in y0..=y1 {
             let py = self.y0 + y as f64 * self.pitch;
             let row = (l * self.h + y) * self.w;
             for x in x0..=x1 {
                 let px = self.x0 + x as f64 * self.pitch;
                 let d2 = seg_dist2(px, py, ax, ay, bx, by);
-                if d2 >= lim2 {
-                    continue;
-                }
-                let q = quant(d2.sqrt() - r);
-                let c = &mut self.cells[row + x];
-                if net == c.dn1 {
-                    if q < c.dd1 {
+                if d2 < lim2 {
+                    let q = quant(d2.sqrt() - r);
+                    let c = &mut self.cells[row + x];
+                    if net == c.dn1 {
+                        if q < c.dd1 {
+                            c.dd1 = q;
+                        }
+                    } else if q < c.dd1 {
+                        c.dd2 = c.dd1;
                         c.dd1 = q;
+                        c.dn1 = net;
+                    } else if q < c.dd2 {
+                        c.dd2 = q;
                     }
-                } else if q < c.dd1 {
-                    c.dd2 = c.dd1;
-                    c.dd1 = q;
-                    c.dn1 = net;
-                } else if q < c.dd2 {
-                    c.dd2 = q;
+                }
+                if LAYER && d2 < limk2 {
+                    let q = quant(d2.sqrt() - rk);
+                    let c = &mut self.pcells[(row + x) * self.pk + k];
+                    if net == c.dn1 {
+                        if q < c.dd1 {
+                            c.dd1 = q;
+                        }
+                    } else if q < c.dd1 {
+                        c.dd2 = c.dd1;
+                        c.dd1 = q;
+                        c.dn1 = net;
+                    } else if q < c.dd2 {
+                        c.dd2 = q;
+                    }
                 }
             }
         }
     }
 
-    /// One object's distance at every cell it reaches: `mark(cell, ticks)`, as the dynamic field holds it.
-    pub fn obj_cells(&self, id: u32, mut mark: impl FnMut(usize, Dist)) {
+    /// One object's distance at every cell it reaches: `mark(cell, ticks)`, as the dynamic field holds
+    /// it; nearer by `beyond` mm, and that much further out, for a net that keeps `beyond` more from it
+    /// than the field holds (`route::pairs`).
+    pub fn obj_cells(&self, id: u32, beyond: f64, mut mark: impl FnMut(usize, Dist)) {
         let o = &self.objs[id as usize];
         let Some((x0, y0, x1, y1)) = self.obj_range(o) else { return };
-        let lim = o.r + self.rmax;
+        let lim = o.r + self.rmax + beyond;
         for l in self.layers_of(o.layer) {
             for y in y0..=y1 {
                 for x in x0..=x1 {
                     let d2 = seg_dist2(self.wx(x), self.wy(y), o.ax, o.ay, o.bx, o.by);
                     if d2 < lim * lim {
-                        mark(self.idx(l, y, x), quant(d2.sqrt() - o.r));
+                        mark(self.idx(l, y, x), quant(d2.sqrt() - o.r - beyond));
                     }
                 }
             }
@@ -398,6 +528,13 @@ impl Field {
                     c.dd2 = FAR;
                     c.dn1 = 0;
                 }
+                if self.pk != 0 {
+                    for c in &mut self.pcells[(row + x0) * self.pk..(row + x1 + 1) * self.pk] {
+                        c.dd1 = FAR;
+                        c.dd2 = FAR;
+                        c.dn1 = 0;
+                    }
+                }
             }
             let mut list = std::mem::take(&mut self.buckets[b]);
             list.retain(|&i| self.objs[i as usize].alive);
@@ -427,6 +564,13 @@ impl Field {
 
     /// The live routed copper of other nets within `reach` mm of a node on layer l: (job, net) pairs.
     pub fn foreign_near(&self, l: usize, y: usize, x: usize, net: u16, reach: f64, out: &mut Vec<(u32, u16)>) {
+        self.foreign_near_by(l, y, x, net, reach, |_| 0.0, out)
+    }
+
+    /// The same, where the net keeps further from some nets' copper than the field holds: `beyond(net
+    /// of the copper)` mm further (`route::pairs`; within what that copper's layer records).
+    #[allow(clippy::too_many_arguments)]
+    pub fn foreign_near_by(&self, l: usize, y: usize, x: usize, net: u16, reach: f64, beyond: impl Fn(u16) -> f64, out: &mut Vec<(u32, u16)>) {
         let b = (l * self.bh + (y >> BSHIFT)) * self.bw + (x >> BSHIFT);
         let (px, py) = (self.wx(x), self.wy(y));
         for &i in &self.buckets[b] {
@@ -435,10 +579,56 @@ impl Field {
                 continue;
             }
             let d = seg_dist2(px, py, o.ax, o.ay, o.bx, o.by).sqrt() - o.r;
-            if d < reach && !out.contains(&(o.job, o.net)) {
+            if d < reach + beyond(o.net) && !out.contains(&(o.job, o.net)) {
                 out.push((o.job, o.net));
             }
         }
+    }
+
+    /// The static clearance left for a net that reads layers: `d`, what the cell leaves it, or less
+    /// where copper in a layer is nearer once what the net is asked more of it is taken off. `foes`: the
+    /// layers the net reads, each with what it is asked more there, in ticks.
+    #[inline]
+    pub fn pair_s(&self, ci: usize, net: u16, foes: &[(u16, Dist)], mut d: Dist) -> Dist {
+        for &(k, more) in foes {
+            let c = &self.pcells[ci * self.pk + k as usize];
+            let v = if c.sn1 == net { c.sd2 } else { c.sd1 };
+            if v != FAR {
+                d = d.min(v.saturating_sub(more));
+            }
+        }
+        d
+    }
+
+    /// The dynamic clearance left for a net that reads layers (`pair_s`).
+    #[inline]
+    pub fn pair_d(&self, ci: usize, net: u16, foes: &[(u16, Dist)], mut d: Dist) -> Dist {
+        for &(k, more) in foes {
+            let c = &self.pcells[ci * self.pk + k as usize];
+            let v = if c.dn1 == net { c.dd2 } else { c.dd1 };
+            if v != FAR {
+                d = d.min(v.saturating_sub(more));
+            }
+        }
+        d
+    }
+
+    /// The net whose fixed copper leaves a net less than `t` in one of its layers, where one does.
+    pub fn pair_by(&self, ci: usize, net: u16, foes: &[(u16, Dist)], t: Dist) -> Option<u16> {
+        foes.iter().find_map(|&(k, more)| {
+            let c = &self.pcells[ci * self.pk + k as usize];
+            (c.sn1 != net && c.sd1 != FAR && c.sd1.saturating_sub(more) < t).then_some(c.sn1)
+        })
+    }
+
+    /// Is the routed copper that leaves the net less than `t` in one of its layers that of a net of
+    /// `shun`? (As a cell tells it: by the nearest copper there, where that is not the net's own.)
+    #[inline]
+    pub fn pair_shun(&self, ci: usize, net: u16, foes: &[(u16, Dist)], t: Dist, shun: &[u16]) -> bool {
+        foes.iter().any(|&(k, more)| {
+            let c = &self.pcells[ci * self.pk + k as usize];
+            c.dn1 != net && c.dd1 != FAR && c.dd1.saturating_sub(more) < t && shun.contains(&c.dn1)
+        })
     }
 }
 
@@ -478,7 +668,7 @@ mod tests {
         let a = f.add_obj(track(1, 0, 1.0, false));
         f.add_obj(track(1, 1, 3.0, true));
         let mut got: Vec<(usize, Dist)> = Vec::new();
-        f.obj_cells(a, |ci, d| got.push((ci, d)));
+        f.obj_cells(a, 0.0, |ci, d| got.push((ci, d)));
         let at = |x: f64, y: f64| f.idx(0, f.node_near(x, y).1, f.node_near(x, y).0);
         assert!(got.contains(&(at(2.0, 1.0), 0)), "on the track");
         assert!(got.iter().any(|&(ci, d)| ci == at(2.0, 1.3) && d == f.cells[ci].dd1 && d > 0), "beside it, as the field has it");
@@ -503,5 +693,71 @@ mod tests {
         f.set_locked(&[held], false);
         assert_eq!(f.remove_objs(&[held]), 0);
         assert_eq!(f.cells[on_held].dd1, FAR);
+    }
+
+    /// (a count of ticks, to the tick the rounding of a sum leaves open)
+    fn near(got: Dist, want: Dist) -> bool {
+        (got as i32 - want as i32).abs() <= 1
+    }
+
+    #[test]
+    fn a_layer_holds_a_nets_copper_as_it_is_further_out_than_the_field() {
+        // the field records copper to 0.5 mm; net 2's copper has a layer, which records it to 1 mm; a
+        // routed piece of net 2 stands 0.1 mm wider in the field than its copper is
+        let mut f = Field::new(0.0, 0.0, 6.0, 6.0, 0.1, 2, 0.5, (0.0, 0.0));
+        f.set_pairs(vec![NO_LAYER, NO_LAYER, 0, NO_LAYER], vec![1.0], vec![0.0, 0.0, 0.1, 0.0]);
+        let at = |f: &Field, x: f64, y: f64| f.idx(0, f.node_near(x, y).1, f.node_near(x, y).0);
+        // a pad of net 2 that asks 0.1 mm more than the board: nearer by that in the cell, as it is in
+        // the layer
+        f.stamp_static(&Shape::Circle { x: 3.0, y: 4.0, r: 0.5 }, 1, 2, 0.1, Kind::Pad);
+        let (c3, c8, c12) = (at(&f, 3.8, 4.0), at(&f, 4.3, 4.0), at(&f, 4.7, 4.0));
+        assert!(near(f.cells[c3].sd1, 20) && near(f.pcells[c3].sd1, 30) && f.pcells[c3].sn1 == 2);
+        assert!(f.cells[c8].sd1 == FAR && near(f.pcells[c8].sd1, 80), "past the field's reach, within the layer's");
+        assert!(f.cells[c12].sd1 == FAR && f.pcells[c12].sd1 == FAR, "past both");
+        assert_eq!(f.pcells[f.idx(1, f.node_near(3.8, 4.0).1, f.node_near(3.8, 4.0).0)].sd1, FAR, "on the pad's layer only");
+        // what is not copper of the net, and the copper of a net that has no layer, are in none
+        f.stamp_static(&Shape::Circle { x: 1.0, y: 4.0, r: 0.2 }, 1, 2, 0.0, Kind::Hole);
+        f.stamp_static(&Shape::Circle { x: 1.0, y: 5.0, r: 0.2 }, 1, 1, 0.0, Kind::Pad);
+        assert!(f.cells[at(&f, 1.4, 4.0)].sd1 != FAR && f.pcells[at(&f, 1.4, 4.0)].sd1 == FAR);
+        assert!(f.cells[at(&f, 1.4, 5.0)].sd1 != FAR && f.pcells[at(&f, 1.4, 5.0)].sd1 == FAR);
+        // a net that is asked 0.6 mm more of net 2's copper reads the layer less that; net 2 itself reads
+        // past its own
+        assert!(near(f.pair_s(c8, 3, &[(0, 60)], sdist(&f.cells[c8], 3)), 20));
+        assert_eq!(f.pair_s(c8, 2, &[(0, 60)], sdist(&f.cells[c8], 2)), FAR);
+        assert_eq!(f.pair_s(c8, 3, &[], sdist(&f.cells[c8], 3)), FAR, "a net that reads no layer has the cell's");
+        // a routed track of net 2, 0.2 mm wide, 0.1 mm wider in the field
+        let t = f.add_obj(DynObj { kind: Kind::Track, net: 2, job: 7, locked: false, layer: 0, ax: 1.0, ay: 1.0, bx: 4.0, by: 1.0, r: 0.2, alive: true });
+        let (d4, d9) = (at(&f, 2.0, 1.4), at(&f, 2.0, 1.9));
+        assert!(near(f.cells[d4].dd1, 20) && near(f.pcells[d4].dd1, 30) && f.pcells[d4].dn1 == 2);
+        assert!(f.cells[d9].dd1 == FAR && near(f.pcells[d9].dd1, 80));
+        assert!(near(f.pair_d(d9, 3, &[(0, 60)], ddist(&f.cells[d9], 3)), 20));
+        assert_eq!(f.pair_d(d9, 2, &[(0, 60)], ddist(&f.cells[d9], 2)), FAR, "net 2 itself reads past its own");
+        assert!(f.pair_shun(d9, 3, &[(0, 60)], 30, &[2]) && !f.pair_shun(d9, 3, &[(0, 60)], 10, &[2]) && !f.pair_shun(d9, 3, &[(0, 60)], 30, &[1]));
+        // who is too near a node: nobody as the field holds it, the track for a net that keeps 0.5 mm more
+        let (x, y) = f.node_near(2.0, 1.9);
+        let mut hit = Vec::new();
+        f.foreign_near(0, y, x, 3, 0.3, &mut hit);
+        assert!(hit.is_empty());
+        f.foreign_near_by(0, y, x, 3, 0.3, |of| if of == 2 { 0.5 } else { 0.0 }, &mut hit);
+        assert_eq!(hit, [(7, 2)]);
+        // and its cells as such a net reads them
+        let mut got: Vec<(usize, Dist)> = Vec::new();
+        f.obj_cells(t, 0.0, |ci, d| got.push((ci, d)));
+        assert!(!got.iter().any(|&(ci, _)| ci == d9));
+        got.clear();
+        f.obj_cells(t, 0.5, |ci, d| got.push((ci, d)));
+        assert!(got.iter().any(|&(ci, d)| ci == d9 && near(d, 20)));
+        // lifted, it leaves the layer as it leaves the field; the pad stays in both
+        assert_eq!(f.remove_objs(&[t]), 0);
+        assert!(f.cells[d4].dd1 == FAR && f.pcells[d4].dd1 == FAR && f.pcells[d9].dd1 == FAR && f.pcells[d9].dn1 == 0);
+        assert!(near(f.pcells[c3].sd1, 30));
+        // a second track beside the place of the first is found again where the first was lifted
+        let a = f.add_obj(DynObj { kind: Kind::Track, net: 2, job: 8, locked: false, layer: 0, ax: 1.0, ay: 1.0, bx: 4.0, by: 1.0, r: 0.2, alive: true });
+        let b = f.add_obj(DynObj { kind: Kind::Track, net: 2, job: 9, locked: false, layer: 0, ax: 1.0, ay: 2.4, bx: 4.0, by: 2.4, r: 0.2, alive: true });
+        assert!(near(f.pcells[d9].dd1, 40), "the nearer of the two: {}", f.pcells[d9].dd1);
+        f.remove_objs(&[b]);
+        assert!(near(f.pcells[d9].dd1, 80), "the one that stays, laid again: {}", f.pcells[d9].dd1);
+        f.remove_objs(&[a]);
+        assert_eq!(f.pcells[d9].dd1, FAR);
     }
 }

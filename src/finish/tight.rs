@@ -1,6 +1,6 @@
 //! Pull tight: a found path redrawn as the fewest straight runs and 45 degree elbows the field allows.
 
-use crate::field::{ddist, sdist, NO_DIR};
+use crate::field::NO_DIR;
 use crate::search::{DX, DY};
 use crate::passes::{Pass, Step};
 use crate::route::stub::Held;
@@ -36,11 +36,10 @@ impl Router {
                     }
                 }
             }
-            let c = &self.f.cells[self.f.idx(l, ny as usize, nx as usize)];
-            let d = sdist(c, net).min(ddist(c, net));
-            let p = &self.f.cells[self.f.idx(l, (ny - dy) as usize, (nx - dx) as usize)];
+            let room = |i: usize| self.sroom(i, net).min(self.droom(i, net));
+            let d = room(i);
             // (a step the grid is not sure of is measured, as the search measured it)
-            let narrow = if d < h.t_nom || sdist(p, net).min(ddist(p, net)) < h.t_nom { self.step_way(h, net, l, ((nx - dx) as usize, (ny - dy) as usize), (nx as usize, ny as usize))? } else { false };
+            let narrow = if d < h.t_nom || room(self.f.idx(l, (ny - dy) as usize, (nx - dx) as usize)) < h.t_nom { self.step_way(h, net, l, ((nx - dx) as usize, (ny - dy) as usize), (nx as usize, ny as usize))? } else { false };
             // (a node another net's cost term prices counts like a stub's: the search paid to keep
             // out of a pin's lane, and the redrawing does not take the track back into it)
             n += narrow as u32 + (!h.wide && h.t_nom > h.t_min && d < h.t_nom) as u32 + (self.costs.step_price(&self.f, self.f.idx(l, ny as usize, nx as usize), net, 1) > 0) as u32;
@@ -141,9 +140,8 @@ impl Router {
                 let (_, y, x) = run[k];
                 let i = self.f.idx(l, y as usize, x as usize);
                 let narrow = k > 0 && self.step_fixed(h, net, l, (run[k - 1].2 as usize, run[k - 1].1 as usize), (x as usize, y as usize)) == Some(true);
-                let c = &self.f.cells[i];
                 // (a net that is not held to its width, a pair's centre line: a node too tight for it)
-                let tight = !h.wide && h.t_nom > h.t_min && (sdist(c, net) < h.t_nom || ddist(c, net) < h.t_nom);
+                let tight = !h.wide && h.t_nom > h.t_min && (self.sroom(i, net) < h.t_nom || self.droom(i, net) < h.t_nom);
                 narrow as u32 + tight as u32 + (self.costs.step_price(&self.f, i, net, 1) > 0) as u32
             })
             .collect();

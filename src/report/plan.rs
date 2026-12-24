@@ -139,7 +139,15 @@ pub fn plan_json(r: &Router, note: &str, read_s: f64, total_s: f64) -> String {
         .iter()
         .filter(|x| !x.way.is_empty())
         .map(|x| {
-            let way: Vec<String> = x.way.iter().map(|b| format!("{{\"what\": {}, \"net\": {}, \"pad\": {}, \"at\": [{}, {}], \"mm\": {:.2}}}", quote(b.what), quote(&b.net), b.pad.as_ref().map_or("null".to_string(), |p| quote(p)), num(b.at.0), num(b.at.1), b.mm)).collect();
+            let way: Vec<String> = x
+                .way
+                .iter()
+                .map(|b| {
+                    // (where a rule between classes is what holds the net off it: the rule's classes, and what it asks)
+                    let rule = b.rule.as_ref().map_or(String::new(), |(c, d, mm)| format!(", \"rule\": {{\"classes\": [{}, {}], \"mm\": {}}}", quote(c), quote(d), num(*mm)));
+                    format!("{{\"what\": {}, \"net\": {}, \"pad\": {}, \"at\": [{}, {}], \"mm\": {:.2}{}}}", quote(b.what), quote(&b.net), b.pad.as_ref().map_or("null".to_string(), |p| quote(p)), num(b.at.0), num(b.at.1), b.mm, rule)
+                })
+                .collect();
             format!("\n  {{\"net\": {}, \"mm\": {:.2}, \"straight\": {:.2}, \"round\": {:.2}, \"detours\": {}, \"way\": [{}]}}", quote(&x.net), x.mm, x.straight, x.round, x.detours(), way.join(", "))
         })
         .collect();
@@ -379,7 +387,7 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
             r.stats.cuts,
             r.stats.route_s - r.stats.search_s - r.stats.lay_s - r.stats.lift_s - r.stats.cut_s
         ));
-        for n in r.notes.iter().filter(|n| n.kind == "stub") {
+        for n in r.notes.iter().filter(|n| n.kind == "stub" || n.kind == "rule") {
             out.push(format!("  {}: {}{}", n.kind, if n.net == 0 { String::new() } else { format!("{}: ", r.sc.nets[n.net as usize].name) }, n.detail));
         }
     }

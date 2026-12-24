@@ -264,7 +264,7 @@ impl Router {
             for &ci in &self.jobs[j].clash_cells {
                 let (l, y, x) = (ci / per, (ci % per) / self.f.w, ci % self.f.w);
                 let mut hit: Vec<(u32, u16)> = Vec::new();
-                self.f.foreign_near(l, y, x, net, reach, &mut hit);
+                self.foreign_near(l, y, x, net, reach, &mut hit);
                 for (_, n) in hit {
                     if !who.iter().any(|w| w.0 == n) {
                         who.push((n, (self.f.wx(x), self.f.wy(y))));

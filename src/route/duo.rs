@@ -210,7 +210,10 @@ fn sizes(sc: &Scene, i: usize) -> (f64, f64, f64) {
     let (p, n) = (sc.pairs[i].p as usize, sc.pairs[i].n as usize);
     let clr = sc.rules.clearance.max(sc.nets[p].clearance).max(sc.nets[n].clearance);
     let width = sc.pairs[i].width.unwrap_or(sc.nets[p].width.max(sc.nets[n].width));
-    (width, sc.pairs[i].gap.unwrap_or(clr).max(clr), clr)
+    // (the two keep from each other what any two nets do: where a rule between their classes asks more
+    // than their clearance, that)
+    let apart = clr.max(super::pairs::between(sc, sc.nets[p].netclass, sc.nets[n].netclass));
+    (width, sc.pairs[i].gap.unwrap_or(apart).max(apart), clr)
 }
 
 /// How far the board's own copper carries a pair side by side, in mm: the straight track of its one
@@ -489,16 +492,21 @@ impl Router {
             // (the first clear node out from the port and no nearer it than the pair's half pitch: the line
             // leaves the port forward, and two tracks `d` either side of it have no room to turn sooner, the
             // inner one's corner standing d * tan(turn / 2) before the line's)
-            let node = (0..=(far / pitch) as usize).map(|k| self.f.node_near(q.0 + a.0 * k as f64 * pitch, q.1 + a.1 * k as f64 * pitch)).find(|&(x, y)| x > 0 && y > 0 && x + 1 < self.f.w && y + 1 < self.f.h && crate::field::sdist(&self.f.cells[self.f.idx(layer, y, x)], net) >= t_min && (self.f.wx(x) - q.0) * a.0 + (self.f.wy(y) - q.1) * a.1 >= d - 1e-9);
+            let node = (0..=(far / pitch) as usize).map(|k| self.f.node_near(q.0 + a.0 * k as f64 * pitch, q.1 + a.1 * k as f64 * pitch)).find(|&(x, y)| x > 0 && y > 0 && x + 1 < self.f.w && y + 1 < self.f.h && self.sroom(self.f.idx(layer, y, x), net) >= t_min && (self.f.wx(x) - q.0) * a.0 + (self.f.wy(y) - q.1) * a.1 >= d - 1e-9);
             // (the two tracks have their way out of the pads, and the line no node: what stands too near it)
             if let (None, Some(y)) = (node, why.as_deref_mut()) {
                 y.far = far;
                 for k in 0..=(far / pitch) as usize {
                     let (x, yy) = self.f.node_near(q.0 + a.0 * k as f64 * pitch, q.1 + a.1 * k as f64 * pitch);
                     if x > 0 && yy > 0 && x + 1 < self.f.w && yy + 1 < self.f.h {
-                        let c = &self.f.cells[self.f.idx(layer, yy, x)];
+                        let ci = self.f.idx(layer, yy, x);
+                        let c = &self.f.cells[ci];
                         if crate::field::sdist(c, net) < t_min && !y.by.contains(&c.sn1) {
                             y.by.push(c.sn1);
+                        }
+                        // (and the net a rule between classes keeps the line further from)
+                        if let Some(n) = self.f.pair_by(ci, net, self.foes(net), t_min).filter(|n| !y.by.contains(n)) {
+                            y.by.push(n);
                         }
                     }
                 }
@@ -784,9 +792,8 @@ impl Router {
                     let u = (k as f64 * step / 2.0 / len.max(1e-9)).min(1.0);
                     let at = (sg[0].0 + (sg[1].0 - sg[0].0) * u, sg[0].1 + (sg[1].1 - sg[0].1) * u);
                     let (x, y) = self.f.node_near(at.0, at.1);
-                    let c = &self.f.cells[self.f.idx(layer, y, x)];
                     let dd = hypot(self.f.wx(x) - at.0, self.f.wy(y) - at.1);
-                    if x == 0 || y == 0 || x + 1 >= self.f.w || y + 1 >= self.f.h || crate::field::sdist(c, own) < t || crate::field::ddist(c, own) < t {
+                    if x == 0 || y == 0 || x + 1 >= self.f.w || y + 1 >= self.f.h || self.sroom(self.f.idx(layer, y, x), own) < t || self.droom(self.f.idx(layer, y, x), own) < t {
                         continue;
                     }
                     let node = (layer as u8, y as u16, x as u16);

@@ -3,8 +3,9 @@
 //!
 //! The straight way is the shortest tree over the net's pad centres. Along each of its legs, on the
 //! layer of the pads it joins, every other net's track, via and pad the leg passes through is named with
-//! how much of the leg it covers. A net with a pour is left out (its pour is its way), and so is one with
-//! no track. Going round a thing that covers `c` mm of the leg costs a track about `(sqrt 2 - 1)(c + w +
+//! how much of the leg it covers. Copper that a rule between the two nets' classes holds the net further
+//! off than their own clearances do is as much wider as the rule asks more, and is named with the rule.
+//! A net with a pour is left out (its pour is its way), and so is one with no track. Going round a thing that covers `c` mm of the leg costs a track about `(sqrt 2 - 1)(c + w +
 //! 2 clearance)` more than the straight leg (out and back at 45 degrees past its near and far edge); a
 //! net longer than its straight way by more than that sum over what stands in it has a detour its
 //! blockers do not account for, and gets a line.
@@ -23,6 +24,9 @@ pub struct Blocker {
     /// where the leg first meets it, and how much of the leg it covers, mm
     pub at: (f64, f64),
     pub mm: f64,
+    /// where a rule between the two nets' classes asks more between them than their own clearances:
+    /// the rule's two classes by name, and what it asks, mm
+    pub rule: Option<(String, String, f64)>,
 }
 
 pub struct Row {
@@ -52,9 +56,15 @@ impl Row {
         let way: Vec<String> = self
             .way
             .iter()
-            .map(|b| match (&b.pad, b.what) {
-                (Some(p), _) => format!("pad {} ({}) at {:.1},{:.1}", p, if b.net.is_empty() { "no net" } else { &b.net }, b.at.0, b.at.1),
-                (None, what) => format!("a {} of {} at {:.1},{:.1}", what, b.net, b.at.0, b.at.1),
+            .map(|b| {
+                let it = match (&b.pad, b.what) {
+                    (Some(p), _) => format!("pad {} ({}) at {:.1},{:.1}", p, if b.net.is_empty() { "no net" } else { &b.net }, b.at.0, b.at.1),
+                    (None, what) => format!("a {} of {} at {:.1},{:.1}", what, b.net, b.at.0, b.at.1),
+                };
+                match &b.rule {
+                    Some((x, y, mm)) => format!("{}, kept {:.2} mm off by the rule between the classes {} and {}", it, mm, x, y),
+                    None => it,
+                }
             })
             .collect();
         format!("astar: in the way: {}: {:.1} mm laid for {:.1} mm straight between its pads; on the straight way: {}", self.net, self.mm, self.straight, way.join("; "))
@@ -116,22 +126,25 @@ pub fn rows(r: &Router) -> Vec<Row> {
     for (pi, p) in sc.pads.iter().enumerate() {
         things.push((p.net, Thing::Pad(pi)));
     }
-    // buckets a millimetre square
+    // buckets a millimetre square (a thing in each it may reach: its copper, and as far beyond as a rule
+    // between classes can hold a net off it)
     let key = |x: f64, y: f64| ((x.floor() as i32), (y.floor() as i32));
     let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
-    for (i, (_, t)) in things.iter().enumerate() {
+    for (i, (net, t)) in things.iter().enumerate() {
         let (x0, y0, x1, y1) = match t {
             Thing::Seg { a, b, half, .. } => (a.0.min(b.0) - half, a.1.min(b.1) - half, a.0.max(b.0) + half, a.1.max(b.1) + half),
             Thing::Pad(pi) => sc.pads[*pi].shape.bbox(),
         };
-        let ((kx0, ky0), (kx1, ky1)) = (key(x0, y0), key(x1, y1));
+        let more = r.most_asked(*net);
+        let ((kx0, ky0), (kx1, ky1)) = (key(x0 - more, y0 - more), key(x1 + more, y1 + more));
         for kx in kx0..=kx1 {
             for ky in ky0..=ky1 {
                 grid.entry((kx, ky)).or_default().push(i);
             }
         }
     }
-    let on = |t: &Thing, x: f64, y: f64, front: bool, rear: bool| -> bool {
+    // (`wider`: how much further than the two nets' own clearances a rule holds the leg's net off the thing)
+    let on = |t: &Thing, x: f64, y: f64, front: bool, rear: bool, wider: f64| -> bool {
         match t {
             Thing::Seg { a, b, half, layer, via } => {
                 if !*via && !((front && *layer == 0) || (rear && *layer == back)) {
@@ -140,11 +153,11 @@ pub fn rows(r: &Router) -> Vec<Row> {
                 let (dx, dy) = (b.0 - a.0, b.1 - a.1);
                 let l = dx * dx + dy * dy;
                 let u = if l == 0.0 { 0.0 } else { (((x - a.0) * dx + (y - a.1) * dy) / l).clamp(0.0, 1.0) };
-                hypot(x - a.0 - u * dx, y - a.1 - u * dy) <= *half
+                hypot(x - a.0 - u * dx, y - a.1 - u * dy) <= *half + wider
             }
             Thing::Pad(pi) => {
                 let p = &sc.pads[*pi];
-                (p.tht || (front && !p.back) || (rear && p.back)) && p.shape.dist(x, y) <= 0.0
+                (p.tht || (front && !p.back) || (rear && p.back)) && p.shape.dist(x, y) <= wider
             }
         }
     };
@@ -154,6 +167,7 @@ pub fn rows(r: &Router) -> Vec<Row> {
         if poured[ni] || n.pads.len() < 2 || laid[ni] <= 0.0 {
             continue;
         }
+        let wider = |of: u16| (r.asked(ni as u16, of) - r.net_clr(ni as u16).max(r.net_clr(of))).max(0.0);
         // the shortest tree over the pad centres
         let k = n.pads.len();
         let at = |i: usize| (sc.pads[n.pads[i]].x, sc.pads[n.pads[i]].y);
@@ -187,7 +201,7 @@ pub fn rows(r: &Router) -> Vec<Row> {
                 let (x, y) = (p.0 + (q.0 - p.0) * s as f64 / steps as f64, p.1 + (q.1 - p.1) * s as f64 / steps as f64);
                 let Some(cell) = grid.get(&key(x, y)) else { continue };
                 for &ti in cell {
-                    if things[ti].0 as usize == ni || !on(&things[ti].1, x, y, front, rear) {
+                    if things[ti].0 as usize == ni || !on(&things[ti].1, x, y, front, rear, wider(things[ti].0)) {
                         continue;
                     }
                     match way.iter_mut().find(|w| w.0 == ti) {
@@ -210,7 +224,10 @@ pub fn rows(r: &Router) -> Vec<Row> {
             match seen.iter_mut().find(|b| b.what == what && b.net == name && b.pad == pad && (what != "via" || hypot(b.at.0 - pt.0, b.at.1 - pt.1) < 1.0)) {
                 Some(b) if what == "track" => b.mm += mm,
                 Some(b) => b.mm = b.mm.max(mm),
-                None => seen.push(Blocker { what, net: name, pad, at: pt, mm }),
+                None => {
+                    let rule = (wider(*net) > 0.0).then(|| crate::route::pairs::holds(sc, n.netclass, sc.nets[*net as usize].netclass)).flatten().map(|p| (sc.classes[p.a].name.clone(), sc.classes[p.b].name.clone(), p.clearance));
+                    seen.push(Blocker { what, net: name, pad, at: pt, mm, rule })
+                }
             }
         }
         let round: f64 = seen.iter().map(|b| (std::f64::consts::SQRT_2 - 1.0) * (b.mm + n.width + 2.0 * r.net_clr(ni as u16))).sum();

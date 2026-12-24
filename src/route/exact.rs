@@ -1,7 +1,9 @@
 //! The exact index: the fixed copper as shapes, for the questions the grid cannot answer.
 
+use super::pairs::PairTab;
 use crate::field::{Field, Kind};
 use crate::geom::{Shape, SLACK};
+use std::sync::Arc;
 
 /// The fixed copper as shapes, for exact questions the grid cannot answer (is this off-grid piece of
 /// track clear?).
@@ -49,14 +51,18 @@ pub struct StaticIndex {
     pub(crate) ny: usize,
     pub(crate) reach: f64,
     pub(crate) buckets: Vec<Vec<u32>>,
+    /// what the rules between net classes ask between two nets, where the board has such a rule
+    pub(crate) pairs: Option<Arc<PairTab>>,
 }
 
 impl StaticIndex {
-    pub(crate) fn new(minx: f64, miny: f64, maxx: f64, maxy: f64, reach: f64) -> StaticIndex {
+    /// `reach`: how far from a piece of track fixed copper is asked after (the most any net keeps, and
+    /// where `pairs` ask more between two nets, that).
+    pub(crate) fn new(minx: f64, miny: f64, maxx: f64, maxy: f64, reach: f64, pairs: Option<Arc<PairTab>>) -> StaticIndex {
         let cell = 2.0;
         let nx = ((maxx - minx) / cell).ceil() as usize + 2;
         let ny = ((maxy - miny) / cell).ceil() as usize + 2;
-        StaticIndex { objs: Vec::new(), x0: minx - cell, y0: miny - cell, cell, nx, ny, reach, buckets: vec![Vec::new(); nx * ny] }
+        StaticIndex { objs: Vec::new(), x0: minx - cell, y0: miny - cell, cell, nx, ny, reach, buckets: vec![Vec::new(); nx * ny], pairs }
     }
     pub(crate) fn bucket(&self, x: f64, y: f64) -> (usize, usize) {
         let bx = ((x - self.x0) / self.cell).floor().clamp(0.0, (self.nx - 1) as f64) as usize;
@@ -92,11 +98,13 @@ impl StaticIndex {
         false
     }
     /// Is a straight piece of track a-b of half-width `half` at least `clr` from every other net's fixed
-    /// copper? Measured exactly, piece against shape, and to within `SLACK`, as everywhere.
+    /// copper, and as far from each net's copper as a rule between its class and that net's asks?
+    /// Measured exactly, piece against shape, and to within `SLACK`, as everywhere.
     pub(crate) fn track_clear(&self, a: (f64, f64), b: (f64, f64), half: f64, clr: f64, lmask: u32, net: u16) -> bool {
         let (bx0, by0) = self.bucket(a.0.min(b.0), a.1.min(b.1));
         let (bx1, by1) = self.bucket(a.0.max(b.0), a.1.max(b.1));
         let need = half + clr - SLACK;
+        let pairs = self.pairs.as_deref();
         for by in by0..=by1 {
             for bx in bx0..=bx1 {
                 for &i in &self.buckets[by * self.nx + bx] {
@@ -104,8 +112,16 @@ impl StaticIndex {
                     if o.lmask & lmask == 0 || (o.net == net && net != 0) {
                         continue;
                     }
-                    if o.shape.dist_seg(a, b) - o.extra < need {
+                    let d = o.shape.dist_seg(a, b);
+                    if d - o.extra < need {
                         return false;
+                    }
+                    // (a rule between two classes is about copper, as it is: no clearance of the object's
+                    // own is in the distance)
+                    if let Some(t) = pairs.filter(|_| o.kind.copper()) {
+                        if d < half + t.ask(net, o.net) - SLACK {
+                            return false;
+                        }
                     }
                 }
             }
@@ -122,6 +138,8 @@ pub struct Tight<'a> {
     /// than the board's that is
     pub clr: &'a [f64],
     pub more: &'a [f64],
+    /// what the rules between net classes ask between two nets, where the board has such a rule
+    pub pairs: Option<&'a PairTab>,
 }
 
 impl Tight<'_> {
@@ -132,7 +150,8 @@ impl Tight<'_> {
 
     /// How far short of its clearance from a piece of routed copper the piece a-b is, when it is.
     fn short(&self, o: &crate::field::DynObj, a: (f64, f64), b: (f64, f64), half: f64, net: u16) -> bool {
-        let need = half + (o.r - self.more[o.net as usize]) + self.clr[net as usize].max(self.clr[o.net as usize]) - SLACK;
+        let clr = self.clr[net as usize].max(self.clr[o.net as usize]);
+        let need = half + (o.r - self.more[o.net as usize]) + self.pairs.map_or(clr, |t| clr.max(t.ask(net, o.net))) - SLACK;
         crate::geom::seg_seg_dist2(a, b, (o.ax, o.ay), (o.bx, o.by)) < need * need
     }
 

@@ -1,7 +1,6 @@
 //! Where a pad's track may start: its access nodes; and where a via may stand.
 
 use super::Router;
-use crate::field::sdist;
 use std::collections::HashMap;
 use crate::geom::{hypot, Shape};
 
@@ -74,7 +73,7 @@ impl Router {
                         if pad.shape.dist(f.wx(x), f.wy(y)) > 0.0 {
                             continue;
                         }
-                        if sdist(&f.cells[f.idx(l, y, x)], pad.net) < t {
+                        if self.sroom(f.idx(l, y, x), pad.net) < t {
                             continue;
                         }
                         cand.push((d, x, y));

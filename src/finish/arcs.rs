@@ -14,6 +14,7 @@
 
 use crate::geom::{arc_points, hypot, seg_seg_dist2};
 use crate::passes::{Pass, Step};
+use crate::route::pairs::PairTab;
 use crate::route::Router;
 use std::collections::HashMap;
 
@@ -83,10 +84,11 @@ impl SegIndex {
         self.segs.push(s);
         id
     }
-    /// Is a piece of track a-b of this net at least its clearance from every other net's routed copper?
-    fn clear(&self, a: (f64, f64), b: (f64, f64), half: f64, net: u16, lmask: u32, clr: &[f64]) -> bool {
+    /// Is a piece of track a-b of this net at least its clearance from every other net's routed copper,
+    /// and as far from each net's as a rule between its class and that net's asks (`pairs`)?
+    fn clear(&self, a: (f64, f64), b: (f64, f64), half: f64, net: u16, lmask: u32, clr: &[f64], pairs: Option<&PairTab>) -> bool {
         let mine = clr[net as usize];
-        let grow = half + clr.iter().cloned().fold(0.0, f64::max) + EPS + CHORD + 1e-6;
+        let grow = half + clr.iter().cloned().fold(0.0, f64::max).max(pairs.map_or(0.0, |t| t.most(net))) + EPS + CHORD + 1e-6;
         let (x0, x1) = (self.bx(a.0.min(b.0) - grow), self.bx(a.0.max(b.0) + grow));
         let (y0, y1) = (self.by(a.1.min(b.1) - grow), self.by(a.1.max(b.1) + grow));
         for y in y0..=y1 {
@@ -96,7 +98,7 @@ impl SegIndex {
                     if s.net == net || s.lmask & lmask == 0 {
                         continue;
                     }
-                    let need = half + s.half + mine.max(clr[s.net as usize]) + EPS + CHORD;
+                    let need = half + s.half + mine.max(clr[s.net as usize]).max(pairs.map_or(0.0, |t| t.ask(net, s.net))) + EPS + CHORD;
                     if seg_seg_dist2(a, b, s.a, s.b) < need * need {
                         return false;
                     }
@@ -246,7 +248,9 @@ impl Router {
                     ok = ok && self.arc_keeps_marks(net, layer, s, c.p, e, &chords);
                     if ok {
                         for w in chords.windows(2) {
-                            if !self.statics.track_clear(w[0], w[1], half, clr[net as usize] + EPS, lmask, net) || !idx.clear(w[0], w[1], half, net, lmask, &clr) {
+                            // (`EPS` is kept as width: beyond the net's clearance, and beyond what a rule
+                            // between classes asks of the piece)
+                            if !self.statics.track_clear(w[0], w[1], half + EPS, clr[net as usize], lmask, net) || !idx.clear(w[0], w[1], half, net, lmask, &clr, self.pair_tab.as_deref()) {
                                 ok = false;
                                 break;
                             }

@@ -17,6 +17,7 @@ mod mend;
 mod negotiate;
 pub(crate) mod net;
 mod old;
+pub(crate) mod pairs;
 mod probe;
 mod redraw;
 pub(crate) mod solve;
@@ -218,6 +219,9 @@ pub struct Router {
     /// per net: the clearance it keeps and how much more than the board's that is (`Tight`)
     pub(crate) clr_tab: Vec<f64>,
     pub(crate) more_tab: Vec<f64>,
+    /// what the rules between net classes ask between two nets, and which nets read which layer of
+    /// the field for it (`pairs`); None on a board with no such rule
+    pub(crate) pair_tab: Option<std::sync::Arc<pairs::PairTab>>,
     /// the nets whose copper the net being mended went through, this try, and those the next try keeps
     /// off (`mend`)
     /// the nets kept to layers, and where each may run (`search::Keep`)
@@ -589,7 +593,12 @@ impl Router {
             k.t
         }
     }
-    /// How much further than the board's clearance other nets keep from this net's copper.
+    /// May the net lay the board's small via where its own does not fit. Not a net that keeps more than
+    /// the board's clearance, nor one that a rule between classes asks more of: the small via's sites are
+    /// the board's, found with its clearance alone. (The search: `Query::t_via_fixed`.)
+    pub(crate) fn small_via(&self, net: u16) -> bool {
+        self.t_via_s != 0 && self.kind(net).small && self.t_via_of(net) == self.kind(net).t && self.foes(net).is_empty()
+    }
     /// Is the via net lays at node (x, y) the small one: the full one where it stands clear of routed
     /// copper, else the small one where that does; when neither does, the largest the fixed copper allows
     /// (the search prices a via the same way).
@@ -597,7 +606,7 @@ impl Router {
         let i = y * self.f.w + x;
         let bit = |m: &[u64]| m.get(i >> 6).map_or(false, |w| w & (1 << (i & 63)) != 0);
         let k = self.kind(net);
-        let sm = self.t_via_s != 0 && k.small && self.t_via_of(net) == k.t && bit(&self.via_ok_s) && !self.full_at.contains(&(net, x, y));
+        let sm = self.small_via(net) && bit(&self.via_ok_s) && !self.full_at.contains(&(net, x, y));
         if !sm {
             return false;
         }
@@ -612,6 +621,7 @@ impl Router {
         }
     }
 
+    /// How much further than the board's clearance other nets keep from this net's copper.
     pub(crate) fn more_clr(&self, net: u16) -> f64 {
         (self.net_clr(net) - self.sc.rules.clearance).max(0.0)
     }
@@ -624,7 +634,42 @@ impl Router {
         (((self.w_min(net) / 2.0 + self.net_clr(net) - crate::geom::SLACK) / TICK).floor().max(0.0) as Dist).min(self.t_min(net))
     }
     pub(crate) fn tight(&self) -> exact::Tight<'_> {
-        exact::Tight { statics: &self.statics, clr: &self.clr_tab, more: &self.more_tab }
+        exact::Tight { statics: &self.statics, clr: &self.clr_tab, more: &self.more_tab, pairs: self.pair_tab.as_deref() }
+    }
+    /// The layers a net reads beside the field, each with what it is asked more of the copper there, in
+    /// ticks (`pairs`): none on a board with no rule between net classes, and for most nets of one.
+    pub(crate) fn foes(&self, net: u16) -> &[(u16, Dist)] {
+        self.pair_tab.as_ref().map_or(&[], |t| t.foes(net))
+    }
+    /// What the rule that holds between two nets' classes asks between them, mm; 0 where none does
+    /// (`pairs`).
+    pub(crate) fn asked(&self, a: u16, b: u16) -> f64 {
+        self.pair_tab.as_ref().map_or(0.0, |t| t.ask(a, b))
+    }
+    /// The most a rule between classes asks between a net and any other, mm; 0 where none names it.
+    pub(crate) fn most_asked(&self, net: u16) -> f64 {
+        self.pair_tab.as_ref().map_or(0.0, |t| t.most(net))
+    }
+    /// How much further off routed copper of net `of` a net keeps than the field holds it, mm: what
+    /// the rule between their classes asks beyond the two nets' own clearances (`PairTab::beyond`).
+    pub(crate) fn beyond(&self, net: u16, of: u16) -> f64 {
+        self.pair_tab.as_ref().map_or(0.0, |t| t.beyond(net, of))
+    }
+    /// The clearance fixed copper leaves a net at a node, in ticks: the field's, and its layers'.
+    pub(crate) fn sroom(&self, ci: usize, net: u16) -> Dist {
+        self.f.pair_s(ci, net, self.foes(net), crate::field::sdist(&self.f.cells[ci], net))
+    }
+    /// The clearance routed copper leaves a net at a node, in ticks: the field's, and its layers'.
+    pub(crate) fn droom(&self, ci: usize, net: u16) -> Dist {
+        self.f.pair_d(ci, net, self.foes(net), crate::field::ddist(&self.f.cells[ci], net))
+    }
+    /// The live routed copper of other nets too near a node on layer l for a net: within `reach` mm as
+    /// the field holds it, or further by what a rule between the two nets' classes asks more: (job, net).
+    pub(crate) fn foreign_near(&self, l: usize, y: usize, x: usize, net: u16, reach: f64, out: &mut Vec<(u32, u16)>) {
+        match &self.pair_tab {
+            Some(t) => self.f.foreign_near_by(l, y, x, net, reach, |of| t.beyond(net, of), out),
+            None => self.f.foreign_near(l, y, x, net, reach, out),
+        }
     }
     pub(crate) fn t_min(&self, net: u16) -> Dist {
         let w = self.w_min(net);
@@ -655,21 +700,21 @@ impl Router {
                 }
             }
         }
-        // A clearance that holds on one layer only, or between two classes only, is kept everywhere: the
-        // field knows one clearance a net. The board's is the most any layer asks, a net's the most its
-        // class asks on any layer or against any other class. (More room than the rule asks in places.
-        // It can be less: a pair is found for a net only where it names the net's own class, so
-        // between two nets whose classes are each made of others, `NetClass::of`, a pair that names
-        // one of those of each and neither class itself is kept by neither. `check::rules` finds it.)
+        // A clearance that holds on one layer only is kept everywhere: the field knows one clearance a
+        // net. The board's is the most any layer asks, a net's the most its class asks on any layer.
+        // What the rules between classes ask of a class against every class there is, is its nets' own
+        // too (`pairs::least`); what they ask between two classes only is kept between the two, by the
+        // layers of the field and by the exact tests (`pairs::PairTab`).
         sc.rules.clearance = sc.rules.layer_rules.iter().filter_map(|r| r.clearance).fold(sc.rules.clearance, f64::max);
+        let least = pairs::least(&sc);
         for i in 1..sc.nets.len() {
             let c = sc.nets[i].netclass;
             let mut most = sc.nets[i].clearance;
             for v in sc.classes.get(c).iter().flat_map(|k| k.layer_rules.iter().filter_map(|r| r.clearance)) {
                 most = most.max(v);
             }
-            for p in sc.class_pairs.iter().filter(|p| p.a == c || p.b == c) {
-                most = most.max(p.clearance);
+            if let Some(v) = least.get(c) {
+                most = most.max(*v);
             }
             sc.nets[i].clearance = most;
         }
@@ -697,23 +742,45 @@ impl Router {
             kind_of[i] = k.min(255) as u8;
         }
         let mut reach: f64 = via_r(sizes[0].0, sizes[0].1) + clr;
+        // (per net that has a pad: how far from its own track or via the field knows copper for it)
+        let mut own_reach = vec![0.0f64; sc.nets.len()];
         for (i, n) in sc.nets.iter().enumerate() {
-            if n.pads.len() >= 2 {
+            if !n.pads.is_empty() {
                 let v = sizes[kind_of[i] as usize];
-                reach = reach.max(n.width / 2.0 + clr.max(n.clearance)).max(via_r(v.0, v.1) + clr.max(n.clearance));
+                own_reach[i] = (n.width / 2.0 + clr.max(n.clearance)).max(via_r(v.0, v.1) + clr.max(n.clearance));
+            }
+            if n.pads.len() >= 2 {
+                reach = reach.max(own_reach[i]);
             }
         }
         for d in &duos {
-            reach = reach.max(d.width / 2.0 + sc.nets[d.centre as usize].clearance);
+            own_reach[d.centre as usize] = d.width / 2.0 + sc.nets[d.centre as usize].clearance;
+            reach = reach.max(own_reach[d.centre as usize]);
         }
         let rmax = reach + pitch + 0.03;
+        // what the rules between classes ask between two nets, and the layers of the field that hold it
+        let centres: Vec<(u16, u16, u16)> = duos.iter().map(|d| (d.centre, d.p, d.n)).collect();
+        let pair_tab = pairs::PairTab::new(&sc, &centres, &own_reach, pitch).map(std::sync::Arc::new);
         let mut f = Field::new(minx, miny, maxx, maxy, pitch, nl, rmax, grid_offset(&sc, pitch));
+        if let Some(t) = &pair_tab {
+            if f.cells.len().saturating_mul(1 + t.layers()) > cfg.max_cells {
+                return Err(format!(
+                    "the rules between net classes ask for {} more layers of the field over a grid of {} by {} nodes on {} copper layers: more than the {} million nodes the router takes (a coarser --pitch makes it smaller)",
+                    t.layers(),
+                    f.w,
+                    f.h,
+                    nl,
+                    cfg.max_cells / 1_000_000
+                ));
+            }
+            f.set_pairs(t.layer_of.clone(), t.reach.clone(), sc.nets.iter().map(|n| (n.clearance - clr).max(0.0)).collect());
+        }
         // the narrowest track any net of the board is drawn at, by half (`exact::stamped`)
         let low_half = sc.nets.iter().map(|n| n.width).fold(sc.rules.track, f64::min).min(sc.rules.floors.track.filter(|f| *f > 0.0).unwrap_or(f64::MAX)) / 2.0;
         let all: u32 = (1u32 << nl) - 1;
 
         // the fixed copper, as shapes: the board edge, holes, keep-outs, pads
-        let mut statics = StaticIndex::new(minx, miny, maxx, maxy, rmax);
+        let mut statics = StaticIndex::new(minx, miny, maxx, maxy, pair_tab.as_ref().map_or(rmax, |t| t.reach.iter().fold(rmax, |a, b| a.max(*b))), pair_tab.clone());
         for &(ax, ay, bx, by) in &sc.outline {
             statics.add(StaticObj::fixed(Kind::Edge, Shape::Capsule { ax, ay, bx, by, r: 0.0 }, all, 0, sc.rules.edge - clr));
         }
@@ -779,7 +846,7 @@ impl Router {
 
         // the board edge into the field, then everything outside it closed off
         for o in &statics.objs[..n_edge] {
-            f.stamp_static(&o.shape, o.lmask, o.net, exact::stamped(o.extra, cfg.pitch, low_half));
+            f.stamp_static(&o.shape, o.lmask, o.net, exact::stamped(o.extra, cfg.pitch, low_half), o.kind);
         }
         let t_edge = Self::thr(pitch, sc.rules.track.min(0.1) / 2.0, clr, true);
         let mut seen = vec![false; f.w * f.h];
@@ -819,7 +886,7 @@ impl Router {
         }
         drop(seen);
         for o in &statics.objs[n_edge..] {
-            f.stamp_static(&o.shape, o.lmask, o.net, exact::stamped(o.extra, cfg.pitch, low_half));
+            f.stamp_static(&o.shape, o.lmask, o.net, exact::stamped(o.extra, cfg.pitch, low_half), o.kind);
         }
 
         // the smaller via: the board's least, never under what a fab drills (0.3 mm on a 0.15 mm hole)
@@ -928,6 +995,7 @@ impl Router {
             notes: Vec::new(),
             clr_tab: Vec::new(),
             more_tab: Vec::new(),
+            pair_tab,
             keeps: HashMap::new(),
             tried: Vec::new(),
             shun: Vec::new(),

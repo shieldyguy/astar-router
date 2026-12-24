@@ -24,7 +24,7 @@
 //! (`pinch_of`): the place, the layer, the width that fits there and the room that is missing.
 
 use super::Router;
-use crate::field::{ddist, sdist, Dist, TICK};
+use crate::field::{Dist, TICK};
 use crate::search::{DX, DY};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -142,7 +142,7 @@ impl Router {
                             if seen[n >> 6] & (1 << (n & 63)) != 0 {
                                 continue;
                             }
-                            let sd = sdist(&f.cells[n], net);
+                            let sd = self.sroom(n, net);
                             if !(own(n) || sd >= t_low) || pad.shape.dist(f.wx(nx), f.wy(ny)) > reach {
                                 continue;
                             }
@@ -177,7 +177,7 @@ impl Router {
     /// full width, or at its narrowest in a stub pocket.
     #[inline]
     pub(crate) fn may_stand(&self, net: u16, wide: bool, t_low: Dist, t_low_nom: Dist, n: usize) -> bool {
-        let sd = sdist(&self.f.cells[n], net);
+        let sd = self.sroom(n, net);
         sd >= t_low && (!wide || sd >= t_low_nom || self.in_stub(net, n))
     }
 
@@ -193,7 +193,7 @@ impl Router {
     /// By the grid where the grid is sure, else measured. The search takes its steps by the same rule.
     pub(crate) fn step_fixed(&self, h: &Held, net: u16, l: usize, a: (usize, usize), b: (usize, usize)) -> Option<bool> {
         let (ia, ib) = (self.f.idx(l, a.1, a.0), self.f.idx(l, b.1, b.0));
-        let (sa, sb) = (sdist(&self.f.cells[ia], net), sdist(&self.f.cells[ib], net));
+        let (sa, sb) = (self.sroom(ia, net), self.sroom(ib, net));
         if sb < h.t_low {
             return None;
         }
@@ -212,7 +212,7 @@ impl Router {
     pub(crate) fn step_way(&self, h: &Held, net: u16, l: usize, a: (usize, usize), b: (usize, usize)) -> Option<bool> {
         let narrow = self.step_fixed(h, net, l, a, b)?;
         let (t_low, t, half) = if narrow || !h.wide { (h.t_low, h.t_min, h.half) } else { (h.t_low_nom, h.t_nom, h.half_nom) };
-        let (da, db) = (ddist(&self.f.cells[self.f.idx(l, a.1, a.0)], net), ddist(&self.f.cells[self.f.idx(l, b.1, b.0)], net));
+        let (da, db) = (self.droom(self.f.idx(l, a.1, a.0), net), self.droom(self.f.idx(l, b.1, b.0), net));
         if db < t_low {
             return None;
         }
@@ -319,7 +319,7 @@ impl Router {
         let t0 = ((clr / TICK).ceil() as Dist).max(1);
         // where a via of the net may stand: a site of its own via or of the small one, that no cost term
         // keeps for another net (the mouth of another pin's way out)
-        let small_too = self.t_via_s != 0 && self.kind(net).small && self.t_via_of(net) == self.kind(net).t;
+        let small_too = self.small_via(net);
         let bit = |m: &[u64], k: usize| m.get(k >> 6).map_or(false, |v| v & (1 << (k & 63)) != 0);
         let site = |k: usize| (bit(&self.kind(net).ok, k) || (small_too && bit(&self.via_ok_s, k))) && (self.costs.via_net[k] == 0 || self.costs.via_net[k] == net || self.costs.via_price(k, net).is_some());
         let keep = self.keeps.get(&net);
@@ -351,7 +351,7 @@ impl Router {
         let h = self.held(net);
         let xy = |n: usize| ((n % per) % w, (n % per) / w);
         let worth = |i: usize, n: usize| -> Dist {
-            let (si, sn) = (sdist(&f.cells[i], net), sdist(&f.cells[n], net));
+            let (si, sn) = (self.sroom(i, net), self.sroom(n, net));
             if (si >= t_nom && sn >= t_nom) || self.step_fixed(&h, net, n / per, xy(i), xy(n)).is_some() {
                 t_nom
             } else {

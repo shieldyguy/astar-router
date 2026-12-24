@@ -297,7 +297,7 @@ mod tests {
         r.pad_sources(0, &mut sources);
         let goal = r.acc[1][0];
         r.search.mark_target(&r.f, 0, goal.y as usize, goal.x as usize);
-        let tight = crate::route::exact::Tight { statics: &r.statics, clr: &r.clr_tab, more: &r.more_tab };
+        let tight = crate::route::exact::Tight { statics: &r.statics, clr: &r.clr_tab, more: &r.more_tab, pairs: r.pair_tab.as_deref() };
         let q = Query {
             net: 1,
             keep: None,
@@ -316,6 +316,7 @@ mod tests {
             t_via_s: 0,
             small_cost: 0,
             t_via_fixed: 0,
+            foes: &[],
             sources: &sources,
             tbox: (goal.x as i32, goal.y as i32, goal.x as i32, goal.y as i32),
             tlayers: 1,

@@ -69,8 +69,10 @@ impl Router {
                 }
                 for &j in &kept {
                     for &o in &self.jobs[j].objs {
+                        // (as the net reads it: nearer by what a rule between the two classes asks more)
+                        let beyond = self.beyond(ask.net, self.f.objs[o as usize].net);
                         let (shut, cells) = (&mut self.shut, &mut self.shut_cells);
-                        self.f.obj_cells(o, |ci, d| {
+                        self.f.obj_cells(o, beyond, |ci, d| {
                             if shut[ci] == crate::field::FAR {
                                 cells.push(ci as u32);
                             }
@@ -109,7 +111,7 @@ impl Router {
         let mut hit: Vec<(u32, u16)> = Vec::new();
         for &(l, y, x) in path {
             hit.clear();
-            self.f.foreign_near(l as usize, y as usize, x as usize, net, reach, &mut hit);
+            self.foreign_near(l as usize, y as usize, x as usize, net, reach, &mut hit);
             for &(job, _) in &hit {
                 if self.jobs.get(job as usize).map_or(false, |j| j.locked) && !who.contains(&(job as usize)) {
                     who.push(job as usize);
@@ -165,7 +167,8 @@ impl Router {
         let net = ask.net;
         let kind = self.kind_of[net as usize] as usize;
         let price = if insist { 1.0 } else { self.pressure };
-        let tight = super::exact::Tight { statics: &self.statics, clr: &self.clr_tab, more: &self.more_tab };
+        let tight = super::exact::Tight { statics: &self.statics, clr: &self.clr_tab, more: &self.more_tab, pairs: self.pair_tab.as_deref() };
+        let foes = self.pair_tab.as_ref().map_or(&[][..], |t| t.foes(net));
         let q = Query {
             net,
             keep: self.keeps.get(&net),
@@ -181,7 +184,8 @@ impl Router {
             half_nom: self.sc.nets[net as usize].width / 2.0,
             stub: if stubs { self.stubs.get(net as usize).map_or(&[][..], |z| &z[..]) } else { &[] },
             t_via: self.t_via_of(net),
-            t_via_fixed: if self.t_via_of(net) > self.kinds[kind].t { self.t_via_of(net) } else { 0 },
+            t_via_fixed: if self.t_via_of(net) > self.kinds[kind].t || !foes.is_empty() { self.t_via_of(net) } else { 0 },
+            foes,
             t_via_s: if self.kinds[kind].small && !ask.full { self.t_via_s } else { 0 },
             small_cost: (ask.via_mm * 500.0) as u32,
             sources: &ask.sources,
@@ -273,7 +277,7 @@ impl Router {
         // net's own width, and for its narrowest where a stub may be)
         let (wide, t_low, t_low_nom) = (self.wide(net), self.t_low(net), self.t_low_nom(net));
         let (sites, small) = self.sites_of(ask);
-        let small_too = !ask.full && self.t_via_s != 0 && self.kind(net).small && self.t_via_of(net) == self.kind(net).t;
+        let small_too = !ask.full && self.small_via(net);
         let site = |k: usize| sites[k >> 6] & (1 << (k & 63)) != 0 || (small_too && small.get(k >> 6).map_or(false, |m| m & (1 << (k & 63)) != 0));
         let plane = ask.plane_goal.map(|p| p as usize);
         let keep = self.keeps.get(&net);
@@ -327,7 +331,9 @@ impl Router {
     /// sources and those it reaches from `targets`. Each with the rim nodes that are its copper's.
     ///
     /// A rim node is a neighbour of the ground on which no track of the net may stand for what stays
-    /// there. It is a net's own where the nearest thing that stays is that net's (`Cell::sn1`), and
+    /// there. It is a net's own where the nearest thing that stays is that net's (`Cell::sn1`), or
+    /// where that thing leaves the track room and a rule between classes holds it off that net's
+    /// copper (`Field::pair_by`), and
     /// its track or via where a track or a via of the net that the board came with is as near the
     /// node as any pad of the net. A rim of pads, edges, keep-outs and pours alone gives no net.
     /// That is all that is known of a net given: copper of it standing inside the ground, or on the
@@ -360,7 +366,10 @@ impl Router {
                 let n = l * per + ((y as i32 + DY[nd]) as usize) * w + (x as i32 + DX[nd]) as usize;
                 if !has(n) && on_rim[n >> 6] & (1 << (n & 63)) == 0 && !self.may_stand(net, wide, t_low, t_low_nom, n) {
                     on_rim[n >> 6] |= 1 << (n & 63);
-                    let k = f.cells[n].sn1;
+                    // (or, where that leaves the net room and a rule between classes does not, the net
+                    // whose copper the rule holds it off)
+                    let t = if wide && !self.in_stub(net, n) { t_low_nom.max(t_low) } else { t_low };
+                    let k = if crate::field::sdist(&f.cells[n], net) < t { f.cells[n].sn1 } else { f.pair_by(n, net, self.foes(net), t).unwrap_or(0) };
                     if k != 0 && k != net {
                         rim.entry(k).or_default().push(n);
                     }

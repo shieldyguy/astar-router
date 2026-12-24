@@ -151,7 +151,7 @@ impl Router {
         for &(net, l, w, p, q) in &made {
             let shape = Shape::Capsule { ax: p.0, ay: p.1, bx: q.0, by: q.1, r: w / 2.0 };
             let more = self.more_clr(net);
-            self.f.stamp_static(&shape, 1 << l, net, more);
+            self.f.stamp_static(&shape, 1 << l, net, more, Kind::Existing);
             self.statics.add(StaticObj::fixed(Kind::Existing, shape, 1 << l, net, more));
             self.sc.copper.tracks.push(OldTrack { net, layer: l, width: w, path: vec![PathPiece::Line([p.0, p.1, q.0, q.1])], locked: false, drawn: false });
             self.ties.push((net, Track { layer: l as u8, width: w, pts: vec![p, q], arcs: Vec::new() }));

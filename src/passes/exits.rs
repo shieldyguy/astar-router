@@ -1,7 +1,6 @@
 //! Exits: a pad is left by its front or its back.
 
 use super::{Pass, Step};
-use crate::field::sdist;
 use crate::geom::{hypot, Shape};
 use crate::route::access::Access;
 use crate::route::Router;
@@ -138,7 +137,7 @@ impl Router {
                             if self.acc[pi].iter().any(|a| a.mid.is_some() && a.x as usize == x && a.y as usize == y) {
                                 lands.insert(ci as u32, back);
                             }
-                        } else if w_low <= 2.0 * half_across + 1e-9 && pad.shape.depth(px, py) >= pitch * 0.5 && sdist(c, pad.net) >= self.t_min(pad.net) && !self.acc[pi].iter().any(|a| a.x as usize == x && a.y as usize == y) {
+                        } else if w_low <= 2.0 * half_across + 1e-9 && pad.shape.depth(px, py) >= pitch * 0.5 && self.sroom(ci, pad.net) >= self.t_min(pad.net) && !self.acc[pi].iter().any(|a| a.x as usize == x && a.y as usize == y) {
                             if t.abs() > 1e-6 {
                                 let full = self.sc.nets[pad.net as usize].width <= 2.0 * half_across + 1e-9;
                                 starts.push((pi, x as u16, y as u16, (pad.x + t * ax, pad.y + t * ay), full, t, ci as u32, back));

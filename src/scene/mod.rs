@@ -368,6 +368,17 @@ pub const POUR_GAP: f64 = 0.254;
 pub const POUR_SPOKE: f64 = 0.254;
 
 impl Scene {
+    /// Is class `c` the class `k`, or made of classes of which `k` is one (`NetClass::of`).
+    pub fn class_is(&self, c: usize, k: usize) -> bool {
+        c == k || self.classes.get(c).map_or(false, |x| x.of.contains(&k))
+    }
+
+    /// Is the net in class `k`: its class is `k`, or is made of classes of which `k` is one (a net in
+    /// several classes, docs/scene.md `of`).
+    pub fn in_class(&self, net: usize, k: usize) -> bool {
+        self.class_is(self.nets[net].netclass, k)
+    }
+
     /// A pour for a net over the whole board on one layer, as a designer would have drawn it: the box
     /// round the outline and a millimetre more (KiCad fills it up to the edge), thermal reliefs at its
     /// pads. The router leans on it like on any pour the board draws (`route::fill`).

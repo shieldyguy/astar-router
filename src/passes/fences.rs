@@ -1,6 +1,6 @@
 //! Fences and fan lanes: the way out of a fine-pitch pad.
 
-use crate::field::{sdist, Kind, TICK};
+use crate::field::{Kind, TICK};
 use crate::geom::{hypot, Shape};
 use super::{Pass, Step};
 use crate::route::{Access, Router, StaticObj};
@@ -147,7 +147,7 @@ impl Router {
             let lmask = if pad.back { 1u32 << (self.f.nl - 1) } else { 1 };
             let g = (self.f.wx(gx), self.f.wy(gy));
             for (a, b) in [((pad.x, pad.y), e0), (e0, g)] {
-                self.f.stamp_static(&Shape::Capsule { ax: a.0, ay: a.1, bx: b.0, by: b.1, r: half }, lmask, pad.net, 0.0);
+                self.f.stamp_static(&Shape::Capsule { ax: a.0, ay: a.1, bx: b.0, by: b.1, r: half }, lmask, pad.net, 0.0, Kind::Fence);
             }
             if !fenced[pi] {
                 fenced[pi] = true;
@@ -182,7 +182,7 @@ impl Router {
                         continue;
                     }
                     let (t, off) = ((px - pad.x) * ox + (py - pad.y) * oy, (-(px - pad.x) * oy + (py - pad.y) * ox).abs());
-                    if t > 1e-6 && off <= band && pad.shape.depth(px, py) >= pitch * 0.5 && sdist(c, net) >= self.t_min(net) {
+                    if t > 1e-6 && off <= band && pad.shape.depth(px, py) >= pitch * 0.5 && self.sroom(self.f.idx(l, y, x), net) >= self.t_min(net) {
                         on.push((t, x, y));
                     }
                 }
@@ -316,8 +316,7 @@ impl Router {
                         if nx < 0 || ny < 0 || nx >= self.f.w as i32 || ny >= self.f.h as i32 {
                             continue;
                         }
-                        let c = &self.f.cells[self.f.idx(l, ny as usize, nx as usize)];
-                        if sdist(c, pad.net) >= t {
+                        if self.sroom(self.f.idx(l, ny as usize, nx as usize), pad.net) >= t {
                             free += 1;
                         }
                     }

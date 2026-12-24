@@ -5,7 +5,6 @@
 use super::demand::{Demand, Want};
 use super::gaps::Gaps;
 use super::geo::unit;
-use crate::field::{ddist, sdist};
 use crate::geom::hypot;
 use crate::route::Router;
 use crate::search::{DX, DY, SEVERAL_NETS};
@@ -136,8 +135,8 @@ pub fn via_site(r: &Router, net: u16, x: usize, y: usize, dynamic: bool) -> bool
         return false;
     }
     (0..f.nl).all(|l| {
-        let c = &f.cells[f.idx(l, y, x)];
-        c.sd1 >= r.kind(net).t && (!dynamic || ddist(c, net) >= r.kind(net).t)
+        let ci = f.idx(l, y, x);
+        f.cells[ci].sd1 >= r.kind(net).t && r.sroom(ci, net) >= r.kind(net).t && (!dynamic || r.droom(ci, net) >= r.kind(net).t)
     })
 }
 
@@ -157,10 +156,7 @@ pub fn candidates(r: &Router, gaps: &Gaps, anchors: &Anchors, d: &Demand, ws: &m
     let t_min = r.t_min(net);
     let (orth, diag) = ((1000.0 * f.pitch).round() as u32, (1414.2 * f.pitch).round() as u32);
     let base = l * f.w * f.h;
-    let legal = |i: usize| -> bool {
-        let c = &f.cells[base + i];
-        sdist(c, net) >= t_min && (!dynamic || ddist(c, net) >= t_min)
-    };
+    let legal = |i: usize| -> bool { r.sroom(base + i, net) >= t_min && (!dynamic || r.droom(base + i, net) >= t_min) };
     // where each heading's way out ends: the lane's length past the pad's copper
     let drop = d.want == Want::Drop;
     let mut target: [Option<(usize, usize)>; 8] = [None; 8];
@@ -378,7 +374,7 @@ pub fn candidates(r: &Router, gaps: &Gaps, anchors: &Anchors, d: &Demand, ws: &m
                 let (ux, uy) = unit(h);
                 let s = support(r, p, h) + fan;
                 let (nx, ny) = f.node_near(pad.x + ux * s, pad.y + uy * s);
-                nx >= 1 && ny >= 1 && nx < f.w - 1 && ny < f.h - 1 && sdist(&f.cells[b2 + ny * f.w + nx], net) >= t_min
+                nx >= 1 && ny >= 1 && nx < f.w - 1 && ny < f.h - 1 && r.sroom(b2 + ny * f.w + nx, net) >= t_min
             });
             if free {
                 let a = r.acc[p][0];
@@ -414,7 +410,7 @@ fn in_pad(r: &Router, d: &Demand, out: &mut Vec<Cand>) {
         for x in x0..=x1 {
             let (px, py) = (f.wx(x), f.wy(y));
             let vl = r.costs.via_net[y * f.w + x];
-            if pad.shape.depth(px, py) < need || (vl != 0 && vl != pad.net) || !(0..f.nl).all(|ll| sdist(&f.cells[f.idx(ll, y, x)], pad.net) >= r.kind(pad.net).t) {
+            if pad.shape.depth(px, py) < need || (vl != 0 && vl != pad.net) || !(0..f.nl).all(|ll| r.sroom(f.idx(ll, y, x), pad.net) >= r.kind(pad.net).t) {
                 continue;
             }
             let dist = hypot(px - pad.x, py - pad.y);
