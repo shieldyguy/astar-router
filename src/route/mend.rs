@@ -27,6 +27,7 @@ struct Kept {
     walled_loose: usize,
     trunk: Option<super::duo::Trunk>,
     stood: bool,
+    locked: bool,
     rest: Option<super::tear::Rest>,
 }
 
@@ -36,6 +37,19 @@ struct Board {
     deps: Vec<Vec<usize>>,
     net_vias: Vec<Vec<(u16, u16)>>,
     via_owner: HashMap<(u16, u16, u16), usize>,
+    pairs: PairsKept,
+}
+
+/// What the router keeps about the stated bypass pairs: a pair's job is laid, locked and noted by its
+/// net's job (`route_net`), so a try that lays a net can lay a pair.
+struct PairsKept {
+    job: std::collections::BTreeMap<usize, (usize, Option<(usize, Vec<super::Node>)>)>,
+    to: HashMap<usize, Vec<usize>>,
+    fig: HashMap<usize, super::PairFig>,
+    ok: Vec<usize>,
+    why: HashMap<usize, String>,
+    room: Vec<(usize, usize)>,
+    near_not: Vec<(usize, usize, String)>,
 }
 
 impl Router {
@@ -63,16 +77,28 @@ impl Router {
                 walled_loose: j.walled_loose,
                 trunk: j.trunk.clone(),
                 stood: j.stood,
+                locked: j.locked,
                 rest: j.rest.clone(),
             })
             .collect();
-        Board { jobs, deps: self.deps.clone(), net_vias: self.net_vias.clone(), via_owner: self.via_owner.clone() }
+        let pairs = PairsKept {
+            job: self.bypass_job.clone(),
+            to: self.bypass_to.clone(),
+            fig: self.bypass_fig.clone(),
+            ok: self.bypass_ok.clone(),
+            why: self.bypass_why.clone(),
+            room: self.room.clone(),
+            near_not: self.near_not.clone(),
+        };
+        Board { jobs, deps: self.deps.clone(), net_vias: self.net_vias.clone(), via_owner: self.via_owner.clone(), pairs }
     }
 
     /// Every job in `touched` back as the board kept it.
     fn put_back(&mut self, was: Board, touched: &[usize]) {
         for &k in touched {
             let objs = std::mem::take(&mut self.jobs[k].objs);
+            // (a pair's track laid in the try is locked, `route_pair`: it comes up like the rest)
+            self.f.set_locked(&objs, false);
             self.f.remove_objs(&objs);
             self.drop_rest(k);
         }
@@ -101,6 +127,7 @@ impl Router {
             job.trunk = s.trunk.clone();
             job.clash_cells.clear();
             // (copper that stood as the board came stands so again, whole or what was left of it)
+            job.locked = s.locked;
             job.stood = s.stood;
             if let Some(r) = &s.rest {
                 self.jobs[k].rest = Some(r.clone());
@@ -110,6 +137,24 @@ impl Router {
         self.deps = was.deps;
         self.net_vias = was.net_vias;
         self.via_owner = was.via_owner;
+        self.bypass_job = was.pairs.job;
+        self.bypass_to = was.pairs.to;
+        self.bypass_fig = was.pairs.fig;
+        self.bypass_ok = was.pairs.ok;
+        self.bypass_why = was.pairs.why;
+        self.room = was.pairs.room;
+        self.near_not = was.pairs.near_not;
+    }
+
+    /// A try is over: every job routed in it is touched, as every job lifted in it is. A job's route
+    /// lays another job's copper too: a net's job lays its pads' bypass pairs (`route_net`). A job that
+    /// was locked when the try began is not one of them: nothing lifts it and its route lays nothing.
+    fn note_routed(&mut self, was: &Board, touched: &mut Vec<usize>) {
+        for k in self.routed.take().unwrap_or_default() {
+            if !was.jobs[k].locked && !touched.contains(&k) {
+                touched.push(k);
+            }
+        }
     }
 
     fn open_pads(&self) -> usize {
@@ -197,7 +242,9 @@ impl Router {
             self.lift_noting(j, &mut touched);
             self.strict = false;
             let pressure = std::mem::replace(&mut self.pressure, 1.0);
+            self.routed = Some(Vec::new());
             self.route_job(j);
+            self.note_routed(&was, &mut touched);
             self.strict = true;
             self.pressure = pressure;
             let net = self.jobs[j].net;
@@ -243,7 +290,10 @@ impl Router {
                     let was = self.keep();
                     let (mut touched, mut fixed): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
                     self.tried.clear();
-                    let ok = self.lay_whole(j, 2, &mut fixed, &mut touched) && !touched.iter().any(|&k| self.clashing(k)) && self.open_pads() < before;
+                    self.routed = Some(Vec::new());
+                    let whole = self.lay_whole(j, 2, &mut fixed, &mut touched);
+                    self.note_routed(&was, &mut touched);
+                    let ok = whole && !touched.iter().any(|&k| self.clashing(k)) && self.open_pads() < before;
                     if self.cfg.verbose {
                         eprintln!("  mend {}: {} jobs touched, {} pads open before, {} after: {}", self.sc.nets[self.jobs[j].net as usize].name, touched.len(), before, self.open_pads(), if ok { "kept" } else { "put back" });
                     }
@@ -292,5 +342,70 @@ mod tests {
         assert!(!touched.is_empty() && sum(&r) != before);
         r.put_back(was, &touched);
         assert!(sum(&r) == before, "the copper, the field and what the router keeps about them are as they were");
+    }
+
+    /// A try that lays a net lays that net's stated bypass pair too, in the pair's own job, and locks it
+    /// (`route_net`). Put back, the pair's track is gone with the rest and its job is as it was.
+    #[test]
+    fn a_pair_laid_in_a_try_is_put_back_with_it() {
+        let pad = |r: &str, x: f64, y: f64| {
+            let h = 0.3;
+            format!(
+                r#"{{"ref": "{r}", "num": "1", "net": "VCC", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+                x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h
+            )
+        };
+        // a capacitor C1 and the pin U1 it is stated on, 2 mm apart, and a third pad of the net
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 12, 0]}}, {{"line": [12, 0, 12, 8]}}, {{"line": [12, 8, 0, 8]}}, {{"line": [0, 8, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "VCC"}}],
+ "pads": [{}, {}, {}],
+ "keepouts": [],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+            pad("C1", 4.0, 3.0),
+            pad("U1", 6.0, 3.0),
+            pad("R1", 9.0, 6.0)
+        );
+        let p = vec![("C1.1".to_string(), "U1.1".to_string())];
+        let cfg = Cfg { near: p.clone(), bypass: p, ..Cfg::default() };
+        let mut r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &cfg).unwrap().router;
+        let pj = (0..r.jobs.len()).find(|&j| r.jobs[j].kind.name == crate::route::bypass::PAIR.name).expect("the pair has a job");
+        let j = (0..r.jobs.len()).find(|&j| j != pj && r.jobs[j].net == r.jobs[pj].net).expect("and its net another");
+        assert!(r.jobs[pj].locked && !r.jobs[pj].objs.is_empty(), "the route laid the pair's track and locked it");
+        // the board as `mend` can find it: the pair's track given up (as `yield_pairs` gives one up), its net lifted
+        let k = *r.bypass_job.iter().find(|x| x.1 .0 == pj).unwrap().0;
+        r.jobs[pj].locked = false;
+        let objs = r.jobs[pj].objs.clone();
+        r.f.set_locked(&objs, false);
+        r.lift(pj);
+        r.lift(j);
+        r.jobs[pj].done = false;
+        r.bypass_job.insert(k, (pj, None));
+        let sum = |r: &crate::route::Router| {
+            let copper: Vec<(usize, usize, usize, usize, bool)> = r.jobs.iter().map(|j| (j.objs.len(), j.tracks.len(), j.vias.len(), j.open.len(), j.locked)).collect();
+            let alive = r.f.objs.iter().filter(|o| o.alive).count();
+            let locked = r.f.objs.iter().filter(|o| o.alive && o.locked).count();
+            let cells: u64 = r.f.cells.iter().map(|c| c.dd1 as u64 + c.dd2 as u64).sum();
+            let laid: Vec<bool> = r.bypass_job.values().map(|x| x.1.is_some()).collect();
+            (copper, alive, locked, cells, laid, r.bypass_ok.clone(), r.room.clone(), r.net_vias.clone(), r.deps.clone())
+        };
+        let before = sum(&r);
+        assert!(r.jobs[pj].objs.is_empty() && r.jobs[j].objs.is_empty());
+        // a try, as `lay_whole` makes one
+        let was = r.keep();
+        let mut touched = Vec::new();
+        r.routed = Some(Vec::new());
+        r.lift_noting(j, &mut touched);
+        r.strict = false;
+        r.route_job(j);
+        r.strict = true;
+        r.note_routed(&was, &mut touched);
+        assert!(r.jobs[pj].locked && !r.jobs[pj].objs.is_empty(), "the net's job laid the pair's track, in the pair's own job");
+        assert!(touched.contains(&pj), "and the pair's job is one the try touched");
+        r.put_back(was, &touched);
+        assert!(!r.jobs[pj].locked && r.jobs[pj].objs.is_empty(), "put back, the pair's track is gone and its job is not locked");
+        assert!(sum(&r) == before, "the copper, the locks, the field and what the router keeps about the pairs are as they were");
     }
 }
