@@ -73,14 +73,15 @@ impl Router {
         // a rule between two classes that asks less than their nets keep of every net: the larger is kept
         if !self.sc.class_pairs.is_empty() {
             let nc = self.sc.classes.len();
-            let mut least = vec![f64::MAX; nc];
+            // (per class: the least its nets keep of every net)
+            let mut own = vec![f64::MAX; nc];
             for (i, x) in self.sc.nets.iter().enumerate().skip(1).filter(|(_, x)| !x.pads.is_empty()) {
-                least[x.netclass] = least[x.netclass].min(self.net_clr(i as u16));
+                own[x.netclass] = own[x.netclass].min(self.net_clr(i as u16));
             }
             let less: Vec<(usize, usize, f64, f64)> = (0..nc)
                 .flat_map(|c| (c..nc).map(move |d| (c, d)))
-                .filter(|&(c, d)| least[c] < f64::MAX && least[d] < f64::MAX)
-                .filter_map(|(c, d)| crate::route::pairs::holds(&self.sc, c, d).map(|p| (c, d, p.clearance, least[c].max(least[d]))))
+                .filter(|&(c, d)| own[c] < f64::MAX && own[d] < f64::MAX)
+                .filter_map(|(c, d)| crate::route::pairs::holds(&self.sc, c, d).map(|p| (c, d, p.clearance, own[c].max(own[d]))))
                 .filter(|&(_, _, asked, kept)| asked < kept - 1e-9)
                 .collect();
             if let Some(&(c, d, asked, kept)) = less.first() {

@@ -292,7 +292,7 @@ impl Router {
             }
             for o in &self.sc.copper.zones {
                 if o.net != net && o.net != 0 && o.layer == l && o.priority > z.priority && o.outline.len() >= 3 && !(o.locked && o.min_width == Some(0.0)) {
-                    cut(&o.outline, zc.max(o.clearance.unwrap_or(0.0)).max(self.asked(net, o.net)) + hw + EPS, &mut zb);
+                    cut(&o.outline, self.pour_keep(zc.max(o.clearance.unwrap_or(0.0)), net, o.net) + hw + EPS, &mut zb);
                 }
             }
             // far enough from every fixed thing of another net: its copper by the pour's clearance, or by
@@ -306,7 +306,7 @@ impl Router {
                 if o.net == net && (copper || o.net != 0) {
                     continue;
                 }
-                let need = if copper { zc.max(board + o.extra).max(self.asked(net, o.net)) } else { board + o.extra } + hw + EPS;
+                let need = if copper { self.pour_keep(zc.max(board + o.extra), net, o.net) } else { board + o.extra } + hw + EPS;
                 near(f, &o.shape, need, |i| unset(&mut zb, i));
             }
             // how this zone joins the net's pads that stand in it
@@ -385,7 +385,7 @@ impl Router {
                 if o.layer != ALL_LAYERS && o.layer as usize != l {
                     continue;
                 }
-                let need = real + base.clr[l].max(self.net_clr(o.net)).max(self.asked(net, o.net)) + base.half[l] + EPS;
+                let need = real + self.pour_keep(base.clr[l].max(self.net_clr(o.net)), net, o.net) + base.half[l] + EPS;
                 near(f, &shape, need, |i| unset(&mut open, l * per + i));
             }
         }
@@ -707,7 +707,7 @@ impl Router {
         let (w, per) = (f.w, f.w * f.h);
         let (cx, cy) = (f.wx(x), f.wy(y));
         for &l in &base.layers {
-            let need = r + base.clr[l].max(self.net_clr(net)).max(self.asked(p, net)) + base.half[l] + EPS;
+            let need = r + self.pour_keep(base.clr[l].max(self.net_clr(net)), p, net) + base.half[l] + EPS;
             let fill = |xx: usize, yy: usize| get(&base.open, l * per + yy * w + xx) && !get(&base.gap, l * per + yy * w + xx);
             if ends.iter().any(|&(el, ex, ey)| el == l && hypot(f.wx(ex) - cx, f.wy(ey) - cy) < need && fill(ex, ey) && self.end_stands(p, (el, ex, ey), net, x, y, r)) {
                 return Some((l, true));
@@ -753,7 +753,7 @@ impl Router {
                 if o.net == p {
                     return;
                 }
-                let need = o.r - self.more_clr(o.net) + base.clr[l].max(self.net_clr(o.net)).max(self.asked(p, o.net)) + base.half[l] + EPS;
+                let need = o.r - self.more_clr(o.net) + self.pour_keep(base.clr[l].max(self.net_clr(o.net)), p, o.net) + base.half[l] + EPS;
                 let shape = Shape::Capsule { ax: o.ax, ay: o.ay, bx: o.bx, by: o.by, r: 0.0 };
                 let Some((ox0, oy0, ox1, oy1)) = f.range(o.ax.min(o.bx) - need, o.ay.min(o.by) - need, o.ax.max(o.bx) + need, o.ay.max(o.by) + need) else { return };
                 for yy in oy0.max(y0)..=oy1.min(y1) {

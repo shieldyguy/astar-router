@@ -168,9 +168,8 @@ impl Router {
         let Some(mut rest) = self.jobs[j].rest.take() else { return };
         let net = self.jobs[j].net;
         self.unstand_rest(net, &mut rest);
-        let clr = self.net_clr(net);
         // (per foe: how near its middle line the edge of this net's copper may come)
-        let need: Vec<f64> = foes.iter().map(|f| (f.r - self.more_clr(f.net)) + clr.max(self.net_clr(f.net)).max(self.asked(net, f.net))).collect();
+        let need: Vec<f64> = foes.iter().map(|f| (f.r - self.more_clr(f.net)) + self.keeps(net, f.net)).collect();
         // (a cut end to the nanometre, as a board holds it)
         let nm = |x: f64| (x * 1e6).round() / 1e6;
         let far = |f: &DynObj, p: (f64, f64)| seg_dist2(p.0, p.1, f.ax, f.ay, f.bx, f.by).sqrt();

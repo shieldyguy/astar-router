@@ -773,7 +773,7 @@ impl Router {
             pts.windows(2).enumerate().all(|(i, s)| if strict || i < 2 || i + 2 >= k { r.piece_clear(s[0], s[1], half, own, layer) } else { r.statics.track_clear(s[0], s[1], half, r.net_clr(own), 1 << layer, own) })
         };
         // (the two halves keep from each other what any two nets do, the turns at the pads as the line)
-        let apart = w + self.net_clr(p).max(self.net_clr(n)).max(self.asked(p, n)) - crate::geom::SLACK;
+        let apart = w + self.keeps(p, n) - crate::geom::SLACK;
         let each = fp.windows(2).all(|s| fn_.windows(2).all(|t| crate::geom::seg_seg_dist2(s[0], s[1], t[0], t[1]).sqrt() >= apart));
         if !each || !clear(self, &fp, p) || !clear(self, &fn_, n) {
             return give_up(self, two("its two tracks side by side do not fit among the copper at its pads".into()));

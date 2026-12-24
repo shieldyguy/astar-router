@@ -32,6 +32,14 @@ pub(crate) fn between(sc: &Scene, a: usize, b: usize) -> f64 {
     holds(sc, a, b).map_or(0.0, |p| p.clearance)
 }
 
+/// What two nets keep between them, mm: the larger of their own clearances (`clr`, per net: its own or
+/// the board's), or what the rule that holds between their classes asks where that is more. The one
+/// statement of it: the router's (`Router::keeps`), the exact test's of routed copper (`exact::Tight`)
+/// and the arcs' (`finish::arcs`) are this.
+pub(crate) fn keep(clr: &[f64], tab: Option<&PairTab>, a: u16, b: u16) -> f64 {
+    clr[a as usize].max(clr[b as usize]).max(tab.map_or(0.0, |t| t.ask(a, b)))
+}
+
 /// Per class: the least the pairs ask between a net of it and a net of any class that has a net; empty
 /// where the scene has no pair. It is what a rule that names one class comes to, which a scene states
 /// as a pair with every class: a clearance of the class's nets from everything, and so theirs like

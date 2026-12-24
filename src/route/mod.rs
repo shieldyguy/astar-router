@@ -646,6 +646,17 @@ impl Router {
     pub(crate) fn asked(&self, a: u16, b: u16) -> f64 {
         self.pair_tab.as_ref().map_or(0.0, |t| t.ask(a, b))
     }
+    /// What two nets keep between them, mm: the larger of their own clearances, or what the rule
+    /// between their classes asks where that is more (`pairs::keep`).
+    pub(crate) fn keeps(&self, a: u16, b: u16) -> f64 {
+        pairs::keep(&self.clr_tab, self.pair_tab.as_deref(), a, b)
+    }
+    /// What a pour of net `p` keeps from a thing of net `of`, mm, where but for a rule between their
+    /// classes the two keep `own` (the pour's clearance, or what the thing asks of every net where
+    /// that is more): that, or what the rule asks where it is more.
+    pub(crate) fn pour_keep(&self, own: f64, p: u16, of: u16) -> f64 {
+        own.max(self.asked(p, of))
+    }
     /// The most a rule between classes asks between a net and any other, mm; 0 where none names it.
     pub(crate) fn most_asked(&self, net: u16) -> f64 {
         self.pair_tab.as_ref().map_or(0.0, |t| t.most(net))

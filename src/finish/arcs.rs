@@ -87,7 +87,6 @@ impl SegIndex {
     /// Is a piece of track a-b of this net at least its clearance from every other net's routed copper,
     /// and as far from each net's as a rule between its class and that net's asks (`pairs`)?
     fn clear(&self, a: (f64, f64), b: (f64, f64), half: f64, net: u16, lmask: u32, clr: &[f64], pairs: Option<&PairTab>) -> bool {
-        let mine = clr[net as usize];
         let grow = half + clr.iter().cloned().fold(0.0, f64::max).max(pairs.map_or(0.0, |t| t.most(net))) + EPS + CHORD + 1e-6;
         let (x0, x1) = (self.bx(a.0.min(b.0) - grow), self.bx(a.0.max(b.0) + grow));
         let (y0, y1) = (self.by(a.1.min(b.1) - grow), self.by(a.1.max(b.1) + grow));
@@ -98,7 +97,7 @@ impl SegIndex {
                     if s.net == net || s.lmask & lmask == 0 {
                         continue;
                     }
-                    let need = half + s.half + mine.max(clr[s.net as usize]).max(pairs.map_or(0.0, |t| t.ask(net, s.net))) + EPS + CHORD;
+                    let need = half + s.half + crate::route::pairs::keep(clr, pairs, net, s.net) + EPS + CHORD;
                     if seg_seg_dist2(a, b, s.a, s.b) < need * need {
                         return false;
                     }

@@ -151,8 +151,7 @@ impl Tight<'_> {
 
     /// How far short of its clearance from a piece of routed copper the piece a-b is, when it is.
     fn short(&self, o: &crate::field::DynObj, a: (f64, f64), b: (f64, f64), half: f64, net: u16) -> bool {
-        let clr = self.clr[net as usize].max(self.clr[o.net as usize]);
-        let need = half + (o.r - self.more[o.net as usize]) + self.pairs.map_or(clr, |t| clr.max(t.ask(net, o.net))) - SLACK;
+        let need = half + (o.r - self.more[o.net as usize]) + super::pairs::keep(self.clr, self.pairs, net, o.net) - SLACK;
         crate::geom::seg_seg_dist2(a, b, (o.ax, o.ay), (o.bx, o.by)) < need * need
     }
 

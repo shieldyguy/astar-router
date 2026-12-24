@@ -167,7 +167,7 @@ pub fn rows(r: &Router) -> Vec<Row> {
         if poured[ni] || n.pads.len() < 2 || laid[ni] <= 0.0 {
             continue;
         }
-        let wider = |of: u16| (r.asked(ni as u16, of) - r.net_clr(ni as u16).max(r.net_clr(of))).max(0.0);
+        let wider = |of: u16| r.keeps(ni as u16, of) - r.net_clr(ni as u16).max(r.net_clr(of));
         // the shortest tree over the pad centres
         let k = n.pads.len();
         let at = |i: usize| (sc.pads[n.pads[i]].x, sc.pads[n.pads[i]].y);
