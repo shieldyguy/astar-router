@@ -268,6 +268,26 @@ fn a_pair_holds_over_a_layers_rule_only_where_it_says_so() {
     assert!(r.clean(), "{}", said(&r));
 }
 
+/// A pad's own clearance is asked beside the rule between the two nets, the larger of the two, and a
+/// finding by it is the pad's: it names no classes, though a pair holds between the two nets.
+#[test]
+fn a_pads_own_clearance_is_not_the_pairs_finding() {
+    let (q, pair) = (r#", "class": "QUIET""#, r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.5}"#);
+    // L's track is 1.4 mm from each pad of Q and 0.3 mm from Q's track: each pad asks 1.5 of it
+    let r = ruled("", THREE, pair, q, r#", "clearance": 1.5"#);
+    assert_eq!((kinds(&r), r.findings.len()), (vec!["clearance"], 3), "{}", said(&r));
+    for pad in ["pad Q1.1", "pad Q2.1"] {
+        let f: Vec<&str> = r.findings.iter().map(|f| f.detail.as_str()).filter(|d| d.contains(pad)).collect();
+        assert!(f.len() == 1 && f[0].contains("is 1.4000 mm from") && f[0].ends_with("; the rule asks 1.5000"), "{}", said(&r));
+    }
+    let f: Vec<&str> = r.findings.iter().map(|f| f.detail.as_str()).filter(|d| !d.contains("pad Q")).collect();
+    assert!(f.len() == 1 && f[0].contains("is 0.3000 mm from") && f[0].ends_with("; the rule between the classes QUIET and LOUD asks 0.5000"), "{}", said(&r));
+    // a pad that asks less than its 1.4 mm of air adds no finding: the tracks' alone, the pair's
+    let r = ruled("", THREE, pair, q, r#", "clearance": 1.3"#);
+    assert_eq!((kinds(&r), r.findings.len()), (vec!["clearance"], 1), "{}", said(&r));
+    assert!(r.findings[0].detail.ends_with("; the rule between the classes QUIET and LOUD asks 0.5000"), "{}", said(&r));
+}
+
 #[test]
 fn holes_the_edge_keep_outs_and_the_outside() {
     let a = net("A", &[track("F.Cu", A)], &[]);
