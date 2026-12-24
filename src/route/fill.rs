@@ -662,12 +662,15 @@ impl Router {
     /// radius, stands at node (x, y): routed copper of p is on the end's node, and the via is clear of
     /// that copper?
     /// An end with no copper on it is none: no track ends there, and a hole beside it takes nothing
-    /// from the net. A job keeps the node where its link reached the fill (`Job::pour_ends`) whatever
-    /// copper is there, so where the link went down a via that another job of the net laid (a pad's
-    /// own way down) and that job has since been laid elsewhere, the node is bare. And a via that
-    /// stands in the end's copper (as the search and the lay measure a via: `thr`) is through it
-    /// already: the two jobs settle that as any two that clash do, and the end is laid again or the
-    /// via is.
+    /// from the net. A record (`Job::pour_ends`) can outlive its copper in two ways. A net's own job
+    /// takes as its ends those of each pad's way down it leans on (`route_net`: `leans`) and has no
+    /// copper there itself: the way down lifted and laid elsewhere, the net's job has the node still,
+    /// until it is laid again (`pour_stale` calls it stale by that lean). And a link keeps its last
+    /// node whatever copper is there: where that was another job's and is gone, the node is bare. (A
+    /// link that changes layer through another job's via is lifted with that job, `lay`, its records
+    /// with it.) And a via that stands in the end's copper (as the search and the lay measure a via:
+    /// `thr`) is through it already: the two jobs settle that as any two that clash do, and the end
+    /// is laid again or the via is.
     fn end_stands(&self, p: u16, (l, ex, ey): (usize, usize, usize), net: u16, x: usize, y: usize, r: f64) -> bool {
         let f = &self.f;
         let (at, via) = ((f.wx(ex), f.wy(ey)), (f.wx(x), f.wy(y)));
@@ -833,7 +836,9 @@ impl Router {
     /// the pads of its net it runs into, the pads of its net that stand over a piece of it (each goes
     /// down into the piece under its middle), and the ends of its net's tracks in it (`ends`, as
     /// `pour_end_nodes` gives them, those that stand with the via: `end_stands`). As `pour_stale` reads
-    /// a net once the via stands: what says yes here leaves no net of the pour's stale by this via.
+    /// a net once the via stands, but for the ends that do not stand: `pour_stale` reads every record,
+    /// so a via that says yes here can leave a job of the pour's net stale by such an end, and that
+    /// job is laid again after the rounds.
     fn hole_keeps(&self, base: &PourBase, p: u16, net: u16, x: usize, y: usize, r: f64, ends: &[(usize, usize, usize)]) -> bool {
         let f = &self.f;
         let (w, per) = (f.w, f.w * f.h);

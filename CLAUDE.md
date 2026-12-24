@@ -415,32 +415,35 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   asked that of each of its vias before it is laid (`Router::mark_cuts`, `route/fill.rs`: first
   whether the hole takes the fill an end of a track stands in, or leaves fill on two sides that each
   go on or hold something the pour joins; then the pour's fill worked out with the via and without,
-  read as `pour_stale` reads a net). An end is one that stands with the via laid (`end_stands`):
-  routed copper of the pour's net is on its node, and the via is clear of that copper. A job keeps
-  the node where its link reached the fill whatever copper is there, so where the link went down a
-  via that another job of the net laid and that job has been laid elsewhere, the node is bare; and a
-  via that stands in an end's copper is a clash already, settled as one. The via asked about is the
-  net's own for a link that lays no smaller (`Ask::full`), else the one the copper round the site
-  allows (`via_is_small`). Where the pour would not join all it joins, the via sites round that one
-  where a hole does as much cost what a via too near another net's hole costs (`--rip`,
-  `search::Query::cut`) and the way is looked for again. A marked site is another net's copper to
-  the search. A search sets it aside while it looks for a way clear of other nets' copper, and takes
-  it where that look ends without one: past its count of nodes (`Ask::hard`; a guide's leg has only
-  `Ask::cap`), or with no ground left (a stated bypass pair's way has no count at all). A search
-  that weighs the two ways (`Ask::priced`: a net's link, a pad's leg or way down into a pour among
-  them, and a near pair's way, in a route of the whole board) takes it also where the clear way
-  costs more; a bypass pair's way, a pair's run, a guide's leg, a drop to a plane and every search
-  of a move weigh nothing. A net laid first (`laid_first`: in the first round of a route begun from
-  standing copper, a pair's line or a net the start is for, `--laid-first`) goes through it as
-  through other copper, at no price. A search that touches nothing never takes one
-  (`Router::strict`: after the rounds, the clashes settled, the redraws, the nets laid again for
-  their pour's sake); a try of `mend` is not strict and may. The pour's net is laid again where it
-  leans on fill that is gone, after the rounds, touching nothing (`pour_stale`). The marks last one
-  connection. `-v` names each (`a via at (x, y) would leave P's pour on LAYER in two: N via sites
-  there cost a clash, and the way is looked for again`; for an end, `... on LAYER with no fill under
-  the end of a track of its net: ...`) and says what the question took. A hole that parts no fill
-  and takes a pad's spokes is not asked about; that pad's net is laid again for its fill. Nor is a
-  drop laid in its own pad (`drop_in_pad`), which no search finds.
+  read as `pour_stale` reads a net, except that an end counts only where it stands with the via
+  laid, `end_stands`: routed copper of the pour's net is on its node, and the via is clear of that
+  copper). A record can outlive its copper: a net's own job takes as its ends those of each pad's
+  way down it leans on, and has them still when the way down has been laid elsewhere; and a link
+  keeps its last node whatever copper is there, another job's too. Such a node is bare, and a via
+  that stands in an end's copper is a clash already, settled as one. `pour_stale` reads every
+  record, so a via the question passes can leave a job stale by such an end: the job is laid again
+  after the rounds. The via asked about is the net's own for a link that lays no smaller
+  (`Ask::full`), else the one the copper round the site allows (`via_is_small`). Where the pour
+  would not join all it joins, the via sites round that one where a hole does as much cost what a
+  via too near another net's hole costs (`--rip`, `search::Query::cut`) and the way is looked for
+  again. A marked site is another net's copper to the search. A search sets it aside while it looks
+  for a way clear of other nets' copper, and takes it where that look ends without one: past its
+  count of nodes (`Ask::hard`; a guide's leg has only `Ask::cap`), or with no ground left (a stated
+  bypass pair's way has no count at all). A search that weighs the two ways (`Ask::priced`: a net's
+  link, a pad's leg or way down into a pour among them, and a near pair's way, in a route of the
+  whole board) takes it also where the clear way costs more; a bypass pair's way, a pair's run, a
+  guide's leg, a drop to a plane and every search of a move weigh nothing. A net laid first
+  (`laid_first`: in the first round of a route begun from standing copper, a pair's line or a net
+  the start is for, `--laid-first`) goes through it as through other copper, at no price. A search
+  that touches nothing never takes one (`Router::strict`: after the rounds, the clashes settled, the
+  redraws, the nets laid again for their pour's sake); a try of `mend` is not strict and may. The
+  pour's net is laid again where it leans on fill that is gone, after the rounds, touching nothing
+  (`pour_stale`). The marks last one connection. `-v` names each (`a via at (x, y) would leave P's
+  pour on LAYER in two: N via sites there cost a clash, and the way is looked for again`; for an
+  end, `... on LAYER with no fill under the end of a track of its net: ...`) and says what the
+  question took. A hole that parts no fill and takes a pad's spokes is not asked about; that pad's
+  net is laid again for its fill. Nor is a drop laid in its own pad (`drop_in_pad`), which no search
+  finds.
 - A block laid out alone whose ground is its host's pour: `--drops GND` (vias only, no pour drawn).
 
 ## What it does not do yet (an outside review, 2026-11-19)
