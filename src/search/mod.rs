@@ -19,7 +19,7 @@ mod queue;
 
 pub use cost::{Costs, Front, Price, Term, TermId, SEVERAL, SEVERAL_NETS};
 
-use crate::field::{ddist, sdist, Dist, Field, NO_DIR};
+use crate::field::{ddist, sdist, Cell, Dist, Field, NO_DIR};
 use queue::{Entry, Queue};
 
 pub const DX: [i32; 8] = [1, 1, 0, -1, -1, -1, 0, 1];
@@ -98,8 +98,12 @@ pub struct Query<'a> {
     pub t_via_s: Dist,
     pub small_cost: u32,
     /// when not 0: the via must also be this far from fixed copper (a net with more clearance than the
-    /// board's, for which the board's via sites are not enough)
+    /// board's, or one a rule between classes asks more of, for which the board's via sites are not
+    /// enough)
     pub t_via_fixed: Dist,
+    /// the layers the net reads beside the field, each with what it is asked more of the copper there,
+    /// in ticks (`route::pairs`); empty for a net no rule between classes asks more of
+    pub foes: &'a [(u16, Dist)],
     /// (layer, y, x, starting cost)
     pub sources: &'a [(u8, u16, u16, u32)],
     /// where the heuristic aims: a node box and the layers the target sits on
@@ -302,6 +306,17 @@ impl Search {
     }
 
     pub fn run(&mut self, f: &Field, c: &Costs, wear: &[u8], via_ok: &[u64], small: &[u64], q: &Query) -> Outcome {
+        // (one text built twice: the search for a net no rule between classes asks more of has no layer
+        // to read and no test for one, and takes the time it took before there was such a rule)
+        if q.foes.is_empty() {
+            self.run_as::<false>(f, c, wear, via_ok, small, q)
+        } else {
+            self.run_as::<true>(f, c, wear, via_ok, small, q)
+        }
+    }
+
+    /// `PAIRS`: the net reads layers beside the field (`Query::foes`).
+    fn run_as<const PAIRS: bool>(&mut self, f: &Field, c: &Costs, wear: &[u8], via_ok: &[u64], small: &[u64], q: &Query) -> Outcome {
         self.searches += 1;
         self.stamp = self.stamp.wrapping_add(1);
         if self.stamp == 0 {
@@ -316,6 +331,9 @@ impl Search {
 
         let nl = f.nl;
         let net = q.net;
+        // what fixed and routed copper leave the net at a cell: the field's, and its layers' where it reads any
+        let sroom = |ci: usize, cell: &Cell| if PAIRS { f.pair_s(ci, net, q.foes, sdist(cell, net)) } else { sdist(cell, net) };
+        let droom = |ci: usize, cell: &Cell| if PAIRS { f.pair_d(ci, net, q.foes, ddist(cell, net)) } else { ddist(cell, net) };
         let (tx0, ty0, tx1, ty1) = q.tbox;
         let plane = q.plane_goal.map(|p| p as usize);
         let weight = std::cell::Cell::new(if q.soft { q.weight256_soft } else { q.weight256 });
@@ -523,9 +541,10 @@ impl Search {
                 let here_own = here.sn1 == net && here.sd1 == 0;
                 let here_pad = here_own && c.in_long_pad(hi);
                 // (a step from or to a node the grid is not sure of is measured: `Query::t_low`)
-                let (here_ts, here_td) = (sdist(here, net) < q.t_min, ddist(here, net) < q.t_min);
+                let (here_s, here_d) = (sroom(hi, here), droom(hi, here));
+                let (here_ts, here_td) = (here_s < q.t_min, here_d < q.t_min);
                 let at = (f.wx(x), f.wy(y));
-                let (here_sn, here_dn) = (sdist(here, net) < q.t_nom, ddist(here, net) < q.t_nom);
+                let (here_sn, here_dn) = (here_s < q.t_nom, here_d < q.t_nom);
                 let here_narrow = wide && !here_own && (here_sn || here_dn);
                 // (a narrow stretch that leaves the net's own fixed copper, a pad or its way out, is a
                 // stub's from its first step; so is one that leaves a stub the net already has)
@@ -551,7 +570,7 @@ impl Search {
                     let ci = layer_base + ny * f.w + nx;
                     debug_assert!(ci < f.cells.len());
                     let cell = unsafe { f.cells.get_unchecked(ci) };
-                    let sd = sdist(cell, net);
+                    let sd = sroom(ci, cell);
                     if sd < q.t_low {
                         continue;
                     }
@@ -612,7 +631,7 @@ impl Search {
                             continue;
                         }
                     }
-                    let dd = ddist(cell, net);
+                    let dd = droom(ci, cell);
                     // through another net's routed copper? (at the width the step is taken at)
                     let through = if narrow || !wide || !q.held {
                         dd < q.t_low || ((here_td || dd < q.t_min) && !q.tight.routed(f, at, to, q.half, net, l))
@@ -725,6 +744,9 @@ impl Search {
                         if cell.dn1 != net && q.shun.contains(&cell.dn1) {
                             continue;
                         }
+                        if PAIRS && f.pair_shun(ci, net, q.foes, if narrow || !wide || !q.held { q.t_min } else { q.t_nom }, q.shun) {
+                            continue;
+                        }
                         if !q.shut.is_empty() && q.shut[ci] < if narrow || !wide || !q.held { q.t_min } else { q.t_nom } {
                             continue;
                         }
@@ -805,12 +827,13 @@ impl Search {
                 if !ok {
                     continue;
                 }
-                if q.t_via_fixed != 0 && (0..nl).any(|ll| sdist(&f.cells[(ll * f.h + y) * f.w + x], net) < q.t_via_fixed) {
+                let at = |ll: usize| (ll * f.h + y) * f.w + x;
+                if q.t_via_fixed != 0 && (0..nl).any(|ll| sroom(at(ll), &f.cells[at(ll)]) < q.t_via_fixed) {
                     continue;
                 }
                 // the largest via that stands clear of routed copper; when none does, the largest the
                 // fixed copper allows, through it (`Router::via_is_small` lays the same)
-                let free = |t: Dist| (0..nl).all(|ll| ddist(&f.cells[(ll * f.h + y) * f.w + x], net) >= t);
+                let free = |t: Dist| (0..nl).all(|ll| droom(at(ll), &f.cells[at(ll)]) >= t);
                 let t_via = if big && free(q.t_via) {
                     q.t_via
                 } else if sm && free(q.t_via_s) {
@@ -824,8 +847,8 @@ impl Search {
                 };
                 for ll in 0..nl {
                     let ci = (ll * f.h + y) * f.w + x;
-                    if ddist(&f.cells[ci], net) < t_via {
-                        if f.cells[ci].dn1 != net && q.shun.contains(&f.cells[ci].dn1) {
+                    if droom(ci, &f.cells[ci]) < t_via {
+                        if (f.cells[ci].dn1 != net && q.shun.contains(&f.cells[ci].dn1)) || (PAIRS && f.pair_shun(ci, net, q.foes, t_via, q.shun)) {
                             ok = false;
                         }
                         if !q.shut.is_empty() && q.shut[ci] < t_via {

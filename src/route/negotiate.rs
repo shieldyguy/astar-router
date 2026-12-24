@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use super::Router;
-use crate::field::{ddist, TICK};
+use crate::field::TICK;
 use crate::passes::{self, Pass, Step};
 use std::time::Instant;
 
@@ -386,8 +386,8 @@ impl Router {
                 let tv = if self.via_is_small(net, x, y) { self.t_via_s } else { self.t_via_of(net) };
                 for ll in 0..self.f.nl {
                     let ci = self.f.idx(ll, y, x);
-                    if ddist(&self.f.cells[ci], net) < tv {
-                        self.f.foreign_near(ll, y, x, net, tv as f64 * TICK + 1e-6, &mut here);
+                    if self.droom(ci, net) < tv {
+                        self.foreign_near(ll, y, x, net, tv as f64 * TICK + 1e-6, &mut here);
                         self.jobs[j].clash_cells.push(ci);
                         merge(&mut hit, &mut here);
                     }
@@ -397,7 +397,7 @@ impl Router {
             // routed copper beside them (as the search measured them: `Router::t_low`)
             let ci = self.f.idx(l, y, x);
             let (t_min, half) = if h.wide && !narrow[i] { (h.t_nom, h.half_nom) } else { (h.t_min, h.half) };
-            if self.costs.step[l][0] != 0 && ddist(&self.f.cells[ci], net) < t_min {
+            if self.costs.step[l][0] != 0 && self.droom(ci, net) < t_min {
                 let at = (self.f.wx(x), self.f.wy(y));
                 let mut pieces = 0;
                 for k in [i.wrapping_sub(1), i + 1] {

@@ -121,14 +121,15 @@ A net is named by its `name`; `""` is no net. An optional key left out takes the
   keeps the file's order: a rule with no condition is a rule of `rules.layers`, on every layer when it
   names none, and a pair lists in `over` each layer whose clearance was given before the pair in the
   file and by no rule after it. `astar check` holds a board to this, and `astar move` lifts and faults
-  by it. `astar route` keeps one clearance a net, the most any pair that names its class asks, and
-  between two nets the larger of the two: more room than the rule in places, and it can be less. Two
-  nets whose classes are each made of others can keep less than a pair between a class of the one and a
-  class of the other asks: the route finds a pair for a net only where the pair names the net's own
-  class (a scene made from a board states a rule of two classes as one pair, which names neither such
-  class, and a rule of one class as a pair with every class, those made of others too), and the two
-  keep the larger of their own two. Beside a pad it moved, a move can lay such copper and then fault
-  the pad.
+  by it. Between two nets `astar route` keeps the largest of their own clearances and what the pair
+  that holds between them asks, on every layer. A net's own is the most its class asks on any layer,
+  and what the pairs ask of its class against every class that has a net (a scene made from a board
+  states a rule of one class as a pair with every class). The pair that holds is the check's: the
+  last in the list that names a class of each, where it holds on some copper layer. So the route keeps
+  the rule or more room than the rule, never less: where a pair asks less than a net's own clearance,
+  or a layer's own clearance takes the pair's place there, the route keeps the larger, and `-v` says
+  so once for a pair that asks less than the nets of its classes keep (`rule:`). A net that a pair
+  asks more of than its clearances keep lays its class's via only, not the board's smaller one.
 - `impedance`: `{"ohms", "differential"?: false, "tolerance"?: percent, "coplanar_gap"?: mm}`. On a class,
   a net or a pair.
 

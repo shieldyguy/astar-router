@@ -225,7 +225,7 @@ impl Router {
                 let mut who: Vec<u16> = Vec::new();
                 for &(pl, y, x) in path {
                     let mut hit: Vec<(u32, u16)> = Vec::new();
-                    self.f.foreign_near(pl as usize, y as usize, x as usize, net, reach, &mut hit);
+                    self.foreign_near(pl as usize, y as usize, x as usize, net, reach, &mut hit);
                     for (_, n) in hit {
                         if !who.contains(&n) {
                             who.push(n);
@@ -1251,7 +1251,7 @@ impl Router {
                             let v = (((wx - a.0) * (b.0 - a.0) + (wy - a.1) * (b.1 - a.1)) / (len * len)).clamp(0.0, 1.0);
                             (a.0 + (b.0 - a.0) * v, a.1 + (b.1 - a.1) * v)
                         };
-                        if hypot(wx - foot.0, wy - foot.1) > pitch / 2.0 || crate::field::sdist(&self.f.cells[self.f.idx(tr.layer as usize, y, x)], net) < t {
+                        if hypot(wx - foot.0, wy - foot.1) > pitch / 2.0 || self.sroom(self.f.idx(tr.layer as usize, y, x), net) < t {
                             continue;
                         }
                         seen.insert(node);

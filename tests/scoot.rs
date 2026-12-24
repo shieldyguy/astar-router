@@ -1934,6 +1934,63 @@ fn the_rules_of_the_file_hold_in_its_order() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A part set down where its pad stands nearer another net's track than a rule between the two nets'
+/// classes asks: the track comes up and is laid again as far off as the rule asks. P1.1 (net a,
+/// QUIET) comes to stand 0.3 mm from the track of x (LOUD): clear of it by the board's 0.2 mm, within
+/// the rule's 0.5 mm. With no rule the track stays as it was drawn.
+#[test]
+fn a_pad_moved_within_a_rule_between_classes_of_a_track_has_the_track_laid_again() {
+    let parts = [("P1", 5.0, 4.0, "a"), ("X1", 2.0, 6.7, "x"), ("X2", 8.0, 6.7, "x")];
+    let ways: [(&str, &[(f64, f64)]); 1] = [("x", &[(2.0, 6.7), (8.0, 6.7)])];
+    let pro = r#"{"net_settings": {"classes": [{"name": "Default", "clearance": 0.2, "track_width": 0.2, "priority": 2147483647}, {"name": "QUIET", "clearance": 0.2, "priority": 0}, {"name": "LOUD", "clearance": 0.2, "priority": 1}], "netclass_assignments": {"a": ["QUIET"], "x": ["LOUD"]}}}"#;
+    let rule = "(version 1)\n(rule \"loud off quiet\" (condition \"A.NetClass == 'QUIET' && B.NetClass == 'LOUD'\") (constraint clearance (min 0.5mm)))\n";
+    // the least air between the track of x and P1.1, on the board a move wrote
+    let moved = |name: &str, ruled: bool| -> (f64, Vec<[f64; 4]>, String) {
+        let (dir, board) = pads_drawn(name, &parts, &ways);
+        std::fs::write(dir.join("drawn.kicad_pro"), pro).unwrap();
+        if ruled {
+            std::fs::write(dir.join("drawn.kicad_dru"), rule).unwrap();
+        }
+        let out = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+        let (code, said) = astar(&["move", &board, "-o", &out, "--part", "P1", "--by", "0,2"]);
+        assert_eq!(code, Some(0), "{}", said);
+        // (the moved board's project is the board's own: the classes and the rule go with it)
+        std::fs::copy(dir.join("drawn.kicad_pro"), dir.join("moved.kicad_pro")).unwrap();
+        if ruled {
+            std::fs::copy(dir.join("drawn.kicad_dru"), dir.join("moved.kicad_dru")).unwrap();
+        }
+        let sc = scene(&out);
+        assert_eq!(pad(&sc, "P1.1"), (5.0, 6.0));
+        let shape = &sc.pads.iter().find(|p| p.ref_ == "P1").unwrap().shape;
+        let x = sc.nets.iter().position(|n| n.name == "x").unwrap() as u16;
+        let mut air = f64::MAX;
+        for t in sc.copper.tracks.iter().filter(|t| t.net == x) {
+            for q in &t.path {
+                let pts = match q {
+                    PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
+                    PathPiece::Arc(v) => astar::geom::arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.0005),
+                };
+                for w in pts.windows(2) {
+                    air = air.min(shape.dist_seg(w[0], w[1]) - t.width / 2.0);
+                }
+            }
+        }
+        // x is joined by the copper the move left: a route of the board lays nothing
+        let (code, again) = astar(&["route", &out, "-o", dir.join("again.kicad_pcb").to_str().unwrap()]);
+        assert_eq!(code, Some(0), "{}", again);
+        assert!(again.contains("1 of 1 nets joined, 0.0 mm, 0 vias"), "{}\n{}", said, again);
+        let lines = lines_on(&sc, 0);
+        std::fs::remove_dir_all(&dir).ok();
+        (air, lines, said)
+    };
+    let (air, lines, said) = moved("rule-move-free", false);
+    assert!((air - 0.3).abs() < 1e-6, "{:.4}\n{}", air, said);
+    // (cut at the moved pad and joined again where it lay: one straight line from X1 to X2 still)
+    assert!(lines.iter().all(|v| v[1] == 6.7 && v[3] == 6.7) && lines.first().map(|v| v[0]) == Some(2.0) && lines.last().map(|v| v[2]) == Some(8.0), "the track stays where it was drawn: {:?}\n{}", lines, said);
+    let (air, _, said) = moved("rule-move", true);
+    assert!(air >= 0.5 - astar::geom::SLACK - 1e-9, "the track of x is {:.4} mm from P1.1\n{}", air, said);
+}
+
 /// A stayed track of a class that asks more than the board's clearance, which a moved pad comes to
 /// stand within that class's ask of, is lifted and laid again round the pad: the move closes and what
 /// it writes has no pad too near. x asks 0.4 mm; P1 is set down 0.35 mm from x's track, its edge past

@@ -210,7 +210,10 @@ fn sizes(sc: &Scene, i: usize) -> (f64, f64, f64) {
     let (p, n) = (sc.pairs[i].p as usize, sc.pairs[i].n as usize);
     let clr = sc.rules.clearance.max(sc.nets[p].clearance).max(sc.nets[n].clearance);
     let width = sc.pairs[i].width.unwrap_or(sc.nets[p].width.max(sc.nets[n].width));
-    (width, sc.pairs[i].gap.unwrap_or(clr).max(clr), clr)
+    // (the two keep from each other what any two nets do: where a rule between their classes asks more
+    // than their clearance, that)
+    let apart = clr.max(super::pairs::between(sc, sc.nets[p].netclass, sc.nets[n].netclass));
+    (width, sc.pairs[i].gap.unwrap_or(apart).max(apart), clr)
 }
 
 /// How far the board's own copper carries a pair side by side, in mm: the straight track of its one
@@ -489,16 +492,21 @@ impl Router {
             // (the first clear node out from the port and no nearer it than the pair's half pitch: the line
             // leaves the port forward, and two tracks `d` either side of it have no room to turn sooner, the
             // inner one's corner standing d * tan(turn / 2) before the line's)
-            let node = (0..=(far / pitch) as usize).map(|k| self.f.node_near(q.0 + a.0 * k as f64 * pitch, q.1 + a.1 * k as f64 * pitch)).find(|&(x, y)| x > 0 && y > 0 && x + 1 < self.f.w && y + 1 < self.f.h && crate::field::sdist(&self.f.cells[self.f.idx(layer, y, x)], net) >= t_min && (self.f.wx(x) - q.0) * a.0 + (self.f.wy(y) - q.1) * a.1 >= d - 1e-9);
+            let node = (0..=(far / pitch) as usize).map(|k| self.f.node_near(q.0 + a.0 * k as f64 * pitch, q.1 + a.1 * k as f64 * pitch)).find(|&(x, y)| x > 0 && y > 0 && x + 1 < self.f.w && y + 1 < self.f.h && self.sroom(self.f.idx(layer, y, x), net) >= t_min && (self.f.wx(x) - q.0) * a.0 + (self.f.wy(y) - q.1) * a.1 >= d - 1e-9);
             // (the two tracks have their way out of the pads, and the line no node: what stands too near it)
             if let (None, Some(y)) = (node, why.as_deref_mut()) {
                 y.far = far;
                 for k in 0..=(far / pitch) as usize {
                     let (x, yy) = self.f.node_near(q.0 + a.0 * k as f64 * pitch, q.1 + a.1 * k as f64 * pitch);
                     if x > 0 && yy > 0 && x + 1 < self.f.w && yy + 1 < self.f.h {
-                        let c = &self.f.cells[self.f.idx(layer, yy, x)];
+                        let ci = self.f.idx(layer, yy, x);
+                        let c = &self.f.cells[ci];
                         if crate::field::sdist(c, net) < t_min && !y.by.contains(&c.sn1) {
                             y.by.push(c.sn1);
+                        }
+                        // (and the net a rule between classes keeps the line further from)
+                        if let Some(n) = self.f.pair_by(ci, net, self.foes(net), t_min).filter(|n| !y.by.contains(n)) {
+                            y.by.push(n);
                         }
                     }
                 }
@@ -764,7 +772,13 @@ impl Router {
             let k = pts.len() - 1;
             pts.windows(2).enumerate().all(|(i, s)| if strict || i < 2 || i + 2 >= k { r.piece_clear(s[0], s[1], half, own, layer) } else { r.statics.track_clear(s[0], s[1], half, r.net_clr(own), 1 << layer, own) })
         };
-        let apart = w + self.net_clr(p).max(self.net_clr(n)) - crate::geom::SLACK;
+        // the two halves keep from each other what any two nets do (`keeps`), the turns at the pads as
+        // the line. Two things refuse a pair at its pads apart from this: a pad narrower than the
+        // pair's track gives no port (`ports_why`), and each half is held off the other's pad (`clear`).
+        // This test alone decides where a pad passes for wider than it is, its width being measured by
+        // its bounding box (`lay::pad_width`, a pad of more than four points): the turns out of two
+        // such pads can stand nearer each other than a rule between the pair's own classes asks
+        let apart = w + self.keeps(p, n) - crate::geom::SLACK;
         let each = fp.windows(2).all(|s| fn_.windows(2).all(|t| crate::geom::seg_seg_dist2(s[0], s[1], t[0], t[1]).sqrt() >= apart));
         if !each || !clear(self, &fp, p) || !clear(self, &fn_, n) {
             return give_up(self, two("its two tracks side by side do not fit among the copper at its pads".into()));
@@ -784,9 +798,8 @@ impl Router {
                     let u = (k as f64 * step / 2.0 / len.max(1e-9)).min(1.0);
                     let at = (sg[0].0 + (sg[1].0 - sg[0].0) * u, sg[0].1 + (sg[1].1 - sg[0].1) * u);
                     let (x, y) = self.f.node_near(at.0, at.1);
-                    let c = &self.f.cells[self.f.idx(layer, y, x)];
                     let dd = hypot(self.f.wx(x) - at.0, self.f.wy(y) - at.1);
-                    if x == 0 || y == 0 || x + 1 >= self.f.w || y + 1 >= self.f.h || crate::field::sdist(c, own) < t || crate::field::ddist(c, own) < t {
+                    if x == 0 || y == 0 || x + 1 >= self.f.w || y + 1 >= self.f.h || self.sroom(self.f.idx(layer, y, x), own) < t || self.droom(self.f.idx(layer, y, x), own) < t {
                         continue;
                     }
                     let node = (layer as u8, y as u16, x as u16);
@@ -897,5 +910,40 @@ mod tests {
         assert!((q.0 - 1.2).abs() < 1e-9 && (q.1 + 0.7).abs() < 1e-9, "{:?}", q);
         let (ep, en) = ((q.0 - d, q.1), (q.0 + d, q.1));
         assert!((ep.0 - turn[0].0).abs() < 1e-9 && ((en.0 - turn[1].0).abs() - (en.1 - turn[1].1).abs()).abs() < 1e-9, "{:?} {:?}", ep, en);
+    }
+
+    /// Two pads at the pair's own pitch, a keep-out that closes the ground behind them to tracks, and
+    /// ahead of them the pad of another net, its edge 0.7 mm from the middle line of the pair's run.
+    /// The two tracks have room out of their pads. With no rule between classes the line begins, 0.4
+    /// mm of air between the outer track and the pad. With 0.5 mm asked between the pair's class and
+    /// the pad's the line has no place to begin, and what is said names the pad's net with what the
+    /// field itself holds too near: a net that only the rule holds the line off is read from its layer.
+    #[test]
+    fn a_pair_with_no_place_to_begin_names_the_net_a_rule_holds_its_line_off() {
+        let said = |pairs: &str| {
+            let text = format!(
+                r#"{{"version": 2, "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+                   "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+                   "classes": [{{"name": "QUIET"}}, {{"name": "LOUD"}}], "class_pairs": [{}],
+                   "outline": [{{"line": [0, 0, 30, 0]}}, {{"line": [30, 0, 30, 12]}}, {{"line": [30, 12, 0, 12]}}, {{"line": [0, 12, 0, 0]}}],
+                   "nets": [{{"name": "DP", "class": "QUIET"}}, {{"name": "DM", "class": "QUIET"}}, {{"name": "L", "class": "LOUD"}}],
+                   "pads": [{{"ref": "J1", "num": "1", "net": "DP", "at": [4, 5.8], "tht": false, "side": "F", "shape": {{"poly": [[3.5, 5.7], [4.5, 5.7], [4.5, 5.9], [3.5, 5.9]]}}}},
+                            {{"ref": "J1", "num": "2", "net": "DM", "at": [4, 6.2], "tht": false, "side": "F", "shape": {{"poly": [[3.5, 6.1], [4.5, 6.1], [4.5, 6.3], [3.5, 6.3]]}}}},
+                            {{"ref": "U1", "num": "1", "net": "DP", "at": [26, 5.8], "tht": false, "side": "F", "shape": {{"poly": [[25.5, 5.7], [26.5, 5.7], [26.5, 5.9], [25.5, 5.9]]}}}},
+                            {{"ref": "U1", "num": "2", "net": "DM", "at": [26, 6.2], "tht": false, "side": "F", "shape": {{"poly": [[25.5, 6.1], [26.5, 6.1], [26.5, 6.3], [25.5, 6.3]]}}}},
+                            {{"ref": "L1", "num": "1", "net": "L", "at": [7.2, 7.5], "tht": false, "side": "F", "shape": {{"poly": [[5.2, 6.7], [9.2, 6.7], [9.2, 8.3], [5.2, 8.3]]}}}}],
+                   "pairs": [{{"name": "USB", "p": "DP", "n": "DM", "width": 0.2, "gap": 0.2}}],
+                   "keepouts": [{{"layers": ["F.Cu"], "poly": [[0, 0], [3.3, 0], [3.3, 12], [0, 12]], "forbid": ["tracks"]}}]}}"#,
+                pairs
+            );
+            let r = Router::new(Scene::parse(&text).expect("the scene reads"), crate::Cfg::default()).expect("the router is built");
+            assert_eq!(r.duos.len(), 1);
+            r.no_port(0, true)
+        };
+        assert_eq!(said(""), "", "with no rule each end has its port");
+        let told = said(r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.5}"#);
+        assert!(told.starts_with("out of J1.1 and J1.2 the two tracks have room, and their run side by side has no place to begin"), "{}", told);
+        let named: Vec<&str> = told.rsplit_once("(of ").map_or(Vec::new(), |(_, t)| t.split(')').next().unwrap().split(", ").collect());
+        assert!(named.contains(&"L") && !told.contains("U1."), "{}", told);
     }
 }

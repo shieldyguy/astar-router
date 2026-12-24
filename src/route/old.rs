@@ -16,7 +16,6 @@
 //! onto it. The pad then stands alone, and its own job lays its way from its middle.
 
 use super::{Node, Router};
-use crate::field::sdist;
 use crate::geom::{arc_points, hypot, seg_seg_dist2, Shape};
 use crate::scene::{PathPiece, Scene};
 use std::collections::HashMap;
@@ -273,7 +272,7 @@ impl Router {
                     }
                 }
                 for &l in self.routable.iter().filter(|&&l| q.lmask & (1 << l) != 0) {
-                    if sdist(&self.f.cells[self.f.idx(l, y, x)], net) < t {
+                    if self.sroom(self.f.idx(l, y, x), net) < t {
                         continue;
                     }
                     let node = (l as u8, y as u16, x as u16);

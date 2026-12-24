@@ -163,9 +163,17 @@ Every object says what it is (`kind`), whose it is (`net`, 0 for none), which jo
 - **The exact index**, `Router::statics.objs` (`StaticObj`): the fixed copper as shapes, for what the
   grid cannot answer. The board's own (`Edge`, `Hole`, `Keepout`, `Pad`) and the fences (`Fence`), made
   with `StaticObj::fixed(kind, shape, lmask, net, extra)`: no job, locked. Fixed copper is added to both
-  the index and the field: `statics.add(obj)` and `f.stamp_static(&shape, lmask, net, extra)`.
+  the index and the field: `statics.add(obj)` and `f.stamp_static(&shape, lmask, net, extra, kind)`.
 
 `Existing` is the copper the board came with (tracks, vias, a zone's outline); nothing makes `Zone` yet.
+
+**Ask the router, not the cell, whether a node is clear for a net:** `Router::sroom(ci, net)` for
+fixed copper and `Router::droom(ci, net)` for routed copper, in ticks. A cell holds one distance for
+every net. On a board with a rule between net classes, the copper such a rule is about is held a
+second time, each kind of net in a layer of the field of its own (`Field::pcells`), and a net the
+rule asks more of reads that layer beside the cell (`route::pairs`). For every other net, and on a
+board with no such rule, the two calls give the cell's own distances. What measures copper against
+copper asks `Router::asked(a, b)`, what the rule between two nets' classes asks, 0 where none does.
 
 **Locked copper is never lifted.** `Field::remove_objs(ids)` leaves locked objects where they are and
 returns how many it refused. `Router::lock_job(j)` locks a job and all its copper; `Router::lift(j)`
@@ -187,6 +195,7 @@ Kinds today, all written at the end of a run by `route::route` (`Router::close_r
 | kind | what | who reads it |
 |---|---|---|
 | `open` | a net with a pad not joined, at an open pad: `2 of 5 pads joined`, then why, pad by pad: `the board itself leaves no way to U1.2: U1.2 is shut in by pad U1.3 (SCK) and a keep-out` (what stays round the pad shuts it in, named: a matter for the placement or the rules) or `no way was found to U1.2 among the other nets: the nearest way runs through NRST at (24.10, 18.30)` (whose copper is in the way, and where) | exit 1; the plan's `left_out`; stdout, always (the first dozen) |
+| `rule` | a rule between net classes that asks less than the nets of its two classes keep of every net: how many such rules, and for the first its classes, what it asks and what is kept; the route keeps the larger, where KiCad asks what the rule does | stderr with `-v` (`  rule:`) |
 | `stub` | a net narrower than it asks in stubs at its pads (`route::stub`; the rest of the net is at its width): how many, how long, down to what | exit 3 under `--strict`; stderr counts the nets |
 | `pinch` | where a net left open cannot pass at its width, at the place: `its 0.3 mm track does not pass at (5.90, 4.00) on F.Cu, between pad W.1 and pad W.2, on the way to B.1: 0.2 mm fits there, 0.1 mm of room is missing`. Made for a pad the fixed board walls in at the net's width (the `open` note carries the same words) | stderr, always (`astar: pinch:`); the plan's `pinches` (`{net, pad, at, layer, asks, fits, missing, between}`) |
 | `ends` | track ends at pads laid as the grid found them, a step beside the pad's own line, where that line was not clear: how many of how many | nobody yet |

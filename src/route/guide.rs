@@ -207,7 +207,7 @@ impl Router {
         let keep = self.keeps.get(&net);
         let off = |n: usize| keep.map_or(false, |k| k.off(n / per, f.wx((n % per) % w), f.wy((n % per) / w)));
         // (other nets' laid copper stops a guide as fixed copper does: nothing is lifted for it)
-        let free = |n: usize| crate::field::ddist(&f.cells[n], net) >= t_low;
+        let free = |n: usize| self.droom(n, net) >= t_low;
         let mut seen = vec![0u64; per * nl / 64 + 1];
         let mut todo: Vec<usize> = Vec::new();
         for &(l, y, x, _) in sources {

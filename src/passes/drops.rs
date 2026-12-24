@@ -1,6 +1,5 @@
 //! Plane drops: a surface pad of a plane net down into its plane.
 
-use crate::field::{ddist, sdist};
 use crate::geom::{hypot, Shape};
 use super::{Pass, Step};
 use crate::route::{Ask, Job, JobKind, Node, Router};
@@ -98,7 +97,7 @@ impl Router {
                         for y in ys {
                             for x in xs.clone() {
                                 let inside = |x: usize, y: usize| pad.shape.depth(self.f.wx(x), self.f.wy(y)) >= half - 1e-9;
-                                if !inside(x, y) || sdist(&self.f.cells[self.f.idx(l, y, x)], net) < t {
+                                if !inside(x, y) || self.sroom(self.f.idx(l, y, x), net) < t {
                                     continue;
                                 }
                                 // (the first such node on a way in: one a step from a node that is not)
@@ -296,8 +295,8 @@ impl Router {
                     continue;
                 }
                 if !(0..self.f.nl).all(|ll| {
-                    let c = &self.f.cells[self.f.idx(ll, y, x)];
-                    sdist(c, net) >= kind.t && ddist(c, net) >= kind.t
+                    let ci = self.f.idx(ll, y, x);
+                    self.sroom(ci, net) >= kind.t && self.droom(ci, net) >= kind.t
                 }) {
                     continue;
                 }

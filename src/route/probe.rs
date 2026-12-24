@@ -1,7 +1,6 @@
 //! Debugging: what stands round a pad.
 
 use super::Router;
-use crate::field::{ddist, sdist};
 
 impl Router {
     /// Debugging: how far can a pad (REF.NUM) get over fixed copper alone, and what stands round its access nodes?
@@ -21,8 +20,9 @@ impl Router {
                 let mut line = String::new();
                 for dx in -6i32..=6 {
                     let (x, y) = ((a.x as i32 + dx) as usize, (a.y as i32 + dy) as usize);
-                    let c = &self.f.cells[self.f.idx(l, y, x)];
-                    line.push_str(&format!(" {:>3}{}{:<3}", sdist(c, net), if c.sn1 == net && c.sd1 == 0 { '*' } else { '/' }, ddist(c, net)));
+                    let ci = self.f.idx(l, y, x);
+                    let c = &self.f.cells[ci];
+                    line.push_str(&format!(" {:>3}{}{:<3}", self.sroom(ci, net), if c.sn1 == net && c.sd1 == 0 { '*' } else { '/' }, self.droom(ci, net)));
                 }
                 eprintln!("   {}", line);
             }
@@ -51,7 +51,7 @@ impl Router {
                     continue;
                 }
                 let i = self.f.idx(ll, ny as usize, nx as usize);
-                if !seen[i] && sdist(&self.f.cells[i], net) >= t {
+                if !seen[i] && self.sroom(i, net) >= t {
                     seen[i] = true;
                     stack.push((ll, ny as usize, nx as usize));
                 }

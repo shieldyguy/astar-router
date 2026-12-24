@@ -14,6 +14,7 @@
 
 use crate::geom::{arc_points, hypot, seg_seg_dist2};
 use crate::passes::{Pass, Step};
+use crate::route::pairs::PairTab;
 use crate::route::Router;
 use std::collections::HashMap;
 
@@ -83,10 +84,10 @@ impl SegIndex {
         self.segs.push(s);
         id
     }
-    /// Is a piece of track a-b of this net at least its clearance from every other net's routed copper?
-    fn clear(&self, a: (f64, f64), b: (f64, f64), half: f64, net: u16, lmask: u32, clr: &[f64]) -> bool {
-        let mine = clr[net as usize];
-        let grow = half + clr.iter().cloned().fold(0.0, f64::max) + EPS + CHORD + 1e-6;
+    /// Is a piece of track a-b of this net at least its clearance from every other net's routed copper,
+    /// and as far from each net's as a rule between its class and that net's asks (`pairs`)?
+    fn clear(&self, a: (f64, f64), b: (f64, f64), half: f64, net: u16, lmask: u32, clr: &[f64], pairs: Option<&PairTab>) -> bool {
+        let grow = half + clr.iter().cloned().fold(0.0, f64::max).max(pairs.map_or(0.0, |t| t.most(net))) + EPS + CHORD + 1e-6;
         let (x0, x1) = (self.bx(a.0.min(b.0) - grow), self.bx(a.0.max(b.0) + grow));
         let (y0, y1) = (self.by(a.1.min(b.1) - grow), self.by(a.1.max(b.1) + grow));
         for y in y0..=y1 {
@@ -96,7 +97,7 @@ impl SegIndex {
                     if s.net == net || s.lmask & lmask == 0 {
                         continue;
                     }
-                    let need = half + s.half + mine.max(clr[s.net as usize]) + EPS + CHORD;
+                    let need = half + s.half + crate::route::pairs::keep(clr, pairs, net, s.net) + EPS + CHORD;
                     if seg_seg_dist2(a, b, s.a, s.b) < need * need {
                         return false;
                     }
@@ -246,7 +247,9 @@ impl Router {
                     ok = ok && self.arc_keeps_marks(net, layer, s, c.p, e, &chords);
                     if ok {
                         for w in chords.windows(2) {
-                            if !self.statics.track_clear(w[0], w[1], half, clr[net as usize] + EPS, lmask, net) || !idx.clear(w[0], w[1], half, net, lmask, &clr) {
+                            // (`EPS` is kept as width: beyond the net's clearance, and beyond what a rule
+                            // between classes asks of the piece)
+                            if !self.statics.track_clear(w[0], w[1], half + EPS, clr[net as usize], lmask, net) || !idx.clear(w[0], w[1], half, net, lmask, &clr, self.pair_tab.as_deref()) {
                                 ok = false;
                                 break;
                             }
@@ -278,5 +281,39 @@ impl Router {
             level *= SHRINK;
         }
         (total, rounded)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Seg, SegIndex, CHORD, EPS};
+    use crate::route::pairs::tests::{reach_of, scene, NETS, THREE};
+    use crate::route::pairs::PairTab;
+
+    /// A piece of an arc keeps from another net's routed copper what a rule between their two classes
+    /// asks, and finds that copper as far off as the rule reaches. A LOUD track 0.2 mm wide, and a
+    /// piece 0.2 mm wide beside it: a QUIET piece is clear of it with 0.5 mm of air and what the pass
+    /// keeps over (`EPS` and `CHORD`), a piece of a net of neither class with the board's 0.2 mm; with
+    /// no table the QUIET piece keeps the board's 0.2 mm too. The same where the track lies in the next
+    /// bucket of the index from the piece, further off than the board's clearance reaches.
+    #[test]
+    fn a_piece_of_an_arc_keeps_the_rule_between_two_classes_from_routed_copper() {
+        let sc = scene("", THREE, r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.5}"#, NETS);
+        let tab = PairTab::new(&sc, &[], &reach_of(&sc), 0.1).expect("a table");
+        let (q, l, d) = (1u16, 2u16, 3u16);
+        let clr = vec![0.2; sc.nets.len()];
+        let over = EPS + CHORD;
+        // (the index's buckets are a millimetre square, their edges on whole millimetres: the track at
+        // y 5.85 and a piece less than 0.75 mm under it share one; the track at y 5.15 and a piece
+        // under it lie in two)
+        for y in [5.85, 5.15] {
+            let mut ix = SegIndex::new(0.0, 0.0, 20.0, 10.0);
+            ix.add(Seg { a: (2.0, y), b: (18.0, y), half: 0.1, net: l, lmask: 1 });
+            let clear = |air: f64, net: u16, lmask: u32, pairs: Option<&PairTab>| ix.clear((9.0, y - 0.2 - air), (11.0, y - 0.2 - air), 0.1, net, lmask, &clr, pairs);
+            assert!(!clear(0.5 + over - 0.001, q, 1, Some(&tab)) && clear(0.5 + over + 0.001, q, 1, Some(&tab)), "the track at y {}: a QUIET piece keeps the rule", y);
+            assert!(!clear(0.2 + over - 0.001, d, 1, Some(&tab)) && clear(0.2 + over + 0.001, d, 1, Some(&tab)), "the track at y {}: a net of neither class keeps the board's clearance", y);
+            assert!(!clear(0.2 + over - 0.001, q, 1, None) && clear(0.2 + over + 0.001, q, 1, None), "the track at y {}: with no rule a QUIET piece keeps the board's clearance", y);
+            assert!(clear(0.0, l, 1, Some(&tab)) && clear(0.0, q, 2, Some(&tab)), "the track at y {}: its own net's copper, and copper on another layer, are not in its way", y);
+        }
     }
 }

@@ -2,7 +2,7 @@
 
 use super::ends::{Pt, NO_NODE};
 use super::{Access, Router, Track};
-use crate::field::{ddist, sdist, Dist, DynObj, Kind, ALL_LAYERS, TICK};
+use crate::field::{Dist, DynObj, Kind, ALL_LAYERS, TICK};
 use crate::geom::hypot;
 use std::time::Instant;
 
@@ -270,13 +270,13 @@ impl Router {
                         return vec![];
                     }
                     let m = (d / TICK).ceil() as Dist;
-                    let cell = &self.f.cells[self.f.idx(node.0 as usize, node.1 as usize, node.2 as usize)];
+                    let ci = self.f.idx(node.0 as usize, node.1 as usize, node.2 as usize);
                     // nor does the piece go on to the centre when that takes it too near another net's
                     // track: the node was clear, the centre is off the grid and up to 0.07 mm nearer
-                    if ddist(cell, net) < (t_min as f64 - d.min(0.02) / TICK) as Dist + m {
+                    if self.droom(ci, net) < (t_min as f64 - d.min(0.02) / TICK) as Dist + m {
                         return vec![];
                     }
-                    let room = sdist(cell, net) >= t_nom.saturating_add(m) && ddist(cell, net) >= t_nom.saturating_add(m);
+                    let room = self.sroom(ci, net) >= t_nom.saturating_add(m) && self.droom(ci, net) >= t_nom.saturating_add(m);
                     vec![(c, !wide || (fits && room))]
                 };
                 // each end on its true line where that is clear (`ends`), else as found: the stub, then
