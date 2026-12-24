@@ -375,11 +375,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   on the fill's own layer. An end on copper such a net has already (a tap) and a via down into its
   fill have their own prices and are taken as they come. `mend` lays a net left open by the same
   links, and they are priced there too.
-  Once nothing clashes, the nets laid again for a pour's sake are laid at the first round's price
-  (`negotiate::run`: the price goes back to 1, and the round that lays them raises it by
-  `--pressure` as every round does); the rounds go on from there. At the last round's price no way
-  through is ever the cheaper, and a pad whose way down was taken is joined by whatever way is
-  clear.
+  No net is put on a round's list for its pour's sake: a net that leans on its pour's fill where
+  other nets' copper has since cut that fill is laid again after the rounds, touching nothing, so no
+  other net moves (`negotiate::run`), and a via that would cut a pour is priced in the search
+  (pours, below).
   A route begun from standing copper (`Router::whole` is false: a move, nets laid again) keeps the
   first phase's end as the way, and its rounds' price: what stands is gone through only where no way
   is clear of it, and the change stays where it is. Bypass pairs, guides, differential pairs and
