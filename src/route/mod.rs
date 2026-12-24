@@ -72,6 +72,7 @@ pub(crate) struct ViaKind {
 /// way), and the track as its job laid it (`bypass::lay_pair`, before its corners are rounded and its
 /// ends drawn again): its length between the two pads' copper in mm, as the reach is measured
 /// (`bypass::off_pads`), and that length's inductance in nH.
+#[derive(Clone)]
 pub struct PairFig {
     pub gap: f64,
     pub reach: f64,
@@ -223,6 +224,8 @@ pub struct Router {
     pub(crate) keeps: HashMap<u16, crate::search::Keep>,
     pub(crate) tried: Vec<u16>,
     pub(crate) shun: Vec<u16>,
+    /// while a try of `mend` is on: every job routed in it (`route_job`), to put back with what it lifted
+    pub(crate) routed: Option<Vec<usize>>,
     /// while a way is looked for again round a locked track (`solve`): how far that track is at every
     /// cell, and the cells written; empty otherwise
     pub(crate) shut: Vec<crate::field::Dist>,
@@ -924,6 +927,7 @@ impl Router {
             keeps: HashMap::new(),
             tried: Vec::new(),
             shun: Vec::new(),
+            routed: None,
             shut: Vec::new(),
             shut_cells: Vec::new(),
             shut_on: false,
