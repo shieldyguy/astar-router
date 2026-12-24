@@ -2290,7 +2290,12 @@ fn net_legs(sc: &Scene, k: usize) -> Vec<(u16, usize, Vec<usize>, Vec<usize>)> {
 /// via outside the pad. Each: (net, pad, its tracks, its vias), as indices into the scene's copper. Such
 /// copper can stand as the pad's own job (`route::warm`). Two pieces that meet only on a pad are two
 /// things: a bypass pair's track and the capacitor's via stub both start at the capacitor's middle, and
-/// the stub is the capacitor's way down. What joins two pads, what is locked, a via in its pad or one
+/// the stub is the capacitor's way down. And a piece off the pad is one with a piece on it only where an
+/// end of one lies in the other's copper: the way down's stretch beside the pad overlaps the end of
+/// every track that comes to the pad, and goes on from one of them. Off a pad, copper that touches is
+/// one, as KiCad has it. And a way down is the pad's own only where the copper left fixed joins without
+/// it all it joins with it, by the route's own reading of that copper (`own_by_route`). What joins two
+/// pads, what is locked, a via in its pad or one
 /// that is not through, and the copper of a pad in `named` (a tapped pin: its run is its only copper)
 /// is not among them: it is fixed.
 fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<usize>)> {
@@ -2344,19 +2349,31 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
             }
             a
         }
+        // (does an end of piece a lie in piece b's copper: a goes on from b, or ends on it)
+        let ends_in = |a: usize, b: usize| {
+            let ends = [pcs[a].1.first().map(|s| s.0), pcs[a].1.last().map(|s| s.1)];
+            ends.iter().flatten().any(|&p| pcs[b].1.iter().any(|t| seg_seg_dist2(p, p, t.0, t.1).sqrt() <= pcs[b].2 - TOUCH))
+        };
         for a in 0..n {
             for b in a + 1..n {
                 if pcs[a].0 & pcs[b].0 == 0 || on[a].iter().any(|q| on[b].contains(q)) {
                     continue;
                 }
                 let reach = pcs[a].2 + pcs[b].2 - TOUCH;
-                if pcs[a].1.iter().any(|s| pcs[b].1.iter().any(|t| seg_seg_dist2(s.0, s.1, t.0, t.1).sqrt() <= reach)) {
-                    let (x, y) = (find(&mut up, a), find(&mut up, b));
-                    up[x] = y;
+                if !pcs[a].1.iter().any(|s| pcs[b].1.iter().any(|t| seg_seg_dist2(s.0, s.1, t.0, t.1).sqrt() <= reach)) {
+                    continue;
                 }
+                // (tracks come together at a pad, and a piece that has just left the pad overlaps them all:
+                // a piece on a pad and a piece off it are one only where one goes on from the other)
+                if on[a].is_empty() != on[b].is_empty() && !ends_in(a, b) && !ends_in(b, a) {
+                    continue;
+                }
+                let (x, y) = (find(&mut up, a), find(&mut up, b));
+                up[x] = y;
             }
         }
         // the pads each island touches
+        let first = out.len();
         let mut of: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
         for &q in pads {
             for a in 0..n {
@@ -2385,6 +2402,92 @@ fn plane_drops(sc: &Scene, named: &[usize]) -> Vec<(u16, usize, Vec<usize>, Vec<
                 continue;
             }
             out.push((k as u16, q, mt, mv));
+        }
+        // (of those, the ones the route's own reading of the net's copper lets stand)
+        if out.len() > first {
+            let found = out.split_off(first);
+            out.extend(own_by_route(sc, k as u16, &ts, &vs, found));
+        }
+    }
+    out
+}
+
+/// Of the ways down found for one net (`plane_drops`: its tracks `ts`, its vias `vs`), those that may
+/// stand as their pad's own. A way down is a pad's own only where the copper left fixed joins without
+/// it all it joins with it, by the route's own reading of the board's copper (`route::joints`): the
+/// route is given that copper as the board's, and what it reads as joined to nothing it joins again. A
+/// track that comes to the pad in an arc whose width lies on the pad and whose line does not, or one
+/// that crosses the way down beside the pad, reaches the pad through the way down alone: that way down
+/// is fixed. They are asked in turn, each with those before it gone.
+fn own_by_route(sc: &Scene, net: u16, ts: &[usize], vs: &[usize], found: Vec<(u16, usize, Vec<usize>, Vec<usize>)>) -> Vec<(u16, usize, Vec<usize>, Vec<usize>)> {
+    use crate::route::{joints, pieces_of, Src};
+    fn find(up: &mut [usize], mut a: usize) -> usize {
+        while up[a] != a {
+            up[a] = up[up[a]];
+            a = up[a];
+        }
+        a
+    }
+    let (pieces, srcs): (Vec<_>, Vec<Src>) = pieces_of(ts.iter().map(|&i| &sc.copper.tracks[i]), vs.iter().map(|&i| &sc.copper.vias[i]), sc.layers.len()).into_iter().unzip();
+    let ks: Vec<usize> = (0..pieces.len()).collect();
+    let m = pieces.len() + sc.nets[net as usize].pads.len();
+    let ties = joints(sc, net, &pieces, &ks);
+    let mut up: Vec<usize> = (0..m).collect();
+    for &(a, b) in &ties {
+        let (x, y) = (find(&mut up, a), find(&mut up, b));
+        up[x] = y;
+    }
+    // each island of the whole: its things (pieces, then pads) and its joints
+    let isle: Vec<usize> = (0..m).map(|x| find(&mut up, x)).collect();
+    let mut things: Vec<Vec<usize>> = vec![Vec::new(); m];
+    let mut tied: Vec<Vec<(usize, usize)>> = vec![Vec::new(); m];
+    for x in 0..m {
+        things[isle[x]].push(x);
+    }
+    for &(a, b) in &ties {
+        tied[isle[a]].push((a, b));
+    }
+    // the pieces of each track, the piece of each via
+    let mut of_track: Vec<Vec<usize>> = vec![Vec::new(); ts.len()];
+    let mut of_via: Vec<usize> = vec![0; vs.len()];
+    for (x, s) in srcs.iter().enumerate() {
+        match *s {
+            Src::Track(t, _) => of_track[t].push(x),
+            Src::Via(v) => of_via[v] = x,
+        }
+    }
+    let mut gone = vec![false; m];
+    let mut out = Vec::new();
+    for (k, q, mt, mv) in found {
+        let mine: Vec<usize> = mt.iter().flat_map(|i| of_track[ts.binary_search(i).unwrap()].iter().copied()).chain(mv.iter().map(|i| of_via[vs.binary_search(i).unwrap()])).collect();
+        for &x in &mine {
+            gone[x] = true;
+        }
+        let mut isles: Vec<usize> = mine.iter().map(|&x| isle[x]).collect();
+        isles.sort_unstable();
+        isles.dedup();
+        // what is left of each island the way down was in is one still
+        let whole = isles.iter().all(|&r| {
+            for &x in &things[r] {
+                up[x] = x;
+            }
+            for &(a, b) in &tied[r] {
+                if !gone[a] && !gone[b] {
+                    let (x, y) = (find(&mut up, a), find(&mut up, b));
+                    up[x] = y;
+                }
+            }
+            let mut left = things[r].iter().copied().filter(|&x| !gone[x]);
+            let Some(x0) = left.next() else { return true };
+            let r0 = find(&mut up, x0);
+            left.all(|x| find(&mut up, x) == r0)
+        });
+        if whole {
+            out.push((k, q, mt, mv));
+        } else {
+            for &x in &mine {
+                gone[x] = false;
+            }
         }
     }
     out
@@ -2415,6 +2518,65 @@ mod tests {
         // on the board, so the route may not take it for copper it can lift
         sc.keepouts.push(Keepout { layers: vec![0], poly: vec![(2.6, 1.6), (3.4, 1.6), (3.4, 2.4), (2.6, 2.4)], forbid: FORBID_COPPER, name: "tap G.2 run".into(), net: 0 });
         assert!(plane_drops(&sc, &[]).is_empty(), "copper in a tap's keep-out stays fixed");
+    }
+
+    /// A track from another pad ends on the pad, and the pad's way down leaves over the same last stretch:
+    /// its piece beside the pad overlaps the other track's end by width and goes on from neither of its
+    /// stretches. The way down is its own stretches and its via; the other track's are not in it.
+    #[test]
+    fn a_way_down_beside_a_track_that_ends_on_its_pad_takes_none_of_that_track() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/pour_bottom.json")).unwrap();
+        let mut sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+        let gnd = sc.nets.iter().position(|n| n.name == "GND").unwrap() as u16;
+        let first = sc.copper.tracks.len();
+        let mut lay = |a: (f64, f64), b: (f64, f64)| sc.copper.tracks.push(OldTrack { net: gnd, layer: 0, width: 0.5, path: vec![PathPiece::Line([a.0, a.1, b.0, b.1])], locked: false, drawn: false });
+        // the track from G.4 to G.1 (pads 0.6 square at (18, 2) and (2, 2)): its long stretch ends 0.24 mm
+        // short of G.1's edge, and two short ones bring it to the pad's middle
+        lay((18.0, 2.0), (17.8, 1.8));
+        lay((17.8, 1.8), (2.54, 1.8));
+        lay((2.54, 1.8), (2.45, 2.0));
+        lay((2.45, 2.0), (2.0, 2.0));
+        // G.1's way down: out over the same last stretch, then off the pad to a via
+        lay((2.0, 2.0), (2.45, 2.0));
+        lay((2.45, 2.0), (2.787, 2.337));
+        lay((2.787, 2.337), (2.85, 2.489));
+        lay((2.85, 2.489), (2.85, 3.2));
+        sc.copper.vias.push(OldVia { net: gnd, x: 2.85, y: 3.2, size: 0.45, drill: 0.2, span: None, locked: false });
+        let drops = plane_drops(&sc, &[]);
+        assert_eq!(drops.len(), 1, "one pad's way down");
+        assert_eq!((sc.pads[drops[0].1].ref_.as_str(), sc.pads[drops[0].1].num.as_str()), ("G", "1"));
+        // (the stretch that leaves the pad, the two after it, the via: the third of them stands 0.477 mm
+        // from the end of the other track's last stretch, two half widths being 0.5)
+        assert_eq!(drops[0].2, vec![first + 5, first + 6, first + 7], "the way down's own stretches");
+        assert_eq!(drops[0].3.len(), 1);
+    }
+
+    /// A track from another pad comes to the pad in an arc whose width lies on the pad and whose line does
+    /// not, and the pad's way down runs past the arc's end, their copper one off the pad. By the route's
+    /// reading the arc is on no pad: the way down is all that joins that track to the pad, so it is not
+    /// the pad's own. With a straight stretch for the arc the track is on the pad, and the way down is.
+    #[test]
+    fn a_way_down_that_is_all_that_joins_another_track_to_its_pad_is_not_the_pads_own() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/pour_bottom.json")).unwrap();
+        let mut sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+        let gnd = sc.nets.iter().position(|n| n.name == "GND").unwrap() as u16;
+        let first = sc.copper.tracks.len();
+        let mut lay = |path: Vec<PathPiece>| sc.copper.tracks.push(OldTrack { net: gnd, layer: 0, width: 0.5, path, locked: false, drawn: false });
+        // the track from G.4 (18, 2): straight to (3.4, 2), then an arc that ends 0.2 mm off the edge of
+        // G.1 (0.6 square at (2, 2)), its half width being 0.25
+        lay(vec![PathPiece::Line([18.0, 2.0, 3.4, 2.0]), PathPiece::Arc([3.4, 2.0, 2.93908, 2.050605, 2.5, 2.2])]);
+        // G.1's way down: off the pad's lower edge, along it 0.26 mm away and 0.36 mm from the arc's end,
+        // on to a via
+        lay(vec![PathPiece::Line([2.0, 2.0, 2.0, 2.56])]);
+        lay(vec![PathPiece::Line([2.0, 2.56, 3.0, 2.56])]);
+        lay(vec![PathPiece::Line([3.0, 2.56, 3.0, 3.2])]);
+        sc.copper.vias.push(OldVia { net: gnd, x: 3.0, y: 3.2, size: 0.45, drill: 0.2, span: None, locked: false });
+        assert!(plane_drops(&sc, &[]).is_empty(), "the way down is all that joins the arc's track to the pad: it is fixed");
+        sc.copper.tracks[first].path = vec![PathPiece::Line([18.0, 2.0, 3.4, 2.0]), PathPiece::Line([3.4, 2.0, 2.5, 2.2])];
+        let drops = plane_drops(&sc, &[]);
+        assert_eq!(drops.len(), 1, "a straight stretch is on the pad by its width: the way down is the pad's own");
+        assert_eq!((sc.pads[drops[0].1].ref_.as_str(), sc.pads[drops[0].1].num.as_str()), ("G", "1"));
+        assert_eq!(drops[0].2, vec![first + 1, first + 2, first + 3]);
     }
 
     /// Courtyards left on each other are said of a moved part and a part on its side of the board, where
