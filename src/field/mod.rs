@@ -20,6 +20,11 @@ use crate::geom::{seg_dist2, Shape};
 pub type Dist = u16;
 pub const FAR: Dist = Dist::MAX;
 pub const TICK: f64 = 0.01;
+/// How much further than a grid step a reach is held past what is asked of it, mm: the rounding of
+/// distances to ticks. In the field's own reach (`Field::rmax`) and in that of each layer a rule
+/// between classes has (`route::pairs`); the grid step is for a piece between two nodes that sags
+/// toward a corner.
+pub const REACH_ROUND: f64 = 0.03;
 
 #[derive(Clone, Copy)]
 #[repr(C)]

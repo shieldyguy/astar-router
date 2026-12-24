@@ -772,7 +772,8 @@ impl Router {
             let k = pts.len() - 1;
             pts.windows(2).enumerate().all(|(i, s)| if strict || i < 2 || i + 2 >= k { r.piece_clear(s[0], s[1], half, own, layer) } else { r.statics.track_clear(s[0], s[1], half, r.net_clr(own), 1 << layer, own) })
         };
-        let apart = w + self.net_clr(p).max(self.net_clr(n)) - crate::geom::SLACK;
+        // (the two halves keep from each other what any two nets do, the turns at the pads as the line)
+        let apart = w + self.net_clr(p).max(self.net_clr(n)).max(self.asked(p, n)) - crate::geom::SLACK;
         let each = fp.windows(2).all(|s| fn_.windows(2).all(|t| crate::geom::seg_seg_dist2(s[0], s[1], t[0], t[1]).sqrt() >= apart));
         if !each || !clear(self, &fp, p) || !clear(self, &fn_, n) {
             return give_up(self, two("its two tracks side by side do not fit among the copper at its pads".into()));
@@ -904,5 +905,40 @@ mod tests {
         assert!((q.0 - 1.2).abs() < 1e-9 && (q.1 + 0.7).abs() < 1e-9, "{:?}", q);
         let (ep, en) = ((q.0 - d, q.1), (q.0 + d, q.1));
         assert!((ep.0 - turn[0].0).abs() < 1e-9 && ((en.0 - turn[1].0).abs() - (en.1 - turn[1].1).abs()).abs() < 1e-9, "{:?} {:?}", ep, en);
+    }
+
+    /// Two pads at the pair's own pitch, a keep-out that closes the ground behind them to tracks, and
+    /// ahead of them the pad of another net, its edge 0.7 mm from the middle line of the pair's run.
+    /// The two tracks have room out of their pads. With no rule between classes the line begins, 0.4
+    /// mm of air between the outer track and the pad. With 0.5 mm asked between the pair's class and
+    /// the pad's the line has no place to begin, and what is said names the pad's net with what the
+    /// field itself holds too near: a net that only the rule holds the line off is read from its layer.
+    #[test]
+    fn a_pair_with_no_place_to_begin_names_the_net_a_rule_holds_its_line_off() {
+        let said = |pairs: &str| {
+            let text = format!(
+                r#"{{"version": 2, "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+                   "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+                   "classes": [{{"name": "QUIET"}}, {{"name": "LOUD"}}], "class_pairs": [{}],
+                   "outline": [{{"line": [0, 0, 30, 0]}}, {{"line": [30, 0, 30, 12]}}, {{"line": [30, 12, 0, 12]}}, {{"line": [0, 12, 0, 0]}}],
+                   "nets": [{{"name": "DP", "class": "QUIET"}}, {{"name": "DM", "class": "QUIET"}}, {{"name": "L", "class": "LOUD"}}],
+                   "pads": [{{"ref": "J1", "num": "1", "net": "DP", "at": [4, 5.8], "tht": false, "side": "F", "shape": {{"poly": [[3.5, 5.7], [4.5, 5.7], [4.5, 5.9], [3.5, 5.9]]}}}},
+                            {{"ref": "J1", "num": "2", "net": "DM", "at": [4, 6.2], "tht": false, "side": "F", "shape": {{"poly": [[3.5, 6.1], [4.5, 6.1], [4.5, 6.3], [3.5, 6.3]]}}}},
+                            {{"ref": "U1", "num": "1", "net": "DP", "at": [26, 5.8], "tht": false, "side": "F", "shape": {{"poly": [[25.5, 5.7], [26.5, 5.7], [26.5, 5.9], [25.5, 5.9]]}}}},
+                            {{"ref": "U1", "num": "2", "net": "DM", "at": [26, 6.2], "tht": false, "side": "F", "shape": {{"poly": [[25.5, 6.1], [26.5, 6.1], [26.5, 6.3], [25.5, 6.3]]}}}},
+                            {{"ref": "L1", "num": "1", "net": "L", "at": [7.2, 7.5], "tht": false, "side": "F", "shape": {{"poly": [[5.2, 6.7], [9.2, 6.7], [9.2, 8.3], [5.2, 8.3]]}}}}],
+                   "pairs": [{{"name": "USB", "p": "DP", "n": "DM", "width": 0.2, "gap": 0.2}}],
+                   "keepouts": [{{"layers": ["F.Cu"], "poly": [[0, 0], [3.3, 0], [3.3, 12], [0, 12]], "forbid": ["tracks"]}}]}}"#,
+                pairs
+            );
+            let r = Router::new(Scene::parse(&text).expect("the scene reads"), crate::Cfg::default()).expect("the router is built");
+            assert_eq!(r.duos.len(), 1);
+            r.no_port(0, true)
+        };
+        assert_eq!(said(""), "", "with no rule each end has its port");
+        let told = said(r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.5}"#);
+        assert!(told.starts_with("out of J1.1 and J1.2 the two tracks have room, and their run side by side has no place to begin"), "{}", told);
+        let named: Vec<&str> = told.rsplit_once("(of ").map_or(Vec::new(), |(_, t)| t.split(')').next().unwrap().split(", ").collect());
+        assert!(named.contains(&"L") && !told.contains("U1."), "{}", told);
     }
 }

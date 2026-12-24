@@ -116,8 +116,9 @@ impl StaticIndex {
                     if d - o.extra < need {
                         return false;
                     }
-                    // (a rule between two classes is about copper, as it is: no clearance of the object's
-                    // own is in the distance)
+                    // (a rule between two classes is about copper: no clearance of the object's own is in
+                    // the distance. A via the board came with stands as the circle its hole's room makes
+                    // of it where that is wider than its copper, and the rule is kept from that)
                     if let Some(t) = pairs.filter(|_| o.kind.copper()) {
                         if d < half + t.ask(net, o.net) - SLACK {
                             return false;

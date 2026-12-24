@@ -129,7 +129,7 @@ A net is named by its `name`; `""` is no net. An optional key left out takes the
   the rule or more room than the rule, never less: where a pair asks less than a net's own clearance,
   or a layer's own clearance takes the pair's place there, the route keeps the larger, and `-v` says
   so once for a pair that asks less than the nets of its classes keep (`rule:`). A net that a pair
-  asks more of lays its class's via only, not the board's smaller one.
+  asks more of than its clearances keep lays its class's via only, not the board's smaller one.
 - `impedance`: `{"ohms", "differential"?: false, "tolerance"?: percent, "coplanar_gap"?: mm}`. On a class,
   a net or a pair.
 

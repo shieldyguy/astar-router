@@ -5,10 +5,12 @@
 //! some nets against some others only, which one distance cannot say. So the copper such a rule is about
 //! is held a second time, as plain distance in a layer of its own (`Field::pcells`), and a net that is
 //! asked more of that copper reads the layer beside the field, less what it is asked more
-//! (`Field::pair_s`, `Field::pair_d`). The tests that measure copper against copper ask this table
-//! (`exact::Tight`, `StaticIndex::track_clear`, `fill`).
+//! (`Field::pair_s`, `Field::pair_d`). What measures copper against copper asks this table: the exact
+//! tests (`exact::Tight`, `StaticIndex::track_clear`), the fill of a pour and the hole a via makes in
+//! it (`fill`), the arcs (`finish::arcs`), the cut of standing copper (`tear`), the two halves of a
+//! pair laid side by side (`duo`), and what stands in a net's way (`report::inway`).
 
-use crate::field::{Dist, NO_LAYER, TICK};
+use crate::field::{Dist, NO_LAYER, REACH_ROUND, TICK};
 use crate::scene::{ClassPair, Scene};
 use std::collections::HashMap;
 
@@ -172,7 +174,7 @@ impl PairTab {
         }
         // (as the field's own reach: a grid step for the sag of a piece between two nodes, and the rounding)
         for r in reach.iter_mut() {
-            *r += pitch + 0.03;
+            *r += pitch + REACH_ROUND;
         }
         let layer_of: Vec<u16> = (0..n).map(|i| if line[i] { NO_LAYER } else { layer_of_kind[kind[i] as usize] }).collect();
         Some(PairTab { kind, nk, ask, edge, board, foes, layer_of, reach })

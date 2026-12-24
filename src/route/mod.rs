@@ -757,7 +757,7 @@ impl Router {
             own_reach[d.centre as usize] = d.width / 2.0 + sc.nets[d.centre as usize].clearance;
             reach = reach.max(own_reach[d.centre as usize]);
         }
-        let rmax = reach + pitch + 0.03;
+        let rmax = reach + pitch + crate::field::REACH_ROUND;
         // what the rules between classes ask between two nets, and the layers of the field that hold it
         let centres: Vec<(u16, u16, u16)> = duos.iter().map(|d| (d.centre, d.p, d.n)).collect();
         let pair_tab = pairs::PairTab::new(&sc, &centres, &own_reach, pitch).map(std::sync::Arc::new);

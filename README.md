@@ -123,7 +123,7 @@ every run.
    never under the board's least via and hole). Where that does not fit, the smallest via the
    board's own rules allow is laid instead (never under 0.3 mm on a 0.15 mm hole), at a price; the
    plan gives every via its size. A net that keeps more than the board's clearance, or that a rule
-   between net classes asks more of, lays its own via only.
+   between net classes asks more of than its clearances keep, lays its own via only.
    A net keeps its width (`src/route/stub.rs`): its track is one width, the width asked, along its
    whole run, and is never narrowed in the middle of it. It may be narrower, down to the fab's
    narrowest track, only in a stub at a pad of its own:

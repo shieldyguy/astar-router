@@ -35,9 +35,11 @@ impl<'a> Rules<'a> {
         self.sc.rules.clearance
     }
 
-    /// Is the net in class `k` (the scene's own test: `Scene::in_class`).
+    /// Is the net in class `k`: its class is `k`, or is made of classes of which `k` is one (a net in
+    /// several classes, docs/scene.md `of`).
     fn in_class(&self, net: u16, k: usize) -> bool {
-        self.sc.in_class(net as usize, k)
+        let c = self.sc.nets[net as usize].netclass;
+        c == k || self.sc.classes.get(c).map_or(false, |x| x.of.contains(&k))
     }
 
     /// Between two nets on one layer: the pair of `class_pairs` that holds there (`pair_on`); else the
