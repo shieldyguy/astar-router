@@ -42,40 +42,47 @@ impl<'a> Rules<'a> {
         c == k || self.sc.classes.get(c).map_or(false, |x| x.of.contains(&k))
     }
 
-    /// Between two nets on one layer: a rule for that layer replaces everything; else the pair of
-    /// `class_pairs` that names a class of each, the last of them where several do; else the larger
-    /// of the two nets' own. Among pairs and classes that is KiCad's order (drc_engine.cpp,
-    /// `EvalRules`): every rule that matches is applied in the file's order and replaces what stood,
-    /// so the last holds, larger or smaller; and a scene made from a board gives a net its class's
-    /// clearance as its own where that is more than the board's, so a pair holds over that too. A
-    /// layer's rule is not in that order: it holds over a pair wherever the two stood in the file
-    /// (KiCad holds the later), and a board's rule with no class is a layer's rule, on every layer.
+    /// Between two nets on one layer: the pair of `class_pairs` that holds there (`pair_on`); else the
+    /// layer's own rule; else the larger of the two nets' own.
+    ///
+    /// This is KiCad's order (drc_engine.cpp, `EvalRules`): every rule that matches is applied in the
+    /// file's order and replaces what stood, a class's clearance included, so the last one holds,
+    /// larger or smaller. A scene made from a board gives a net its class's clearance as its own
+    /// wherever that is more than the board's, so a pair holds over a net's own clearance too; and it
+    /// says on which layers a pair came after the layer's rule (`ClassPair::over`).
     fn on_layer(&self, a: u16, b: u16, layer: usize) -> f64 {
-        let sc = self.sc;
-        if let Some(v) = sc.rules.layer_rules.iter().find(|r| r.layer == layer).and_then(|r| r.clearance) {
-            return v;
-        }
-        if let Some(p) = self.pair(a, b) {
+        if let Some(p) = self.pair_on(a, b, layer) {
             return p.clearance;
+        }
+        if let Some(v) = self.sc.rules.layer_rules.iter().find(|r| r.layer == layer).and_then(|r| r.clearance) {
+            return v;
         }
         self.of_net(a, layer).max(self.of_net(b, layer))
     }
 
-    /// The pair of `class_pairs` that holds between two nets: one that names a class of each, the last
-    /// in the list where several do.
+    /// The pair of `class_pairs` that names a class of each of two nets, the last in the list where
+    /// several do.
     fn pair(&self, a: u16, b: u16) -> Option<&'a crate::scene::ClassPair> {
         let both = |x: usize, y: usize| self.in_class(a, x) && self.in_class(b, y);
         self.sc.class_pairs.iter().rev().find(|p| both(p.a, p.b) || both(p.b, p.a))
+    }
+
+    /// The pair that holds between two nets on one layer: their pair, unless the layer has a clearance
+    /// of its own and the pair does not say it holds over it. (Only the last pair that names the two
+    /// is asked: where it stood before the layer's rule, so did every other that names them.)
+    fn pair_on(&self, a: u16, b: u16, layer: usize) -> Option<&'a crate::scene::ClassPair> {
+        let p = self.pair(a, b)?;
+        let ruled = self.sc.rules.layer_rules.iter().any(|r| r.layer == layer && r.clearance.is_some());
+        (!ruled || p.over.contains(&layer)).then_some(p)
     }
 
     /// Whose word `between` is, where it is a class pair's: the pair's two classes by name. None where
     /// a net's or a class's own clearance gives it, or a layer's rule.
     pub fn pair_named(&self, a: u16, b: u16, lmask: u32) -> Option<(&'a str, &'a str)> {
         let sc = self.sc;
-        let p = self.pair(a, b)?;
-        // (a rule for a layer replaces the pair on that layer)
-        let free = (0..sc.layers.len()).any(|l| lmask & (1 << l) != 0 && !sc.rules.layer_rules.iter().any(|r| r.layer == l && r.clearance.is_some()));
-        (free && p.clearance == self.between(a, b, lmask)).then(|| (sc.classes[p.a].name.as_str(), sc.classes[p.b].name.as_str()))
+        // (the pair of a layer where it holds: on another a layer's rule may have replaced it)
+        let p = (0..sc.layers.len()).filter(|l| lmask & (1 << l) != 0).find_map(|l| self.pair_on(a, b, l))?;
+        (p.clearance == self.between(a, b, lmask)).then(|| (sc.classes[p.a].name.as_str(), sc.classes[p.b].name.as_str()))
     }
 
     /// Between copper of two nets that share the layers of `lmask`: the most any of those layers asks.

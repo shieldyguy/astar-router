@@ -251,12 +251,7 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
   and the two keep the larger of their own two clearances. `astar check` finds the place. `astar move`
   lifts and faults by the rule as the check reads it, so beside a pad it moved it can lay such copper
   and then fault the pad. A track width for one layer is not used.
-- A board's custom rules (`.kicad_dru`) are not read as KiCad reads them in four cases:
-  - A clearance rule with no class is held as a rule for its layer, or for every layer when it names
-    none, and such a rule holds over every rule between classes wherever the two stand in the file.
-    KiCad holds the later of the two. With a rule of 0.2 mm for the whole board first and a rule of
-    0.5 mm between two classes after it, KiCad keeps 0.5 mm between the two classes; `astar check` and
-    `astar move` hold 0.2 mm there and never read the pair.
+- A board's custom rules (`.kicad_dru`) are not read as KiCad reads them in three cases:
   - A condition that names one of its two things twice (`A.NetClass == 'X' && A.NetClass == 'Y'`) is
     read as a rule between the classes X and Y. In KiCad it is a rule for a net in both classes,
     against anything.

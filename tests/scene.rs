@@ -58,6 +58,24 @@ fn a_class_made_of_others_names_them() {
     assert!(e.contains("points nowhere"), "{}", e);
 }
 
+/// A pair says on which layers it holds over the layer's own rule (`over`): layers by name, each a
+/// copper layer of the scene, each once.
+#[test]
+fn a_pair_names_the_layers_it_holds_over() {
+    let pairs = |over: &str| format!(r#"[{{"a": "Power", "b": "Default", "clearance": 0.2}}, {{"a": "Power", "b": "Pair90", "clearance": 0.3, "over": [{}]}}]"#, over);
+    let sc = load(&with(&text("every_field.json"), &[], "class_pairs", &pairs(r#""In2.Cu", "F.Cu", "In2.Cu""#))).unwrap();
+    assert_eq!(sc.class_pairs.iter().map(|p| p.over.clone()).collect::<Vec<_>>(), [vec![], vec![2, 0]]);
+    let e = load(&with(&text("every_field.json"), &[], "class_pairs", &pairs("\"In9.Cu\""))).err().unwrap();
+    assert!(e.contains("class_pairs[1]") && e.contains("In9.Cu"), "{}", e);
+    let e = load(&with(&text("every_field.json"), &[], "class_pairs", &pairs("7"))).err().unwrap();
+    assert!(e.contains("class_pairs[1]"), "{}", e);
+    // (a scene built in code is held to the same by its own check)
+    let mut sc = sc;
+    sc.class_pairs[1].over.push(9);
+    let e = sc.check().err().unwrap();
+    assert!(e.contains("not a copper layer"), "{}", e);
+}
+
 #[test]
 fn scene_2_loads_with_every_field() {
     let sc = load(&text("every_field.json")).unwrap();

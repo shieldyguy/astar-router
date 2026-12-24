@@ -160,22 +160,28 @@ fn the_larger_of_two_nets_clearances_holds() {
 /// LOUD) from (2, 6) to (18, 6), L's track run beside Q's with 0.3 mm of air between the two (the
 /// board asks 0.2). `q` is what Q's net says of its class and its own clearance.
 fn classed(classes: &str, pairs: &str, q: &str) -> Report {
+    ruled("", classes, pairs, q, "")
+}
+
+/// The same board with more said: `rules` is added to the board's rules, `q_pad` to each pad of Q.
+fn ruled(rules: &str, classes: &str, pairs: &str, q: &str, q_pad: &str) -> Report {
     let sq = |x: f64, y: f64| format!("{{\"poly\": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]]}}", x - 0.5, y - 0.5, x + 0.5, y - 0.5, x + 0.5, y + 0.5, x - 0.5, y + 0.5);
-    let pad = |r: &str, net: &str, x: f64, y: f64| format!("{{\"ref\": \"{}\", \"num\": \"1\", \"net\": \"{}\", \"at\": [{}, {}], \"tht\": false, \"shape\": {}}}", r, net, x, y, sq(x, y));
+    let pad = |r: &str, net: &str, x: f64, y: f64, more: &str| format!("{{\"ref\": \"{}\", \"num\": \"1\", \"net\": \"{}\", \"at\": [{}, {}], \"tht\": false, \"shape\": {}{}}}", r, net, x, y, sq(x, y), more);
     let text = format!(
         "{{\"version\": 2, \"stack\": {{\"copper\": [\"F.Cu\", \"B.Cu\"]}},
-          \"rules\": {{\"track\": 0.2, \"clearance\": 0.2, \"via\": 0.6, \"drill\": 0.3, \"edge\": 0.3, \"hole_clearance\": 0.25}},
+          \"rules\": {{\"track\": 0.2, \"clearance\": 0.2, \"via\": 0.6, \"drill\": 0.3, \"edge\": 0.3, \"hole_clearance\": 0.25{}}},
           \"classes\": [{}], \"class_pairs\": [{}],
           \"outline\": [{{\"line\": [0, 0, 20, 0]}}, {{\"line\": [20, 0, 20, 10]}}, {{\"line\": [20, 10, 0, 10]}}, {{\"line\": [0, 10, 0, 0]}}],
           \"nets\": [{{\"name\": \"Q\"{}}}, {{\"name\": \"L\", \"class\": \"LOUD\"}}],
           \"pads\": [{}, {}, {}, {}]}}",
+        rules,
         classes,
         pairs,
         q,
-        pad("Q1", "Q", 2.0, 2.0),
-        pad("Q2", "Q", 18.0, 2.0),
-        pad("L1", "L", 2.0, 6.0),
-        pad("L2", "L", 18.0, 6.0)
+        pad("Q1", "Q", 2.0, 2.0, q_pad),
+        pad("Q2", "Q", 18.0, 2.0, q_pad),
+        pad("L1", "L", 2.0, 6.0, ""),
+        pad("L2", "L", 18.0, 6.0, "")
     );
     let sc = Scene::parse(&text).expect("the scene reads");
     let planes = scene_planes(&astar::json::parse(&text).unwrap(), &sc);
@@ -232,6 +238,33 @@ fn the_last_of_several_class_pairs_holds() {
     assert_eq!(kinds(&r), ["clearance"], "{}", said(&r));
     assert!(r.findings[0].detail.contains("; the rule asks 0.4000"), "{}", said(&r));
     let r = classed(MADE, fine, own);
+    assert!(r.clean(), "{}", said(&r));
+}
+
+/// A layer's own clearance and a pair: of the two, the later in the board's rules file holds, larger
+/// or smaller, and a pair says on which layers it is the later (`over`). Where it does not say so
+/// the layer's rule holds, and a finding there is the layer's: it names no classes.
+#[test]
+fn a_pair_holds_over_a_layers_rule_only_where_it_says_so() {
+    let q = r#", "class": "QUIET""#;
+    let layer = |mm: f64| format!(r#", "layers": [{{"layer": "F.Cu", "clearance": {}}}]"#, mm);
+    let pair = |mm: f64, over: &str| format!(r#"{{"a": "QUIET", "b": "LOUD", "clearance": {}{}}}"#, mm, over);
+    let asks = |r: &Report, said_as: &str| {
+        assert_eq!(kinds(r), ["clearance"], "{}", said(r));
+        assert!(r.findings[0].detail.contains(said_as), "{}", said(r));
+    };
+    // the layer asks 0.25 and the pair does not say it holds over it: 0.3 mm of air is enough
+    let r = ruled(&layer(0.25), THREE, &pair(0.5, ""), q, "");
+    assert!(r.clean(), "{}", said(&r));
+    // the layer asks 0.4, or what the pair asks: the finding is the layer's
+    asks(&ruled(&layer(0.4), THREE, &pair(0.5, ""), q, ""), "; the rule asks 0.4000");
+    asks(&ruled(&layer(0.5), THREE, &pair(0.5, ""), q, ""), "; the rule asks 0.5000");
+    // a pair that holds over another layer's rule: the same
+    asks(&ruled(&layer(0.4), THREE, &pair(0.5, r#", "over": ["B.Cu"]"#), q, ""), "; the rule asks 0.4000");
+    // the pair over this layer's rule: the pair's, where it is larger than the layer's
+    asks(&ruled(&layer(0.25), THREE, &pair(0.5, r#", "over": ["F.Cu"]"#), q, ""), "the rule between the classes QUIET and LOUD asks 0.5000");
+    // and where it is smaller
+    let r = ruled(&layer(0.4), THREE, &pair(0.25, r#", "over": ["F.Cu"]"#), q, "");
     assert!(r.clean(), "{}", said(&r));
 }
 

@@ -271,8 +271,15 @@ impl Scene {
         let mut class_pairs = Vec::new();
         for (i, c) in top.arr("class_pairs")?.iter().enumerate() {
             let at = format!("class_pairs[{}]", i);
-            let o = O::new(c, at.clone(), &["a", "b", "clearance"])?;
-            class_pairs.push(ClassPair { a: class_of(o.s("a")?, &at)?, b: class_of(o.s("b")?, &at)?, clearance: o.f("clearance")? });
+            let o = O::new(c, at.clone(), &["a", "b", "clearance", "over"])?;
+            let mut over = Vec::new();
+            for l in o.arr("over")? {
+                let l = names.layer(l.s().ok_or_else(|| format!("{}: over: a layer's name is a string", at))?, &at)?;
+                if !over.contains(&l) {
+                    over.push(l);
+                }
+            }
+            class_pairs.push(ClassPair { a: class_of(o.s("a")?, &at)?, b: class_of(o.s("b")?, &at)?, clearance: o.f("clearance")?, over });
         }
 
         // the nets

@@ -86,6 +86,9 @@ impl Scene {
         }
         for p in &self.class_pairs {
             size("class_pairs: clearance", p.clearance, true)?;
+            if p.over.iter().any(|&l| l >= self.layers.len()) {
+                return Err("class_pairs: a layer a pair holds over is not a copper layer".into());
+            }
         }
         for l in &self.stackup {
             size(&format!("stack.layers: the thickness of {}", l.name), l.thickness, true)?;

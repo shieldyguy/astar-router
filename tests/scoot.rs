@@ -1894,6 +1894,46 @@ fn a_rule_that_names_one_class_of_a_net_in_two_holds_for_it() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// The rules of the .kicad_dru hold in the file's order, as KiCad holds them: of two that match, the
+/// later. A rule with no condition is a layer's rule, on every layer when it names none, and the scene
+/// says of a pair on which layers it came after the layer's clearance (`over`). P1.1 (net a, QUIET)
+/// stands 0.3 mm from the track of x (LOUD) on the front; the board's rule asks 0.25 mm, the rule
+/// between the two classes 0.5 mm.
+#[test]
+fn the_rules_of_the_file_hold_in_its_order() {
+    let parts = [("P1", 5.0, 6.0, "a"), ("X1", 2.0, 6.7, "x"), ("X2", 8.0, 6.7, "x")];
+    let ways: [(&str, &[(f64, f64)]); 1] = [("x", &[(2.0, 6.7), (8.0, 6.7)])];
+    let (dir, board) = pads_drawn("rules-order", &parts, &ways);
+    let pro = r#"{"net_settings": {"classes": [{"name": "Default", "clearance": 0.2, "track_width": 0.2, "priority": 2147483647}, {"name": "QUIET", "clearance": 0.2, "priority": 0}, {"name": "LOUD", "clearance": 0.2, "priority": 1}], "netclass_assignments": {"a": ["QUIET"], "x": ["LOUD"]}}}"#;
+    std::fs::write(dir.join("drawn.kicad_pro"), pro).unwrap();
+    let all = "(rule \"board\" (constraint clearance (min 0.25mm)))\n";
+    let pair = "(rule \"loud off quiet\" (condition \"A.NetClass == 'QUIET' && B.NetClass == 'LOUD'\") (constraint clearance (min 0.5mm)))\n";
+    let back = "(rule \"back\" (layer \"B.Cu\") (constraint clearance (min 0.3mm)))\n";
+    let front_width = "(rule \"front\" (layer \"F.Cu\") (constraint track_width (min 0.2mm)))\n";
+    // what the pad stands too near, and the layers the pair says it holds over
+    let read = |rules: &[&str]| -> (Vec<String>, Vec<String>) {
+        std::fs::write(dir.join("drawn.kicad_dru"), format!("(version 1)\n{}", rules.concat())).unwrap();
+        let sc = scene(&board);
+        assert_eq!(sc.class_pairs.len(), 1);
+        (astar::io::scoot::pads_stand(&sc, "P1"), sc.class_pairs[0].over.iter().map(|&l| sc.layers[l].clone()).collect())
+    };
+    let near = vec!["P1.1 stands within 0.5 mm of a track of x at 5.00,6.70@F.Cu".to_string()];
+    let layers = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    // the pair alone: no layer has a rule for it to hold over
+    assert_eq!(read(&[pair]), (near.clone(), layers(&[])));
+    // the board's rule, then the pair: the pair is the later on every layer
+    assert_eq!(read(&[all, pair]), (near.clone(), layers(&["F.Cu", "B.Cu"])));
+    // the pair, then the board's rule: the board's rule is the later, and 0.3 mm is enough for it
+    assert_eq!(read(&[pair, all]), (Vec::new(), layers(&[])));
+    // a rule for the back after the pair: the pair is still the later on the front
+    assert_eq!(read(&[all, pair, back]), (near.clone(), layers(&["F.Cu"])));
+    // a later rule that gives the front only a width leaves its clearance where it stood, before the pair
+    assert_eq!(read(&[all, pair, front_width]), (near.clone(), layers(&["F.Cu", "B.Cu"])));
+    // and a layer with a width alone has no clearance for a pair to hold over
+    assert_eq!(read(&[front_width, pair]), (near.clone(), layers(&[])));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A stayed track of a class that asks more than the board's clearance, which a moved pad comes to
 /// stand within that class's ask of, is lifted and laid again round the pad: the move closes and what
 /// it writes has no pad too near. x asks 0.4 mm; P1 is set down 0.35 mm from x's track, its edge past
