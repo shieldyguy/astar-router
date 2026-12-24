@@ -487,9 +487,12 @@ Read its notes on stderr: it says what it ignored, but the exit code does not ch
   whose copper it finds there, `astar check` judges the plan's copper against the scene's areas by its
   own geometry, and a pad of the class that lies in one, of a net the rule does not let in, is left
   open and said. Copper the board came with in one that the run does not move (a route moves none; a
-  move leaves what is locked, what a stated pair or tap holds, and nets outside `--nets`) stays and is
-  said, by `astar route`, `astar move`, `astar scoot` and `astar free`: `astar: IN AN AREA: N pieces
-  ..., of NETS, in AREAS; the first ... at (X, Y)`, exit 5, the board written. A net an area keeps out takes no via
+  move leaves a net it does not lay again whole in its rounds: one with a stated tap, near pair or
+  bypass pair, a pour, a plane, locked copper or a via that is not through, and nets outside `--nets`)
+  stays and is said, by `astar route`, `astar move`, `astar scoot` and `astar free`:
+  `astar: IN AN AREA: N pieces ..., of NETS, in AREAS; the first ... at (X, Y)`, exit 5, the board
+  written; tracks and vias are counted, a footprint's drawing in copper is not. `astar move --again NET`
+  lays a net again outside the areas, or says why it does not. A net an area keeps out takes no via
   smaller than its own anywhere, and one whose clearance is above the board's keeps the difference
   from the area, as from any keep-out. Without a
   condition, clearance and the least track, via, hole and ring are (`docs/parity.md`). Of a layer's

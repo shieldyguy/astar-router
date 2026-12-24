@@ -116,7 +116,8 @@ impl Router {
 
     /// Copper the board came with of a net that lies in an area that keeps the net out. The run lays
     /// none there and stands none of a move's there (`stand_warm`); what nobody may move, and what was
-    /// not asked to be routed, stays where it is, and KiCad's DRC will count it. The first such piece's
+    /// not asked to be routed, stays where it is, and KiCad's DRC will count it (tracks and vias: a
+    /// footprint's drawing in copper is neither, and is not looked at). The first such piece's
     /// net and place, and the whole in words: how many pieces (a straight track, an arc, a via: each
     /// once), of which nets, in which areas, and the first piece's layer and, of several areas, its own.
     pub(crate) fn stands_shut(&self) -> Option<(u16, (f64, f64), String)> {
@@ -139,7 +140,7 @@ impl Router {
                 }
             }
         };
-        for tr in &self.sc.copper.tracks {
+        for tr in self.sc.copper.tracks.iter().filter(|t| !t.drawn) {
             for p in &tr.path {
                 let pts = match p {
                     PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
@@ -180,7 +181,7 @@ impl Router {
         let its = if areas.len() == 1 { String::new() } else { format!(", in \"{}\"", self.sc.keepouts[t.keepout_of(in_area)].name) };
         let them = if pieces == 1 { "it" } else { "them" };
         let text = format!(
-            "{} of copper the board came with {} in {} that {} {} out: of {}, in {}; the first, of {}, at ({:.2}, {:.2}), {}{}. astar moves nothing the board came with; KiCad's DRC will count {}",
+            "{} of copper the board came with {} in {} that {} {} out: of {}, in {}; the first, of {}, at ({:.2}, {:.2}), {}{}. {}, and KiCad's DRC will count {}: astar move --again NET lays a net again outside {}, or says why it does not",
             if pieces == 1 { "1 piece".to_string() } else { format!("{} pieces", pieces) },
             if pieces == 1 { "lies" } else { "lie" },
             if areas.len() == 1 { "an area".to_string() } else { format!("{} areas", areas.len()) },
@@ -193,7 +194,9 @@ impl Router {
             at.1,
             on,
             its,
-            them
+            if pieces == 1 { "It stays as it came" } else { "They stay as they came" },
+            them,
+            if areas.len() == 1 { "the area" } else { "the areas" }
         );
         Some((net, at, text))
     }

@@ -209,6 +209,8 @@ Kinds today, all written at the end of a run by `route::route` (`Router::close_r
 | `pair` | a differential pair: `laid as a pair on F.Cu: 8.8 mm side by side, 0.2 mm wide and 0.18 mm apart, from U1 to U3; USB_DM is 0.60 mm the longer there`, or `routed as two nets: ...` with why | stderr, always (`astar: pair:`) |
 | `choice` | the style rules the run left out to join more nets (`drive::board`) | the plan's `summary.note` |
 | `unused` | something the scene carries that the router does not use yet | stderr, always |
+| `short` | a pad that lies on copper of another net as the board came: the pad and that net, at the pad. astar moves nothing the board came with | exit 5; stderr, always (`astar: SHORT:`) |
+| `inside` | copper the board came with that lies in an area that keeps its net out (`Router::stands_shut`; tracks and vias, not a footprint's drawing in copper): how many pieces, of which nets, in which areas, and the first piece's net, place, layer and area | exit 5; stderr, always (`astar: IN AN AREA:`) |
 
 A track adds its own kinds (a finding, a rule it could not keep). Three rules:
 
@@ -229,6 +231,7 @@ A track adds its own kinds (a finding, a rule it could not keep). Three rules:
 | 2 | the input could not be taken (the file, the JSON, the scene, a flag, the grid): no plan, the reason on stderr | `BAD_INPUT` |
 | 3 | every net joined, a net is narrower than it asks in a stub at a pad, and `--strict` was given | `NARROWED` |
 | 4 | a plan was written and astar's own check (`astar check`) finds fault with it: copper that breaks a rule, or a net the plan calls joined that is not. A fault in astar; the findings are on stderr | `FAULT` |
+| 5 | every net joined and the board written, and KiCad will find fault astar could not help: a custom rule it did not read that may ask more than it kept (`astar: NOT HELD TO:`), a short the board came with (`astar: SHORT:`), copper the board came with in an area that keeps its net out (`astar: IN AN AREA:`) | `UNSURE` |
 | 101 | a panic: a bug in astar, with a backtrace. Never the input's fault | |
 
 `astar route SCENE PLAN` exits with these. The old form `astar SCENE PLAN` is the same run but exits 0

@@ -266,12 +266,17 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
   keep-out. A pad of the class that lies in such a courtyard, of a net the rule does not let in, is
   left open, and the run names the rule and the part.
   Copper the board came with that lies in such an area and that the run does not move stays, and is
-  said: `astar: IN AN AREA: ...` with how many pieces, of which nets, in which areas, and the first
-  piece's net, place, layer and area, and the run ends 5 with the board written (`astar route`,
-  `astar move`, `astar scoot`, `astar free`). A
-  route moves no copper the board came with; a move leaves what is locked, what a stated pair or tap
-  holds, and the nets it was not asked to lay. `astar check` judges the plan's copper only, so it says
-  nothing of that copper.
+  said: `astar: IN AN AREA: ...` with how many pieces (tracks and vias; a footprint's drawing in
+  copper is neither), of which nets, in which areas, and the first piece's net, place, layer and
+  area, and the run ends 5 with the board written (`astar route`, `astar move`, `astar scoot`,
+  `astar free`). A route moves no copper the board came with. A move lays again a net whose copper
+  it finds there where it can lay the net again whole and the run states no tap, near pair or bypass
+  pair on it; a net with one of those, with a pour, a plane, locked copper or a via that is not
+  through, and a net outside `--nets`, keeps its copper. `astar move --again NET` lays a net again
+  outside the areas, or says why it does not. On the 4x4's route input routed with no such rule, a
+  route with the rules beside it says 48 pieces of 9 nets, where KiCad's DRC counts 48; a move by
+  nothing leaves 5 pieces, of one net with a stated pair; `--again` on that net leaves none.
+  `astar check` judges the plan's copper only, so it says nothing of that copper.
   A net an area keeps out takes no via smaller than its own anywhere on the board. A net whose
   clearance is above the board's keeps the difference from the area, as from any keep-out. On the
   4x4's route input the route held 1,391 MB at its most with the courtyards of 197 parts closed to a
