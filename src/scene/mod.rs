@@ -68,6 +68,10 @@ pub struct ClassPair {
     pub a: usize,
     pub b: usize,
     pub clearance: f64,
+    /// The layers on which the pair holds over the layer's own clearance (`Rules::layer_rules`): in the
+    /// board's rules file the pair came after that rule, and of two rules that match the later holds.
+    /// On a layer with a rule that is not listed here, the layer's rule holds over the pair.
+    pub over: Vec<usize>,
 }
 
 #[derive(Clone)]

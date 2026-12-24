@@ -251,20 +251,24 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
   and the two keep the larger of their own two clearances. `astar check` finds the place. `astar move`
   lifts and faults by the rule as the check reads it, so beside a pad it moved it can lay such copper
   and then fault the pad. A track width for one layer is not used.
-- A board's custom rules (`.kicad_dru`) are not read as KiCad reads them in four cases:
-  - A clearance rule with no class is held as a rule for its layer, or for every layer when it names
-    none, and such a rule holds over every rule between classes wherever the two stand in the file.
-    KiCad holds the later of the two. With a rule of 0.2 mm for the whole board first and a rule of
-    0.5 mm between two classes after it, KiCad keeps 0.5 mm between the two classes; `astar check` and
-    `astar move` hold 0.2 mm there and never read the pair.
-  - A condition that names one of its two things twice (`A.NetClass == 'X' && A.NetClass == 'Y'`) is
-    read as a rule between the classes X and Y. In KiCad it is a rule for a net in both classes,
-    against anything.
+- A board's custom rules (`.kicad_dru`) are not read as KiCad reads them in these cases. "The run
+  says so" is a note, or exit 5 where the rule may ask more than is kept.
+  - A condition that names `A` or `B` twice (`A.NetClass == 'X' && A.NetClass == 'Y'`) is not read,
+    and the run says so. In KiCad it is a rule for a net in both classes, against anything.
   - Class names are compared exactly. KiCad compares them without case and takes wildcards. A rule
-    that names a class by another case or by a wildcard is not read, and the run says so (a note, or
-    exit 5 where the rule may ask more than is kept).
+    that names a class by another case or by a wildcard is not read, and the run says so.
   - A net with a class is not counted as in `Default`. KiCad counts it there as well where its classes
     leave a value unset, so a rule that names `Default` holds for such a net in KiCad and not here.
+  - A clearance between classes that names a layer (`(layer F.Cu)`, or `inner` or `outer`) is not
+    read, and the run says so. KiCad holds it on those layers.
+  - A layer named by a wildcard (`(layer "In?.Cu")`) is not read, in any rule, and the run says so.
+    KiCad takes the wildcard.
+  - `(severity ignore)` is not read: the rule is taken as one that holds, and nothing says so. In
+    KiCad nothing is tested where an ignored rule is the last that matches.
+  - A clearance for pours alone (every way to match the rule names a zone) is the most any such rule
+    asks, whatever its place in the file. KiCad holds the last of them that matches.
+  - A pad's own clearance is asked beside the rule, the larger of the two. In KiCad a pad's own
+    clearance replaces the rule, larger or smaller (down to the board's minimum).
 - A net is as wide as its class says. A net that is power by its name and no wider than a signal is
   named (`astar: thin: ...`); nothing widens it but a net class.
 - The tuning is for the 0.1 mm grid, the only one judged by DRC. By its own count: at 0.05 mm dock lands

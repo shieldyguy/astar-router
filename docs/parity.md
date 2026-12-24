@@ -50,8 +50,14 @@ The reader's notes (`source.notes`, and `astar: board:` lines on stderr) name wh
 - rule areas that keep out neither tracks nor vias (zones, pads or footprints only): not in the scene, since
   until the router reads `forbid` every keep-out keeps tracks and vias out;
 - custom rules of the `.kicad_dru` it cannot read, by name. Read: a clearance or a width with no condition,
-  on all layers or on some (`rules.layers`); a clearance between named classes (`class_pairs`); the most any
-  rule asks from the edge, a hole, or between holes (`rules.edge`, `hole_clearance`, `hole_to_hole`);
+  on all layers or on some (`rules.layers`); a clearance between named classes (`class_pairs`): a condition
+  of `A.NetClass == 'X'`, of `B.NetClass == 'Y'`, or of the two joined by `&&`, where each name is a class
+  of the project as written (KiCad compares without case and takes wildcards), neither `A` nor `B` is
+  named twice (twice is KiCad's rule for a net in both classes, against anything, and is not read) and
+  the rule names no layer (KiCad holds such a rule on that layer; it is not read), with
+  the layers on which the pair came after the layer's clearance in the file (`over`: of two rules that
+  match, the later holds); the most any rule asks from the edge, a hole, or between holes (`rules.edge`,
+  `hole_clearance`, `hole_to_hole`);
 - net class patterns that look like regular expressions and match nothing as wildcards;
 - copper text, non-plated holes with copper round them, zones that do not connect to pads at all, scaled
   footprints, and a board with no `.kicad_pro` (KiCad's defaults are taken).

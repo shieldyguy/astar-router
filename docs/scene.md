@@ -93,8 +93,8 @@ A net is named by its `name`; `""` is no net. An optional key left out takes the
   floor, whatever a class or a flag says. A hole in a net's own copper narrower than the floor of
   clearance is none where `astar move` and `astar free` say what loops a net has (`io/loops.rs`).
 - `layers` (optional): rules that hold on one layer only. A value here replaces the class's on that layer,
-  larger or smaller (KiCad's custom rules outrank its classes; only a floor pins them up), and for
-  `astar check` and `astar move` it replaces a pair of `class_pairs` on that layer too.
+  larger or smaller (KiCad's custom rules outrank its classes; only a floor pins them up), and a pair
+  of `class_pairs` on that layer too, unless the pair says it holds over the layer (`over`, below).
 
 ### `classes` and `class_pairs`
 
@@ -103,7 +103,7 @@ A net is named by its `name`; `""` is no net. An optional key left out takes the
                  "layers": [{"layer": "In2.Cu", "clearance": 0.25}]},
                 {"name": "Pair90", "pair_width": 0.2, "pair_gap": 0.15,
                  "impedance": {"ohms": 90, "differential": true, "tolerance": 10}}],
-    "class_pairs": [{"a": "Power", "b": "Default", "clearance": 0.25}]
+    "class_pairs": [{"a": "Power", "b": "Default", "clearance": 0.25, "over": ["In2.Cu"]}]
 
 - A class: `name` (once; `Default`, when given, is the first), and optionally `track`, `clearance`, `via`,
   `drill` (the via sizes of the class), `pair_width`, `pair_gap`, `impedance`, `layers` (as in `rules`),
@@ -113,21 +113,22 @@ A net is named by its `name`; `""` is no net. An optional key left out takes the
   is in its class and in each class of `of`.
 - Between two nets the larger of their two clearances holds, unless `class_pairs` names a class of each
   (any class the net is in): then that pair's `clearance` holds, larger or smaller, over a net's own
-  `clearance` as over its class's; where several pairs name them, the last in the list. Among the pairs
-  and the classes this is KiCad's order: of the custom rules that match, the last in the file replaces
-  what stood. Against `rules.layers` it is not: a value there holds on its layer over every pair,
-  wherever the two stood in the board's rules file (KiCad holds the later of the two), and a scene made
-  from a board states a rule with no class as a rule of `rules.layers`, on every layer when the rule
-  names none. So with a rule for the whole board first and a rule between two classes after it, KiCad
-  holds the pair, and this reading holds the board's rule and never reads the pair. `astar check` holds
-  a board to this reading, and `astar move` lifts and faults by it. `astar route` keeps one clearance a
-  net, the most any pair that names its class asks, and between two nets the larger of the two: more
-  room than the rule in places, and it can be less. Two nets whose classes are each made of others can
-  keep less than a pair between a class of the one and a class of the other asks: the route finds a
-  pair for a net only where the pair names the net's own class (a scene made from a board states a rule
-  of two classes as one pair, which names neither such class, and a rule of one class as a pair with
-  every class, those made of others too), and the two keep the larger of their own two. Beside a pad it
-  moved, a move can lay such copper and then fault the pad.
+  `clearance` as over its class's; where several pairs name them, the last in the list. On a layer that
+  has a clearance of its own (`rules.layers`) that clearance holds over the pair, unless the pair lists
+  the layer in `over` (optional: names of copper layers): there the pair holds. Where several pairs
+  name the two nets, only the last is asked whether it holds over a layer. This is KiCad's order:
+  of the custom rules that match, the last in the file replaces what stood. A scene made from a board
+  keeps the file's order: a rule with no condition is a rule of `rules.layers`, on every layer when it
+  names none, and a pair lists in `over` each layer whose clearance was given before the pair in the
+  file and by no rule after it. `astar check` holds a board to this, and `astar move` lifts and faults
+  by it. `astar route` keeps one clearance a net, the most any pair that names its class asks, and
+  between two nets the larger of the two: more room than the rule in places, and it can be less. Two
+  nets whose classes are each made of others can keep less than a pair between a class of the one and a
+  class of the other asks: the route finds a pair for a net only where the pair names the net's own
+  class (a scene made from a board states a rule of two classes as one pair, which names neither such
+  class, and a rule of one class as a pair with every class, those made of others too), and the two
+  keep the larger of their own two. Beside a pad it moved, a move can lay such copper and then fault
+  the pad.
 - `impedance`: `{"ohms", "differential"?: false, "tolerance"?: percent, "coplanar_gap"?: mm}`. On a class,
   a net or a pair.
 

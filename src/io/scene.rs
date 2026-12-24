@@ -262,7 +262,12 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
             obj(kv)
         })
         .collect();
-    let (nl, mut layer_rules, mut class_pairs, mut unread) = (b.copper.len(), Vec::<(usize, Option<f64>, Option<f64>)>::new(), Vec::new(), pro.unread.clone());
+    // (the rules in the file's order: of two that match, KiCad holds the later. Among a layer's rules
+    // only the last counts and among the pairs the list keeps the order, so what is left to say is
+    // which of a pair and a layer's clearance came later: `over`, the layers whose clearance stood
+    // before the pair and was given by no rule after it)
+    let (nl, mut layer_rules, mut unread) = (b.copper.len(), Vec::<(usize, Option<f64>, Option<f64>)>::new(), pro.unread.clone());
+    let mut class_pairs: Vec<(&str, &str, f64, Vec<usize>)> = Vec::new();
     for r in &pro.custom {
         let layers: Option<Vec<usize>> = match r.layer.as_deref() {
             None => Some((0..nl).collect()),
@@ -278,12 +283,19 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
                         Some(x) => *x = (l, r.track.or(x.1), r.clearance.or(x.2)),
                         None => layer_rules.push((l, r.track, r.clearance)),
                     }
+                    if r.clearance.is_some() {
+                        for p in class_pairs.iter_mut() {
+                            p.3.retain(|&o| o != l);
+                        }
+                    }
                 }
             }
             (Some(_), k) if r.layer.is_none() && classes_known && r.clearance.is_some() => {
                 let others: Vec<&str> = if k == 2 { vec![r.classes[1].as_str()] } else { pro.classes.iter().map(|c| c.name.as_str()).collect() };
+                let mut over: Vec<usize> = layer_rules.iter().filter(|x| x.2.is_some()).map(|x| x.0).collect();
+                over.sort();
                 for o in others {
-                    class_pairs.push(obj(vec![("a", s(&r.classes[0])), ("b", s(o)), ("clearance", n(r.clearance.unwrap()))]));
+                    class_pairs.push((r.classes[0].as_str(), o, r.clearance.unwrap(), over.clone()));
                 }
             }
             _ => unread.push(super::project::Unread { name: r.name.clone(), asks: r.clearance.map(|v| ("clearance".to_string(), Some(v))).into_iter().chain(r.track.map(|v| ("track_width".to_string(), Some(v)))).collect() }),
@@ -329,6 +341,16 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
             rules.push(("floors", obj(f)));
         }
     }
+    let class_pairs: Vec<J> = class_pairs
+        .into_iter()
+        .map(|(a, o, c, over)| {
+            let mut kv = vec![("a", s(a)), ("b", s(o)), ("clearance", n(c))];
+            if !over.is_empty() {
+                kv.push(("over", J::Arr(over.iter().map(|&l| s(&b.copper[l])).collect())));
+            }
+            obj(kv)
+        })
+        .collect();
     if !layer_rules.is_empty() {
         layer_rules.sort_by_key(|x| x.0);
         let list = layer_rules
