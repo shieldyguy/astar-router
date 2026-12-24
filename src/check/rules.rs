@@ -44,12 +44,12 @@ impl<'a> Rules<'a> {
 
     /// Between two nets on one layer: a rule for that layer replaces everything; else the pair of
     /// `class_pairs` that names a class of each, the last of them where several do; else the larger
-    /// of the two nets' own.
-    ///
-    /// This is KiCad's order (drc_engine.cpp, `EvalRules`): every rule that matches is applied in the
-    /// file's order and replaces what stood, a class's clearance included, so the last one holds,
-    /// larger or smaller. A scene made from a board gives a net its class's clearance as its own
-    /// wherever that is more than the board's, so a pair holds over a net's own clearance too.
+    /// of the two nets' own. Among pairs and classes that is KiCad's order (drc_engine.cpp,
+    /// `EvalRules`): every rule that matches is applied in the file's order and replaces what stood,
+    /// so the last holds, larger or smaller; and a scene made from a board gives a net its class's
+    /// clearance as its own where that is more than the board's, so a pair holds over that too. A
+    /// layer's rule is not in that order: it holds over a pair wherever the two stood in the file
+    /// (KiCad holds the later), and a board's rule with no class is a layer's rule, on every layer.
     fn on_layer(&self, a: u16, b: u16, layer: usize) -> f64 {
         let sc = self.sc;
         if let Some(v) = sc.rules.layer_rules.iter().find(|r| r.layer == layer).and_then(|r| r.clearance) {
