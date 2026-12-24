@@ -413,14 +413,25 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   least width), and one thing is asked of the pour: that all it joined is joined still, its net's
   pads on it and over it and the ends of its net's tracks in it. A way found for a connection is
   asked that of each of its vias before it is laid (`Router::mark_cuts`, `route/fill.rs`: first
-  whether the hole leaves fill on two sides that each go on or hold something the pour joins, then
-  the pour's fill worked out with the via and without). Where the pour would not join all it joins,
-  the via sites of that neck cost what a via too near another net's hole costs (`--rip`,
-  `search::Query::cut`) and the way is looked for again: the neck is kept while a way clear of other
-  nets' copper is the cheaper. The marks last one connection. `-v` names each (`a via at (x, y) would
-  leave P's pour on LAYER in two: N via sites there cost a clash, and the way is looked for again`)
-  and says what the question took. A hole that parts no fill and takes a pad's spokes is not asked
-  about; that pad's net is laid again for its fill.
+  whether the hole takes the fill an end of a track stands in, or leaves fill on two sides that each
+  go on or hold something the pour joins; then the pour's fill worked out with the via and without,
+  read as `pour_stale` reads a net). The via asked about is the net's own for a link that lays no
+  smaller (`Ask::full`), else the one the copper round the site allows (`via_is_small`). Where the
+  pour would not join all it joins, the via sites round that one where a hole does as much cost what
+  a via too near another net's hole costs (`--rip`, `search::Query::cut`) and the way is looked for
+  again. A marked site is another net's copper to the search. It is taken where no way clear of
+  other nets' copper is found soon. A search that weighs the two ways (`Ask::priced`: a net's link,
+  a pad's leg or way down into a pour among them, and a near pair's way, in a route of the whole
+  board) takes it also where the clear way costs more. A stated bypass pair's way, a pair's run, a
+  guide's leg, a drop to a plane and every search of a move weigh nothing: they take one only where
+  no clear way is found soon. A search that touches nothing never takes one (`Router::strict`: after
+  the rounds, the clashes settled, the redraws, the nets laid again for their pour's sake; a try of
+  `mend` is not strict). The pour's net is laid again where it leans on fill that is gone, after
+  the rounds, touching nothing (`pour_stale`). The marks last one connection. `-v` names each (`a via at (x, y) would leave P's pour on LAYER in two: N via
+  sites there cost a clash, and the way is looked for again`; for an end, `... on LAYER with no fill
+  under the end of a track of its net: ...`) and says what the question took. A hole that parts no
+  fill and takes a pad's spokes is not asked about; that pad's net is laid again for its fill. Nor
+  is a drop laid in its own pad (`drop_in_pad`), which no search finds.
 - A block laid out alone whose ground is its host's pour: `--drops GND` (vias only, no pour drawn).
 
 ## What it does not do yet (an outside review, 2026-11-19)

@@ -558,18 +558,22 @@ impl Router {
         self.cut.get(vi >> 6).map_or(false, |m| m & (1 << (vi & 63)) != 0)
     }
 
-    /// A way found for one connection, before it is laid: would a via of it leave another net's pour in
-    /// two? Then every via site round that one where a hole does as much is marked for the search
-    /// (`search::Query::cut`), and true is returned: the way is looked for again.
+    /// A way found for one connection, before it is laid: would a via of it part what another net's
+    /// pour joins? Then every via site round that one where a hole does as much is marked for the
+    /// search (`search::Query::cut`), and true is returned: the way is looked for again.
     ///
     /// A pour's fill is its net's copper. A via of another net takes a hole out of it (the via, the
     /// clearance, half the pour's least width: what `filled` takes), and the fill goes round the hole:
-    /// nothing is parted and the pour is none the worse. Where the hole leaves fill on two sides of it
-    /// and none round it, and what the fill joined is joined no longer (pads of the net that stand over
-    /// one piece of it, ends of the net's tracks in it), the via has gone through that net's copper as
-    /// a track through a track does. So it is settled the same way: not taken while there is a way
-    /// clear of other nets' copper, taken at the price of a clash where that way costs more, and the
-    /// pour's net is then laid again round it like any net gone through.
+    /// nothing is parted and the pour is none the worse. Where what the fill joined is joined no longer
+    /// (pads of the net that stand over one piece of it, ends of the net's tracks in it), because the
+    /// hole leaves fill on two sides of it and none round it or takes the fill an end of a track stands
+    /// in, the via has gone through that net's copper as a track through a track does. So a marked site
+    /// is another net's copper to the search: one that touches nothing (`Router::strict`: what follows
+    /// the rounds, but for a try of `mend`) never takes it; every other takes it where it finds no way
+    /// clear of other nets' copper soon; and one that weighs the two ways (`Ask::priced`: a net's link
+    /// and a near pair's way, where the whole board is laid) takes it also where the clear way costs
+    /// more. The pour's net is then laid again where it leans on fill that is gone (`pour_stale`):
+    /// after the rounds, touching nothing.
     pub(crate) fn mark_cuts(&mut self, ask: &super::solve::Ask, path: &[(u8, u16, u16)]) -> bool {
         let net = ask.net;
         let mut nets: Vec<u16> = self.pours.keys().copied().filter(|&p| p != net).collect();
@@ -579,6 +583,8 @@ impl Router {
         nets.sort_unstable();
         let (w, h) = (self.f.w, self.f.h);
         let mut found: Vec<u32> = Vec::new();
+        // (the ends of each pour's net's tracks in its fill, gathered when a via first asks)
+        let mut ends: HashMap<u16, Vec<(usize, usize, usize)>> = HashMap::new();
         for k in 1..path.len() {
             let (a, b) = (path[k - 1], path[k]);
             // (a via: two nodes at one place on two layers; none is laid where the net goes through the board already)
@@ -590,15 +596,18 @@ impl Router {
             if self.is_cut(vi) || found.contains(&(vi as u32)) {
                 continue;
             }
-            let r = if self.via_is_small(net, x, y) { self.via_r_s } else { self.kind(net).r };
+            // (the via that is laid there: a link that lays only the net's own via, `Ask::full`, lays it
+            // whatever stands near)
+            let r = if !ask.full && self.via_is_small(net, x, y) { self.via_r_s } else { self.kind(net).r };
             for &p in &nets {
                 let base = &self.pours[&p];
-                let Some(l) = self.hole_parts(base, p, net, x, y, r) else { continue };
-                if self.hole_keeps(base, p, net, x, y, r) {
+                let ends = &ends.entry(p).or_insert_with(|| self.pour_end_nodes(p))[..];
+                let Some((l, end)) = self.hole_parts(base, p, net, x, y, r, ends) else { continue };
+                if self.hole_keeps(base, p, net, x, y, r, ends) {
                     continue;
                 }
-                // the sites round it where a hole leaves fill of this pour on two sides, as far as they go
-                // on from one another: the neck the via stands in
+                // the sites round it where a hole does as much to this pour, as far as they go on from one
+                // another: the neck the via stands in, the sites round the end
                 let first = found.len();
                 found.push(vi as u32);
                 let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::new();
@@ -613,13 +622,14 @@ impl Router {
                             continue;
                         }
                         let ni = (ny as usize * w + nx as usize) as u32;
-                        if seen.insert(ni) && !self.is_cut(ni as usize) && self.hole_parts(base, p, net, nx as usize, ny as usize, r).is_some() {
+                        if seen.insert(ni) && !self.is_cut(ni as usize) && self.hole_parts(base, p, net, nx as usize, ny as usize, r, ends).is_some() {
                             found.push(ni);
                         }
                     }
                 }
                 if self.cfg.verbose {
-                    eprintln!("  {}: a via at ({:.2}, {:.2}) would leave {}'s pour on {} in two: {} via sites there cost a clash, and the way is looked for again", ask.what, self.f.wx(x), self.f.wy(y), self.sc.nets[p as usize].name, self.sc.layers[l], found.len() - first);
+                    let what = if end { "with no fill under the end of a track of its net" } else { "in two" };
+                    eprintln!("  {}: a via at ({:.2}, {:.2}) would leave {}'s pour on {} {}: {} via sites there cost a clash, and the way is looked for again", ask.what, self.f.wx(x), self.f.wy(y), self.sc.nets[p as usize].name, self.sc.layers[l], what, found.len() - first);
                 }
                 break;
             }
@@ -639,23 +649,35 @@ impl Router {
         true
     }
 
-    /// Would the hole of a via of `net`, `r` in radius, at node (x, y) leave fill of this pour on two
+    /// The ends of net p's tracks in its pour's fill (`Job::pour_ends`), as layer, x, y.
+    fn pour_end_nodes(&self, p: u16) -> Vec<(usize, usize, usize)> {
+        let (w, per) = (self.f.w, self.f.w * self.f.h);
+        self.jobs.iter().filter(|j| j.net == p && j.done).flat_map(|j| j.pour_ends.iter()).map(|e| (e.0 as usize / per, e.0 as usize % per % w, e.0 as usize % per / w)).collect()
+    }
+
+    /// Would the hole of a via of `net`, `r` in radius, at node (x, y) take the fill an end of this
+    /// pour's net's tracks stands in (`ends`: such an end is in no fill then, whatever the fill round
+    /// the hole does, and `pour_stale` reads its track as cut off), or leave fill of this pour on two
     /// sides of it, as far as the fill near the hole shows: the fill as `filled` has it, in a window
-    /// four times the hole's reach each way? The layer where it would. A side counts where it goes on
-    /// past the window, or holds something the pour joins (a pad of the net the pour runs into or that
-    /// stands over it, an end of the net's tracks): a pocket of fill with nothing in it loses nothing.
-    /// Where every node just outside the hole is fill, the fill goes round and there is nothing to ask.
+    /// four times the hole's reach each way? The layer where it would, and whether it is an end the
+    /// hole takes. A side counts where it goes on past the window, or holds something the pour joins
+    /// (a pad of the net the pour runs into or that stands over it, an end of the net's tracks): a
+    /// pocket of fill with nothing in it loses nothing. Where every node just outside the hole is fill,
+    /// the fill goes round and there is no side to ask about.
     /// (Where a hole leaves fill in two with something on both sides, this never says no: it says yes
     /// too often, where two sides are one further off than the window shows, and the window's size
     /// decides how often and nothing else. A hole that parts no fill and takes a pad's spokes is not
     /// asked about: that pad's net is laid again for its fill, `pour_stale`.)
-    fn hole_parts(&self, base: &PourBase, p: u16, net: u16, x: usize, y: usize, r: f64) -> Option<usize> {
+    fn hole_parts(&self, base: &PourBase, p: u16, net: u16, x: usize, y: usize, r: f64, ends: &[(usize, usize, usize)]) -> Option<(usize, bool)> {
         let f = &self.f;
         let (w, per) = (f.w, f.w * f.h);
         let (cx, cy) = (f.wx(x), f.wy(y));
         for &l in &base.layers {
             let need = r + base.clr[l].max(self.net_clr(net)) + base.half[l] + EPS;
             let fill = |xx: usize, yy: usize| get(&base.open, l * per + yy * w + xx) && !get(&base.gap, l * per + yy * w + xx);
+            if ends.iter().any(|&(el, ex, ey)| el == l && hypot(f.wx(ex) - cx, f.wy(ey) - cy) < need && fill(ex, ey)) {
+                return Some((l, true));
+            }
             // the hole takes fill, and the nodes just outside it are not all fill (routed copper of another
             // net further off than the pour's clearance and half its width takes none of it)
             // (the field keeps that distance to `rmax`, in ticks, from copper drawn out by what its net asks
@@ -744,9 +766,7 @@ impl Router {
                     }
                 }
             }
-            for e in self.jobs.iter().filter(|j| j.net == p && j.done).flat_map(|j| j.pour_ends.iter()) {
-                let (el, ei) = (e.0 as usize / per, e.0 as usize % per);
-                let (ex, ey) = (ei % w, ei / w);
+            for &(el, ex, ey) in ends {
                 if el == l && (x0..=x1).contains(&ex) && (y0..=y1).contains(&ey) {
                     thing[(ey - y0) * ww + (ex - x0)] = true;
                 }
@@ -773,7 +793,7 @@ impl Router {
                 }
                 sides += counts as usize;
                 if sides == 2 {
-                    return Some(l);
+                    return Some((l, false));
                 }
             }
         }
@@ -782,8 +802,10 @@ impl Router {
 
     /// With a via of `net` standing at node (x, y), does this pour join all it joins now? What it joins:
     /// the pads of its net it runs into, the pads of its net that stand over a piece of it (each goes
-    /// down into the piece under its middle), and the ends of its net's tracks in it (`Job::pour_ends`).
-    fn hole_keeps(&self, base: &PourBase, p: u16, net: u16, x: usize, y: usize, r: f64) -> bool {
+    /// down into the piece under its middle), and the ends of its net's tracks in it (`ends`, as
+    /// `pour_end_nodes` gives them). As `pour_stale` reads a net once the via stands: what says yes here
+    /// leaves no net of the pour's stale by this via.
+    fn hole_keeps(&self, base: &PourBase, p: u16, net: u16, x: usize, y: usize, r: f64, ends: &[(usize, usize, usize)]) -> bool {
         let f = &self.f;
         let (w, per) = (f.w, f.w * f.h);
         let (px, py) = (f.wx(x), f.wy(y));
@@ -797,17 +819,24 @@ impl Router {
                 return false;
             }
         }
-        let mut cells: Vec<usize> = Vec::new();
         for &pi in &self.sc.nets[p as usize].pads {
             let pad = &self.sc.pads[pi];
             let (nx, ny) = f.node_near(pad.x, pad.y);
-            cells.extend(base.layers.iter().map(|&l| l * per + ny * w + nx));
+            for &l in &base.layers {
+                let cell = l * per + ny * w + nx;
+                let (c0, c1) = (now.comp[cell] as usize, then.comp[cell] as usize);
+                // (a pad's middle the hole takes is no piece's: the pad's own copper holds a via off it,
+                // and a pad with none on this layer goes down elsewhere)
+                if c0 != 0 && c1 != 0 && !kept(now.comp_group[c0], then.comp_group[c1]) {
+                    return false;
+                }
+            }
         }
-        cells.extend(self.jobs.iter().filter(|j| j.net == p && j.done).flat_map(|j| j.pour_ends.iter().map(|e| e.0 as usize)));
-        for cell in cells {
+        for &(l, ex, ey) in ends {
+            let cell = l * per + ey * w + ex;
             let (c0, c1) = (now.comp[cell] as usize, then.comp[cell] as usize);
-            // (a place the hole itself takes is no piece's: the thing there goes down elsewhere)
-            if c0 != 0 && c1 != 0 && !kept(now.comp_group[c0], then.comp_group[c1]) {
+            // (an end the hole takes stands in no fill: its track is cut off, as `pour_stale` has it)
+            if c0 != 0 && (c1 == 0 || !kept(now.comp_group[c0], then.comp_group[c1])) {
                 return false;
             }
         }
@@ -1179,6 +1208,71 @@ mod tests {
         let reach: f64 = vcc.tracks.iter().flat_map(|t| t.pts.windows(2)).map(|w| crate::geom::hypot(w[1].0 - w[0].0, w[1].1 - w[0].1)).sum();
         assert!(reach < 6.0, "the net is wired round the cut ({} mm)", reach);
         assert!((0..r.jobs.len()).all(|j| !r.pour_stale(j)), "no net leans on fill that is not there");
+    }
+
+    /// A pour over part of the front, a pad of its net outside it: the pad's track runs into the fill and
+    /// ends there, in open fill. A via of another net as near that end as the clearance lets it stand
+    /// takes the fill from under the end (the hole is the via, the clearance and half the pour's least
+    /// width; the track is narrower than that width), though the fill goes round the hole. That is
+    /// asked about and not passed, as `pour_stale` reads the net once the via stands; a site a step
+    /// further off is not asked about at all.
+    #[test]
+    fn a_via_that_takes_the_fill_from_under_a_tracks_end_is_not_passed() {
+        use crate::field::{DynObj, Kind, ALL_LAYERS};
+        let pad = |r: &str, net: &str, x: f64, y: f64| format!(r#"{{"ref": "{r}", "num": "1", "net": "{net}", "side": "F", "at": [{x}, {y}], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#, x - 0.4, y - 0.4, x + 0.4, y - 0.4, x + 0.4, y + 0.4, x - 0.4, y + 0.4);
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+                "outline": [{{"line": [0, 0, 20, 0]}}, {{"line": [20, 0, 20, 10]}}, {{"line": [20, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+                "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+                "nets": [{{"name": "VCC"}}, {{"name": "SIG"}}],
+                "pads": [{}, {}, {}, {}],
+                "copper": {{"zones": [{{"net": "VCC", "layer": "F.Cu", "outline": [[6, 0], [20, 0], [20, 10], [6, 10]], "pads": "solid", "min_width": 0.25}}]}}}}"#,
+            pad("C1", "VCC", 2.0, 5.0),
+            pad("C2", "VCC", 12.0, 5.0),
+            pad("R1", "SIG", 1.0, 1.0),
+            pad("R2", "SIG", 1.0, 2.4)
+        );
+        let mut r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg::default()).unwrap().router;
+        assert!(r.jobs.iter().all(|j| j.done && j.open.is_empty()), "both nets are joined");
+        let net = |name: &str| (0..r.sc.nets.len()).find(|&n| r.sc.nets[n].name == name).unwrap() as u16;
+        let (vcc, sig) = (net("VCC"), net("SIG"));
+        let j = (0..r.jobs.len()).find(|&j| r.jobs[j].net == vcc && !r.jobs[j].pour_ends.is_empty()).expect("the pad outside the pour is joined by a track that ends in its fill");
+        assert!(!r.pour_stale(j));
+        // the end of that track: the westmost end on the front
+        let ends = r.pour_end_nodes(vcc);
+        let (_, ex, ey) = ends.iter().copied().filter(|e| e.0 == 0).min_by_key(|e| e.1).unwrap();
+        let rr = r.kind(sig).r;
+        let (clr, half_track) = (r.sc.rules.clearance, r.sc.rules.track / 2.0);
+        let need = rr + clr + r.pours[&vcc].half[0] + super::EPS;
+        assert!(half_track < r.pours[&vcc].half[0], "the track is narrower than the pour's least width");
+        // sites east of the end, on from the track: the nearest a via may stand at, and the nearest whose hole leaves the end its fill
+        let off = |dx: usize, dy: usize| crate::geom::hypot(r.f.wx(ex + dx) - r.f.wx(ex), r.f.wy(ey + dy) - r.f.wy(ey));
+        let sites: Vec<(usize, usize, f64)> = (1..12).flat_map(|dx| (0..3).map(move |dy| (dx, dy))).map(|(dx, dy)| (ex + dx, ey + dy, off(dx, dy))).collect();
+        let nearest = |from: f64| sites.iter().copied().filter(|s| s.2 >= from).min_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
+        let (sx, sy, d) = nearest(rr + clr + half_track + 1e-6);
+        assert!(d < need, "a via the clearance off the end ({} mm) has the end in its hole ({} mm)", d, need);
+        let (fx, fy, _) = nearest(need + 1e-3);
+        {
+            let base = &r.pours[&vcc];
+            assert_eq!(r.hole_parts(base, vcc, sig, sx, sy, rr, &ends), Some((0, true)), "the hole takes the fill from under the end");
+            assert!(!r.hole_keeps(base, vcc, sig, sx, sy, rr, &ends), "and the pour does not join all it joined");
+            assert_eq!(r.hole_parts(base, vcc, sig, fx, fy, rr, &ends), None, "a step further off the fill goes round the hole and the end keeps its fill");
+        }
+        // the way a search would hand over with a via there is sent back, the sites round the end marked
+        let ask = crate::route::Ask { net: sig, sources: vec![], tbox: (0, 0, 0, 0), tlayers: 0, plane_goal: None, own_vias: vec![], own_pads: vec![], via_mm: 0.0, rip_mm: 0.0, hard: 0, cap: 0, priced: false, shut: false, down: false, full: false, what: String::new() };
+        assert!(!r.mark_cuts(&ask, &[(0, fy as u16, fx as u16), (1, fy as u16, fx as u16)]), "the further site is passed");
+        assert!(r.mark_cuts(&ask, &[(0, sy as u16, sx as u16), (1, sy as u16, sx as u16)]), "the nearer is not");
+        assert!(r.cut_sites.contains(&((sy * r.f.w + sx) as u32)) && !r.cut_sites.contains(&((fy * r.f.w + fx) as u32)));
+        // and that is how the net is read once a via stands there
+        let via = |r: &crate::route::Router, x: usize, y: usize| DynObj { kind: Kind::Via, net: sig, job: crate::field::NO_JOB, locked: true, layer: ALL_LAYERS, ax: r.f.wx(x), ay: r.f.wy(y), bx: r.f.wx(x), by: r.f.wy(y), r: rr + r.more_clr(sig), alive: true };
+        let far = via(&r, fx, fy);
+        let id = r.f.add_obj(far);
+        assert!(!r.pour_stale(j), "the via a step further off leaves the net as it was");
+        r.f.set_locked(&[id], false);
+        r.f.remove_objs(&[id]);
+        let near = via(&r, sx, sy);
+        r.f.add_obj(near);
+        assert!(r.pour_stale(j), "the via at the clearance leaves the track with its end in no fill");
     }
 
     /// The pour on the back, the pads on the front: no pad touches the fill, each goes down to it by a via.

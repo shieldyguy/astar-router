@@ -122,9 +122,9 @@ impl Router {
     fn solve_once(&mut self, ask: &Ask) -> Option<(Vec<(u8, u16, u16)>, bool)> {
         loop {
             let got = self.solve_as_marked(ask);
-            // A via that would leave another net's pour in two has gone through that net's copper
+            // A via that would part what another net's pour joins has gone through that net's copper
             // (`mark_cuts`): the way is looked for again with the sites where a via would do so marked,
-            // and takes one only where no way clear of other nets' copper costs less
+            // each of them other nets' copper to the search
             let Some((path, _)) = &got else { return got };
             let t = Instant::now();
             let again = self.mark_cuts(ask, path);
