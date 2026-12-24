@@ -1859,6 +1859,41 @@ fn what_stands_too_near_is_what_the_pair_asks() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A net in two classes (KiCad 9 on) is in each of them, and a rule of the .kicad_dru that names one
+/// of them holds for it, as KiCad's `A.NetClass == 'X'` is true of such a net. The scene from the
+/// board gives the net one class, made of the two, which says what it is made of; a rule that names
+/// one class is a pair with every class, as it was; and of the rules that match two nets the last in
+/// the file holds. P1.1 (net a, in QUIET and in SURGE) stands 0.3 mm from the track of x
+/// (LOUD): within the 0.5 mm the rule of the two classes asks, and not within the 0.25 mm a later
+/// rule that names LOUD alone asks.
+#[test]
+fn a_rule_that_names_one_class_of_a_net_in_two_holds_for_it() {
+    let parts = [("P1", 5.0, 6.0, "a"), ("X1", 2.0, 6.7, "x"), ("X2", 8.0, 6.7, "x")];
+    let ways: [(&str, &[(f64, f64)]); 1] = [("x", &[(2.0, 6.7), (8.0, 6.7)])];
+    let (dir, board) = pads_drawn("two-classes", &parts, &ways);
+    let pro = r#"{"net_settings": {"classes": [{"name": "Default", "clearance": 0.2, "track_width": 0.2, "priority": 2147483647}, {"name": "QUIET", "clearance": 0.2, "priority": 2147483647}, {"name": "SURGE", "clearance": 0.25, "priority": 9}, {"name": "LOUD", "clearance": 0.2, "priority": 2147483647}], "netclass_assignments": {"a": ["QUIET", "SURGE"], "x": ["LOUD"]}}}"#;
+    std::fs::write(dir.join("drawn.kicad_pro"), pro).unwrap();
+    let two = "(rule \"loud off quiet\" (condition \"A.NetClass == 'QUIET' && B.NetClass == 'LOUD'\") (constraint clearance (min 0.5mm)))\n";
+    let one = "(rule \"loud alone\" (condition \"A.NetClass == 'LOUD'\") (constraint clearance (min 0.25mm)))\n";
+    let near = ["P1.1 stands within 0.5 mm of a track of x at 5.00,6.70@F.Cu".to_string()];
+    // the rule of the two classes
+    std::fs::write(dir.join("drawn.kicad_dru"), format!("(version 1)\n{}", two)).unwrap();
+    let sc = scene(&board);
+    let a = &sc.classes[sc.nets.iter().find(|n| n.name == "a").unwrap().netclass];
+    assert_eq!((a.name.as_str(), a.of.iter().map(|&k| sc.classes[k].name.as_str()).collect::<Vec<_>>()), ("SURGE,QUIET", vec!["SURGE", "QUIET"]));
+    assert_eq!(astar::io::scoot::pads_stand(&sc, "P1"), near);
+    // the rule of one class after it: a pair with every class, the net's own among them, and the last holds
+    std::fs::write(dir.join("drawn.kicad_dru"), format!("(version 1)\n{}{}", two, one)).unwrap();
+    let sc = scene(&board);
+    let named: Vec<(&str, &str)> = sc.class_pairs.iter().map(|p| (sc.classes[p.a].name.as_str(), sc.classes[p.b].name.as_str())).collect();
+    assert_eq!(named, [("QUIET", "LOUD"), ("LOUD", "Default"), ("LOUD", "QUIET"), ("LOUD", "SURGE"), ("LOUD", "LOUD"), ("LOUD", "SURGE,QUIET")]);
+    assert_eq!(astar::io::scoot::pads_stand(&sc, "P1"), Vec::<String>::new());
+    // and before it: the rule of the two classes is the last that matches
+    std::fs::write(dir.join("drawn.kicad_dru"), format!("(version 1)\n{}{}", one, two)).unwrap();
+    assert_eq!(astar::io::scoot::pads_stand(&scene(&board), "P1"), near);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A stayed track of a class that asks more than the board's clearance, which a moved pad comes to
 /// stand within that class's ask of, is lifted and laid again round the pad: the move closes and what
 /// it writes has no pad too near. x asks 0.4 mm; P1 is set down 0.35 mm from x's track, its edge past

@@ -56,9 +56,13 @@ pub struct NetClass {
     pub pair_gap: Option<f64>,
     pub impedance: Option<Impedance>,
     pub layer_rules: Vec<LayerRule>,
+    /// The classes this one is made of: a net in several classes (KiCad 9 on) has a class made of
+    /// them, and is in each of them as well. Empty for any other class.
+    pub of: Vec<usize>,
 }
 
-/// (scene 2) The clearance between a net of class `a` and a net of class `b`.
+/// (scene 2) The clearance between a net in class `a` and a net in class `b`: a net is in its class,
+/// and in each class its class is made of (`NetClass::of`).
 #[derive(Clone)]
 pub struct ClassPair {
     pub a: usize,

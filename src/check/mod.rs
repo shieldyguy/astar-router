@@ -613,7 +613,11 @@ pub fn check(sc: &Scene, plan: &Plan, planes: &[(u16, usize)]) -> Report {
                 let detail = match kind {
                     "short" => format!("{} touches {}", lp, lq),
                     "keepout" => format!("{} lies in {}", lp, lq),
-                    _ => format!("{} is {:.4} mm from {}; the rule asks {:.4}", lp, g.max(0.0), lq, need),
+                    // (a clearance two classes ask of each other says which two)
+                    _ => match rules.pair_named(p.net, q.net, common).filter(|_| kind == "clearance" && need == rules.between(p.net, q.net, common)) {
+                        Some((x, y)) => format!("{} is {:.4} mm from {}; the rule between the classes {} and {} asks {:.4}", lp, g.max(0.0), lq, x, y, need),
+                        None => format!("{} is {:.4} mm from {}; the rule asks {:.4}", lp, g.max(0.0), lq, need),
+                    },
                 };
                 let f = Finding { kind, net: sc.nets[p.net as usize].name.clone(), other: sc.nets[q.net as usize].name.clone(), layer: layer_name(common), at: Some(at), detail };
                 let key = (p.item.min(q.item), p.item.max(q.item), kind);

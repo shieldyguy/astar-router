@@ -16,6 +16,8 @@ pub struct Class {
     pub drill: Option<f64>,
     pub pair_width: Option<f64>,
     pub pair_gap: Option<f64>,
+    /// the classes a made-up class is made of (`class_of`), as indices into `Project::classes`; else empty
+    pub of: Vec<usize>,
 }
 
 /// One custom rule that was read: a clearance or a width that holds on some layers, between two
@@ -155,7 +157,7 @@ impl Project {
             hole_clearance: 0.25,
             hole_to_hole: 0.25,
             min_spokes: 2.0,
-            classes: vec![Class { name: "Default".into(), priority: 2147483647.0, clearance: Some(0.2), track: Some(0.2), via: Some(0.6), drill: Some(0.3), pair_width: Some(0.2), pair_gap: Some(0.25) }],
+            classes: vec![Class { name: "Default".into(), priority: 2147483647.0, clearance: Some(0.2), track: Some(0.2), via: Some(0.6), drill: Some(0.3), pair_width: Some(0.2), pair_gap: Some(0.25), of: Vec::new() }],
             patterns: Vec::new(),
             assigned: HashMap::new(),
             dru_edge: 0.0,
@@ -216,6 +218,7 @@ impl Project {
                 drill: pos(c.get("via_drill")),
                 pair_width: pos(c.get("diff_pair_width")),
                 pair_gap: pos(c.get("diff_pair_gap")),
+                of: Vec::new(),
             };
             if name == "Default" {
                 // what the Default class does not say stays KiCad's default
@@ -318,7 +321,9 @@ impl Project {
     }
 
     /// The class a net is in. A net in several classes (KiCad 9 on) is in a class made of them: each
-    /// value from the class of highest priority that gives it. Returns the class's index, adding the
+    /// value from the class of highest priority that gives it, and the classes it is made of kept
+    /// (`Class::of`), since a rule that names one of them holds for the net (KiCad's `A.NetClass ==
+    /// 'X'` is true of a net when X is any of its classes). Returns the class's index, adding the
     /// made-up class to `classes` when it is new.
     pub fn class_of(&mut self, net: &str) -> usize {
         let mut names: Vec<&str> = self.assigned.get(net).map_or(Vec::new(), |v| v.iter().map(|s| s.as_str()).collect());
@@ -338,7 +343,7 @@ impl Project {
                 if let Some(i) = self.classes.iter().position(|c| c.name == name) {
                     return i;
                 }
-                let mut m = Class { name, priority: self.classes[ix[0]].priority, ..Class::default() };
+                let mut m = Class { name, priority: self.classes[ix[0]].priority, of: ix.clone(), ..Class::default() };
                 for &i in &ix {
                     let c = &self.classes[i];
                     m.clearance = m.clearance.or(c.clearance);
@@ -392,6 +397,9 @@ mod tests {
         let both = p.class_of("+48V");
         let c = p.classes[both].clone();
         assert_eq!((c.name.as_str(), c.clearance, c.track), ("HV,Power", Some(0.6), Some(0.5)));
+        // (and it keeps which classes it is made of; a class by itself is made of none)
+        assert_eq!(c.of.iter().map(|&i| p.classes[i].name.as_str()).collect::<Vec<_>>(), ["HV", "Power"]);
+        assert!(p.classes[power].of.is_empty());
         p.read_dru("(version 1)\n(rule \"inner\" (layer inner) (constraint clearance (min 0.2mm)))\n(rule hv (condition \"A.NetClass == 'HV' && B.NetClass == 'Power'\") (constraint clearance (min 8mil)))\n(rule \"edge\" (condition \"A.Type == 'Track'\") (constraint edge_clearance (min 0.4mm)))\n(rule \"silk\" (constraint silk_clearance (min 0.1mm)))\n".into()).unwrap();
         assert_eq!(p.custom.len(), 2);
         assert_eq!(p.custom[1].classes, vec!["HV", "Power"]);

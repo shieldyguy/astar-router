@@ -80,6 +80,9 @@ impl Scene {
             size_opt(&format!("{}: pair_gap", what), c.pair_gap, false)?;
             layer_rules(&what, &c.layer_rules)?;
             imp(&what, &c.impedance)?;
+            if c.of.iter().any(|&k| k >= self.classes.len()) {
+                return Err(format!("{}: a class it is made of points nowhere", what));
+            }
         }
         for p in &self.class_pairs {
             size("class_pairs: clearance", p.clearance, true)?;

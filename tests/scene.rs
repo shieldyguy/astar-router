@@ -40,6 +40,24 @@ fn scene_1_1_loads_as_before() {
     assert!(load(&with(&text("tiny11.json"), &[], "colour", "\"green\"")).is_ok());
 }
 
+/// A class made of others names them (`of`), wherever they stand in the list; a name that is no class
+/// of the scene is refused.
+#[test]
+fn a_class_made_of_others_names_them() {
+    let classes = |last: &str| format!(r#"[{{"name": "Default"}}, {{"name": "Pair90,Power", "of": ["Pair90", {}]}}, {{"name": "Power"}}, {{"name": "Pair90"}}]"#, last);
+    let sc = load(&with(&text("every_field.json"), &[], "classes", &classes("\"Power\""))).unwrap();
+    assert_eq!(sc.classes.iter().map(|c| c.of.clone()).collect::<Vec<_>>(), [vec![], vec![3, 2], vec![], vec![]]);
+    let e = load(&with(&text("every_field.json"), &[], "classes", &classes("\"Nope\""))).err().unwrap();
+    assert!(e.contains("classes[1]") && e.contains("Nope"), "{}", e);
+    let e = load(&with(&text("every_field.json"), &[], "classes", &classes("7"))).err().unwrap();
+    assert!(e.contains("classes[1]"), "{}", e);
+    // (a scene built in code is held to the same by its own check: an index past the classes is refused)
+    let mut sc = sc;
+    sc.classes[1].of.push(9);
+    let e = sc.check().err().unwrap();
+    assert!(e.contains("points nowhere"), "{}", e);
+}
+
 #[test]
 fn scene_2_loads_with_every_field() {
     let sc = load(&text("every_field.json")).unwrap();

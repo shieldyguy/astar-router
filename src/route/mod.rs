@@ -657,8 +657,10 @@ impl Router {
         }
         // A clearance that holds on one layer only, or between two classes only, is kept everywhere: the
         // field knows one clearance a net. The board's is the most any layer asks, a net's the most its
-        // class asks on any layer or against any other class. (More room than the rule asks in places,
-        // never less.)
+        // class asks on any layer or against any other class. (More room than the rule asks in places.
+        // It can be less: a pair is found for a net only where it names the net's own class, so
+        // between two nets whose classes are each made of others, `NetClass::of`, a pair that names
+        // one of those of each and neither class itself is kept by neither. `check::rules` finds it.)
         sc.rules.clearance = sc.rules.layer_rules.iter().filter_map(|r| r.clearance).fold(sc.rules.clearance, f64::max);
         for i in 1..sc.nets.len() {
             let c = sc.nets[i].netclass;

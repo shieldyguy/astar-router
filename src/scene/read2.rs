@@ -224,12 +224,14 @@ impl Scene {
         };
 
         // the classes: the first is Default, there or not
-        let mut classes = vec![NetClass { name: "Default".into(), track: None, clearance: None, via: None, drill: None, pair_width: None, pair_gap: None, impedance: None, layer_rules: vec![] }];
+        let mut classes = vec![NetClass { name: "Default".into(), track: None, clearance: None, via: None, drill: None, pair_width: None, pair_gap: None, impedance: None, layer_rules: vec![], of: vec![] }];
         let mut class_ix: HashMap<&str, usize> = HashMap::new();
         class_ix.insert("Default", 0);
+        // (the classes a class is made of, by name: any of them may come after it in the list)
+        let mut made: Vec<(usize, String, Vec<&str>)> = Vec::new();
         for (i, c) in top.arr("classes")?.iter().enumerate() {
             let at = format!("classes[{}]", i);
-            let o = O::new(c, at.clone(), &["name", "track", "clearance", "via", "drill", "pair_width", "pair_gap", "impedance", "layers"])?;
+            let o = O::new(c, at.clone(), &["name", "track", "clearance", "via", "drill", "pair_width", "pair_gap", "impedance", "layers", "of"])?;
             let name = o.s("name")?;
             let class = NetClass {
                 name: name.to_string(),
@@ -241,16 +243,31 @@ impl Scene {
                 pair_gap: o.f_opt("pair_gap")?,
                 impedance: impedance(o.j.get("impedance"), &at)?,
                 layer_rules: names.layer_rules(o.arr("layers")?, &at)?,
+                of: vec![],
             };
-            if name == "Default" && i == 0 {
+            let mut of = Vec::new();
+            for m in o.arr("of")? {
+                of.push(m.s().ok_or_else(|| format!("{}: of: a class's name is a string", at))?);
+            }
+            let ix = if name == "Default" && i == 0 { 0 } else { classes.len() };
+            if !of.is_empty() {
+                made.push((ix, at.clone(), of));
+            }
+            if ix == 0 {
                 classes[0] = class;
-            } else if class_ix.insert(name, classes.len()).is_some() {
+            } else if class_ix.insert(name, ix).is_some() {
                 return Err(format!("{}: class {} twice (Default, when given, comes first)", at, quote(name)));
             } else {
                 classes.push(class);
             }
         }
         let class_of = |name: &str, at: &str| class_ix.get(name).copied().ok_or_else(|| format!("{}: class {} is not in classes", at, quote(name)));
+        for (ix, at, of) in &made {
+            for m in of {
+                let k = class_of(m, at)?;
+                classes[*ix].of.push(k);
+            }
+        }
         let mut class_pairs = Vec::new();
         for (i, c) in top.arr("class_pairs")?.iter().enumerate() {
             let at = format!("class_pairs[{}]", i);

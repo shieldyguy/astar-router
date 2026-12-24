@@ -35,21 +35,47 @@ impl<'a> Rules<'a> {
         self.sc.rules.clearance
     }
 
-    /// Between two nets on one layer: a rule for that layer replaces everything; else the larger of the
-    /// two nets' own, unless `class_pairs` names their two classes and neither net has a clearance of
-    /// its own.
+    /// Is the net in class `k`: its class is `k`, or is made of classes of which `k` is one (a net in
+    /// several classes, docs/scene.md `of`).
+    fn in_class(&self, net: u16, k: usize) -> bool {
+        let c = self.sc.nets[net as usize].netclass;
+        c == k || self.sc.classes.get(c).map_or(false, |x| x.of.contains(&k))
+    }
+
+    /// Between two nets on one layer: a rule for that layer replaces everything; else the pair of
+    /// `class_pairs` that names a class of each, the last of them where several do; else the larger
+    /// of the two nets' own. Among pairs and classes that is KiCad's order (drc_engine.cpp,
+    /// `EvalRules`): every rule that matches is applied in the file's order and replaces what stood,
+    /// so the last holds, larger or smaller; and a scene made from a board gives a net its class's
+    /// clearance as its own where that is more than the board's, so a pair holds over that too. A
+    /// layer's rule is not in that order: it holds over a pair wherever the two stood in the file
+    /// (KiCad holds the later), and a board's rule with no class is a layer's rule, on every layer.
     fn on_layer(&self, a: u16, b: u16, layer: usize) -> f64 {
         let sc = self.sc;
         if let Some(v) = sc.rules.layer_rules.iter().find(|r| r.layer == layer).and_then(|r| r.clearance) {
             return v;
         }
-        if !self.has_own(a) && !self.has_own(b) {
-            let (ca, cb) = (sc.nets[a as usize].netclass, sc.nets[b as usize].netclass);
-            if let Some(p) = sc.class_pairs.iter().find(|p| (p.a == ca && p.b == cb) || (p.a == cb && p.b == ca)) {
-                return p.clearance;
-            }
+        if let Some(p) = self.pair(a, b) {
+            return p.clearance;
         }
         self.of_net(a, layer).max(self.of_net(b, layer))
+    }
+
+    /// The pair of `class_pairs` that holds between two nets: one that names a class of each, the last
+    /// in the list where several do.
+    fn pair(&self, a: u16, b: u16) -> Option<&'a crate::scene::ClassPair> {
+        let both = |x: usize, y: usize| self.in_class(a, x) && self.in_class(b, y);
+        self.sc.class_pairs.iter().rev().find(|p| both(p.a, p.b) || both(p.b, p.a))
+    }
+
+    /// Whose word `between` is, where it is a class pair's: the pair's two classes by name. None where
+    /// a net's or a class's own clearance gives it, or a layer's rule.
+    pub fn pair_named(&self, a: u16, b: u16, lmask: u32) -> Option<(&'a str, &'a str)> {
+        let sc = self.sc;
+        let p = self.pair(a, b)?;
+        // (a rule for a layer replaces the pair on that layer)
+        let free = (0..sc.layers.len()).any(|l| lmask & (1 << l) != 0 && !sc.rules.layer_rules.iter().any(|r| r.layer == l && r.clearance.is_some()));
+        (free && p.clearance == self.between(a, b, lmask)).then(|| (sc.classes[p.a].name.as_str(), sc.classes[p.b].name.as_str()))
     }
 
     /// Between copper of two nets that share the layers of `lmask`: the most any of those layers asks.

@@ -244,7 +244,27 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
 - A differential pair runs side by side on one layer only, and its halves are not length-matched; a
   match group and an impedance target are carried and not used.
 - A clearance asked on one layer only, or between two classes only, is kept everywhere (the largest of
-  them): legal, and more room than the rule asks. A track width for one layer is not used.
+  them): legal, and more room than the rule asks. It can be less in one case: two nets whose classes
+  are each made of others (nets in several classes) can keep less than a pair between a class of the
+  one and a class of the other asks. The route finds a pair for a net only where it names the net's
+  own class (a rule of two classes names neither such class; a rule of one class names every class),
+  and the two keep the larger of their own two clearances. `astar check` finds the place. `astar move`
+  lifts and faults by the rule as the check reads it, so beside a pad it moved it can lay such copper
+  and then fault the pad. A track width for one layer is not used.
+- A board's custom rules (`.kicad_dru`) are not read as KiCad reads them in four cases:
+  - A clearance rule with no class is held as a rule for its layer, or for every layer when it names
+    none, and such a rule holds over every rule between classes wherever the two stand in the file.
+    KiCad holds the later of the two. With a rule of 0.2 mm for the whole board first and a rule of
+    0.5 mm between two classes after it, KiCad keeps 0.5 mm between the two classes; `astar check` and
+    `astar move` hold 0.2 mm there and never read the pair.
+  - A condition that names one of its two things twice (`A.NetClass == 'X' && A.NetClass == 'Y'`) is
+    read as a rule between the classes X and Y. In KiCad it is a rule for a net in both classes,
+    against anything.
+  - Class names are compared exactly. KiCad compares them without case and takes wildcards. A rule
+    that names a class by another case or by a wildcard is not read, and the run says so (a note, or
+    exit 5 where the rule may ask more than is kept).
+  - A net with a class is not counted as in `Default`. KiCad counts it there as well where its classes
+    leave a value unset, so a rule that names `Default` holds for such a net in KiCad and not here.
 - A net is as wide as its class says. A net that is power by its name and no wider than a signal is
   named (`astar: thin: ...`); nothing widens it but a net class.
 - The tuning is for the 0.1 mm grid, the only one judged by DRC. By its own count: at 0.05 mm dock lands
