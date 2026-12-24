@@ -255,6 +255,10 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
             opt(&mut kv, "drill", c.drill);
             opt(&mut kv, "pair_width", c.pair_width);
             opt(&mut kv, "pair_gap", c.pair_gap);
+            // (the class of a net in several classes: the net is in each of them)
+            if !c.of.is_empty() {
+                kv.push(("of", J::Arr(c.of.iter().map(|&i| s(&pro.classes[i].name)).collect())));
+            }
             obj(kv)
         })
         .collect();

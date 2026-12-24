@@ -244,7 +244,11 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
 - A differential pair runs side by side on one layer only, and its halves are not length-matched; a
   match group and an impedance target are carried and not used.
 - A clearance asked on one layer only, or between two classes only, is kept everywhere (the largest of
-  them): legal, and more room than the rule asks. A track width for one layer is not used.
+  them): legal, and more room than the rule asks. Two nets that are each in several classes have less
+  than a rule between a class of the one and a class of the other asks: the route finds the rule for
+  neither net, and the two keep the larger of their own two clearances. `astar check` finds the place.
+  `astar move` lifts and faults by the rule as the check reads it, so beside a pad it moved it can lay
+  such copper and then fault the pad. A track width for one layer is not used.
 - A net is as wide as its class says. A net that is power by its name and no wider than a signal is
   named (`astar: thin: ...`); nothing widens it but a net class.
 - The tuning is for the 0.1 mm grid, the only one judged by DRC. By its own count: at 0.05 mm dock lands

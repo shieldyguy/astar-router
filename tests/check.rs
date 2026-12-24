@@ -156,6 +156,85 @@ fn the_larger_of_two_nets_clearances_holds() {
     assert!(r.findings[0].detail.contains("asks 0.4000"), "{}", said(&r));
 }
 
+/// The board with two nets in classes, as scene 2 states them: Q from (2, 2) to (18, 2) and L (class
+/// LOUD) from (2, 6) to (18, 6), L's track run beside Q's with 0.3 mm of air between the two (the
+/// board asks 0.2). `q` is what Q's net says of its class and its own clearance.
+fn classed(classes: &str, pairs: &str, q: &str) -> Report {
+    let sq = |x: f64, y: f64| format!("{{\"poly\": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]]}}", x - 0.5, y - 0.5, x + 0.5, y - 0.5, x + 0.5, y + 0.5, x - 0.5, y + 0.5);
+    let pad = |r: &str, net: &str, x: f64, y: f64| format!("{{\"ref\": \"{}\", \"num\": \"1\", \"net\": \"{}\", \"at\": [{}, {}], \"tht\": false, \"shape\": {}}}", r, net, x, y, sq(x, y));
+    let text = format!(
+        "{{\"version\": 2, \"stack\": {{\"copper\": [\"F.Cu\", \"B.Cu\"]}},
+          \"rules\": {{\"track\": 0.2, \"clearance\": 0.2, \"via\": 0.6, \"drill\": 0.3, \"edge\": 0.3, \"hole_clearance\": 0.25}},
+          \"classes\": [{}], \"class_pairs\": [{}],
+          \"outline\": [{{\"line\": [0, 0, 20, 0]}}, {{\"line\": [20, 0, 20, 10]}}, {{\"line\": [20, 10, 0, 10]}}, {{\"line\": [0, 10, 0, 0]}}],
+          \"nets\": [{{\"name\": \"Q\"{}}}, {{\"name\": \"L\", \"class\": \"LOUD\"}}],
+          \"pads\": [{}, {}, {}, {}]}}",
+        classes,
+        pairs,
+        q,
+        pad("Q1", "Q", 2.0, 2.0),
+        pad("Q2", "Q", 18.0, 2.0),
+        pad("L1", "L", 2.0, 6.0),
+        pad("L2", "L", 18.0, 6.0)
+    );
+    let sc = Scene::parse(&text).expect("the scene reads");
+    let planes = scene_planes(&astar::json::parse(&text).unwrap(), &sc);
+    let beside = [(2.0, 6.0), (4.0, 6.0), (4.0, 2.5), (16.0, 2.5), (16.0, 6.0), (18.0, 6.0)];
+    let nets = [net("Q", &[track("F.Cu", A)], &[]), net("L", &[track("F.Cu", &beside)], &[])];
+    let plan = Plan::from_json(&astar::json::parse(&format!("{{\"version\": 1, \"nets\": [{}]}}", nets.join(", "))).unwrap()).expect("the plan reads");
+    check(&sc, &plan, &planes)
+}
+
+const THREE: &str = r#"{"name": "QUIET"}, {"name": "SURGE", "clearance": 0.25}, {"name": "LOUD"}"#;
+/// (the class of a net in QUIET and in SURGE, as a scene made from a board states it)
+const MADE: &str = r#"{"name": "QUIET"}, {"name": "SURGE", "clearance": 0.25}, {"name": "LOUD"}, {"name": "SURGE,QUIET", "clearance": 0.25, "of": ["SURGE", "QUIET"]}"#;
+
+/// A clearance between two classes holds between a net in the one and a net in the other, and a net
+/// in several classes is in each of them: its class in the scene is made of them (`of`), and a pair
+/// that names one of those holds for it, as KiCad's `A.NetClass == 'X'` is true of such a net.
+#[test]
+fn a_class_pair_holds_for_a_net_in_several_classes() {
+    let pair = r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.5}"#;
+    let asks = |r: &Report, mm: &str| {
+        assert_eq!(kinds(r), ["clearance"], "{}", said(r));
+        assert!(r.findings[0].detail.contains(mm), "{}", said(r));
+    };
+    // no pair: 0.3 mm of air is more than either net asks
+    let r = classed(MADE, "", r#", "class": "SURGE,QUIET""#);
+    assert!(r.clean(), "{}", said(&r));
+    // the pair, and the net in QUIET alone
+    asks(&classed(THREE, pair, r#", "class": "QUIET""#), "the rule between the classes QUIET and LOUD asks 0.5000");
+    // the net in QUIET and in SURGE
+    asks(&classed(MADE, pair, r#", "class": "SURGE,QUIET""#), "the rule between the classes QUIET and LOUD asks 0.5000");
+    // and with its class's clearance as its own, as a scene made from a board gives it one
+    asks(&classed(MADE, pair, r#", "class": "SURGE,QUIET", "clearance": 0.25"#), "the rule between the classes QUIET and LOUD asks 0.5000");
+    // the pair the other way round, and a pair that names no class of the net
+    asks(&classed(MADE, r#"{"a": "LOUD", "b": "SURGE", "clearance": 0.5}"#, r#", "class": "SURGE,QUIET""#), "the rule between the classes LOUD and SURGE asks 0.5000");
+    let r = classed(MADE, r#"{"a": "LOUD", "b": "SURGE", "clearance": 0.5}"#, r#", "class": "QUIET""#);
+    assert!(r.clean(), "{}", said(&r));
+}
+
+/// Of several pairs that name a class of each net the last in the list holds, and it holds larger or
+/// smaller than a class's clearance or a net's own: KiCad's order, where of the custom rules that
+/// match the last in the file replaces what the classes ask.
+#[test]
+fn the_last_of_several_class_pairs_holds() {
+    let (wide, fine) = (r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.5}"#, r#"{"a": "LOUD", "b": "SURGE", "clearance": 0.25}"#);
+    let q = r#", "class": "SURGE,QUIET""#;
+    let r = classed(MADE, &format!("{}, {}", wide, fine), q);
+    assert!(r.clean(), "{}", said(&r));
+    let r = classed(MADE, &format!("{}, {}", fine, wide), q);
+    assert_eq!(kinds(&r), ["clearance"], "{}", said(&r));
+    assert!(r.findings[0].detail.contains("asks 0.5000"), "{}", said(&r));
+    // a net that asks 0.4 of every other net, and a pair that asks 0.25 of these two
+    let own = r#", "class": "SURGE,QUIET", "clearance": 0.4"#;
+    let r = classed(MADE, "", own);
+    assert_eq!(kinds(&r), ["clearance"], "{}", said(&r));
+    assert!(r.findings[0].detail.contains("; the rule asks 0.4000"), "{}", said(&r));
+    let r = classed(MADE, fine, own);
+    assert!(r.clean(), "{}", said(&r));
+}
+
 #[test]
 fn holes_the_edge_keep_outs_and_the_outside() {
     let a = net("A", &[track("F.Cu", A)], &[]);

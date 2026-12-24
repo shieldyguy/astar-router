@@ -105,10 +105,20 @@ A net is named by its `name`; `""` is no net. An optional key left out takes the
     "class_pairs": [{"a": "Power", "b": "Default", "clearance": 0.25}]
 
 - A class: `name` (once; `Default`, when given, is the first), and optionally `track`, `clearance`, `via`,
-  `drill` (the via sizes of the class), `pair_width`, `pair_gap`, `impedance`, `layers` (as in `rules`).
-  The class `Default` is there whether the scene lists it or not.
-- Between two nets the larger of their two clearances holds, unless `class_pairs` names their two classes:
-  then that pair's `clearance` holds.
+  `drill` (the via sizes of the class), `pair_width`, `pair_gap`, `impedance`, `layers` (as in `rules`),
+  `of`. The class `Default` is there whether the scene lists it or not.
+- `of`: the names of the classes a class is made of. A net in several classes (KiCad 9 on) has one class
+  in the scene, made of them: `{"name": "HV,Power", "clearance": 0.6, "of": ["HV", "Power"]}`. Such a net
+  is in its class and in each class of `of`.
+- Between two nets the larger of their two clearances holds, unless `class_pairs` names a class of each
+  (any class the net is in): then that pair's `clearance` holds, larger or smaller, over a net's own
+  `clearance` as over its class's; where several pairs name them, the last in the list. This is KiCad's
+  order: of the custom rules that match, the last in the file replaces the classes' clearances. `astar
+  check` holds a board to this, and `astar move` lifts and faults by it. `astar route` keeps one
+  clearance a net, the most any pair that names its class asks, and between two nets the larger of the
+  two: more room than the rule in places, and less in one: two nets whose classes are each made of
+  others keep the larger of their own two, whatever a pair that names a class of each asks. Beside a pad
+  it moved, a move can lay such copper and then fault the pad.
 - `impedance`: `{"ohms", "differential"?: false, "tolerance"?: percent, "coplanar_gap"?: mm}`. On a class,
   a net or a pair.
 
