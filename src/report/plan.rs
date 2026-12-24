@@ -372,6 +372,9 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
         let at = n.at.map_or(String::new(), |a| format!(" at ({:.2}, {:.2})", a.0, a.1));
         out.push(format!("astar: SHORT: {}{}: {}", r.sc.nets[n.net as usize].name, at, n.detail));
     }
+    for n in r.notes.iter().filter(|n| n.kind == "inside") {
+        out.push(format!("astar: IN AN AREA: {}", n.detail));
+    }
     if verbose {
         out.push(format!("  passes, s: {}", r.clock.lines().iter().map(|(name, s)| format!("{} {:.3}", name, s)).collect::<Vec<_>>().join(", ")));
         if !r.costs.terms.is_empty() {

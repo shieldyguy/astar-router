@@ -257,11 +257,24 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
   is not used.
 - A custom rule that closes the courtyards of parts to the tracks and vias of one class
   (`(constraint disallow track via)`, in the one form `docs/parity.md` gives) is kept: inside a named
-  part's courtyard there is no track of the class's nets on the rule's layer and no via of theirs, but
-  for the nets the rule lets in. The area is the courtyard as drawn, and copper stays wholly out of
-  it. It is where its part stands, after a move as before. `astar check` judges it as a keep-out. A
-  pad of the class that lies in such a courtyard is left open, and the run names the rule and the
-  part. Any other `disallow` is not read, and the run says so.
+  part's courtyard a run lays no track of the class's nets on the rule's layer and no via of theirs,
+  but for the nets the rule lets in, and a move does not stand a net's copper there again: the net
+  comes up and is laid outside. The area is the courtyard as drawn, and copper stays wholly out of
+  it. It is where its part stands, after a move as before. The rule is read once, into the scene, and
+  `astar check` judges the plan's copper against the scene's areas by its own geometry, as against a
+  keep-out. A pad of the class that lies in such a courtyard, of a net the rule does not let in, is
+  left open, and the run names the rule and the part.
+  Copper the board came with that lies in such an area and that the run does not move stays, and is
+  said: `astar: IN AN AREA: ...` with how many pieces, of which nets, in which areas and the first
+  place, and the run ends 5 with the board written (`astar route`, `astar move`, `astar scoot`,
+  `astar free`). A
+  route moves no copper the board came with; a move leaves what is locked, what a stated pair or tap
+  holds, and the nets it was not asked to lay. `astar check` judges the plan's copper only, so it says
+  nothing of that copper.
+  A net an area keeps out takes no via smaller than its own anywhere on the board. A net whose
+  clearance is above the board's keeps the difference from the area, as from any keep-out. On the
+  4x4's route input the route held 1,391 MB at its most with the courtyards of 197 parts closed to a
+  class, 1,042 MB with none. Any other `disallow` is not read, and the run says so.
 - A board's custom rules (`.kicad_dru`) are not read as KiCad reads them in these cases. "The run
   says so" is a note, or exit 5 where the rule may ask more than is kept.
   - A condition that names `A` or `B` twice (`A.NetClass == 'X' && A.NetClass == 'Y'`) is not read,

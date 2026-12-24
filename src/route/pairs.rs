@@ -532,7 +532,7 @@ pub(crate) mod tests {
 
     /// An area of a scene: a square on the front that forbids tracks and vias, for one class or for
     /// all, with the net it lets through (`net`) and the others (`lets`).
-    fn area(sc: &Scene, class: Option<&str>, net: &str, lets: &[&str]) -> crate::scene::Keepout {
+    pub(crate) fn area(sc: &Scene, class: Option<&str>, net: &str, lets: &[&str]) -> crate::scene::Keepout {
         let id = |n: &str| sc.nets.iter().position(|x| x.name == n).map_or(0, |i| i as u16);
         crate::scene::Keepout {
             layers: vec![0],
@@ -565,6 +565,11 @@ pub(crate) mod tests {
         assert!(t.layer_of.iter().all(|l| *l == NO_LAYER), "no net's copper is in a layer of areas");
         // held as far as the field holds a keep-out for a net: the net's reach, a grid step, the rounding
         assert!((t.reach[0] - (0.1 + 0.2 + 0.1 + REACH_ROUND)).abs() < 1e-9, "{}", t.reach[0]);
+        // (as far as the widest of the nets that read it asks, whichever of them comes last)
+        let mut wide = reach_of(&sc);
+        wide[2] = 0.9;
+        let w = PairTab::new(&sc, &[], &wide, 0.1).expect("a table");
+        assert!((w.reach[0] - (0.9 + 0.1 + REACH_ROUND)).abs() < 1e-9, "{}", w.reach[0]);
         // and it asks nothing between two nets
         assert_eq!((t.ask(2, 1), t.most(2), t.beyond(2, 1)), (0.0, 0.0, 0.0));
         // a net let through, by `lets` or as the area's `net`, is not kept out and reads nothing
@@ -628,6 +633,9 @@ pub(crate) mod tests {
         // a centre line of two nets that are let through is not
         let t = PairTab::new(&sc, &[(4, 1, 3)], &reach, 0.1).expect("a table");
         assert!(!t.shut(0, 4) && t.foes(4).is_empty());
+        // and a line is kept out where either of its two nets is, the second as the first
+        let t = PairTab::new(&sc, &[(4, 3, 2)], &reach, 0.1).expect("a table");
+        assert!(t.shut(0, 4) && t.foes(4) == &[(0, 0, NO_OWNER)]);
     }
 
     /// The layers are counted with the field's nodes against the most the router takes

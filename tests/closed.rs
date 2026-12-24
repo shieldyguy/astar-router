@@ -211,6 +211,27 @@ fn a_pad_of_the_class_in_an_area_is_left_open_and_the_area_is_named() {
     assert!(rep.findings.iter().all(|f| f.kind != "keepout"), "{}", said(&rep));
 }
 
+/// What shuts a pad in is named by what is in its net's way. D (of no class) has a pad inside an area
+/// that keeps LOUD out, with keep-outs for every net round it and under it: it is left open, and what
+/// walls it in is said (a keep-out), not the area by its name, which is nothing to D.
+#[test]
+fn an_area_is_not_named_as_what_shuts_in_a_pad_of_a_net_it_lets_be() {
+    let pads = [("D1", "D", 2.0, 5.0, 1.0, 0.6), ("D2", "D", 10.0, 5.0, 1.0, 0.6), ("L1", "L", 2.0, 8.5, 1.0, 0.6), ("L2", "L", 6.0, 8.5, 1.0, 0.6)];
+    let nets = [("D", "Default"), ("L", "LOUD")];
+    let walls = [
+        area("under (U1)", "F.Cu", (8.0, 12.0), (2.0, 8.0), r#", "class": "LOUD""#),
+        area("wall", "F.Cu", (8.6, 8.9), (3.9, 6.1), ""),
+        area("wall", "F.Cu", (11.1, 11.4), (3.9, 6.1), ""),
+        area("wall", "F.Cu", (8.6, 11.4), (3.9, 4.2), ""),
+        area("wall", "F.Cu", (8.6, 11.4), (5.8, 6.1), ""),
+        area("floor", "B.Cu", (8.0, 12.0), (2.0, 8.0), ""),
+    ];
+    let (plan, open) = plan_of(&board(&nets, &pads, &[], &walls));
+    assert_eq!(open, ["D"]);
+    let why = open_note(&plan);
+    assert!(why.contains("D2.1 is shut in by a keep-out") && !why.contains("under (U1)"), "{}", why);
+}
+
 /// Three areas in a row across the way of four nets of the class. The first two reach from edge to
 /// edge of the board: the first lets M and P through, the second N and P. The third, which a track can
 /// pass round, lets nobody through. P runs on the front through the two that let it and round the
@@ -350,6 +371,41 @@ fn beside(dir: &std::path::Path, stem: &str, ruled: bool) {
     }
 }
 
+/// Text put into a board file before its end.
+fn add(board: &str, more: &str) {
+    let text = std::fs::read_to_string(board).unwrap();
+    let at = text.trim_end().rfind(')').unwrap();
+    std::fs::write(board, format!("{}{}{}", &text[..at], more, &text[at..])).unwrap();
+}
+
+/// A straight track 0.2 mm wide, as a board file writes it.
+fn seg(a: (f64, f64), b: (f64, f64), layer: &str, net: &str, n: usize, locked: bool) -> String {
+    format!(
+        "\t(segment\n\t\t(start {} {})\n\t\t(end {} {})\n\t\t(width 0.2)\n{}\t\t(layer \"{}\")\n\t\t(net \"{}\")\n\t\t(uuid \"00000000-0000-4000-8000-{:012}\")\n\t)\n",
+        a.0,
+        a.1,
+        b.0,
+        b.1,
+        if locked { "\t\t(locked yes)\n" } else { "" },
+        layer,
+        net,
+        n
+    )
+}
+
+/// An arc 0.2 mm wide on the front through three points, as a board file writes it.
+fn bend(a: (f64, f64), mid: (f64, f64), b: (f64, f64), net: &str, n: usize) -> String {
+    format!(
+        "\t(arc\n\t\t(start {} {})\n\t\t(mid {} {})\n\t\t(end {} {})\n\t\t(width 0.2)\n\t\t(layer \"F.Cu\")\n\t\t(net \"{}\")\n\t\t(uuid \"00000000-0000-4000-8000-{:012}\")\n\t)\n",
+        a.0, a.1, mid.0, mid.1, b.0, b.1, net, n
+    )
+}
+
+/// A via through the board, 0.6 mm on a 0.3 mm hole, as a board file writes it.
+fn through(at: (f64, f64), net: &str, n: usize) -> String {
+    format!("\t(via\n\t\t(at {} {})\n\t\t(size 0.6)\n\t\t(drill 0.3)\n\t\t(layers \"F.Cu\" \"B.Cu\")\n\t\t(net \"{}\")\n\t\t(uuid \"00000000-0000-4000-8000-{:012}\")\n\t)\n", at.0, at.1, net, n)
+}
+
 /// The least air between a net's copper on the front (tracks, and vias on any layer) and a box.
 fn stands(sc: &Scene, net: &str, x: (f64, f64), y: (f64, f64)) -> f64 {
     let k = sc.nets.iter().position(|n| n.name == net).unwrap() as u16;
@@ -421,6 +477,62 @@ fn a_rule_that_closes_a_courtyard_to_a_class_is_read_kept_and_judged() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// What a rule names that the board does not have, and a part with a courtyard on each side. A net let
+/// in that is no net of the board is left out of the area's list and said in a note; a name is matched
+/// without regard to case. A rule on a class the project does not have, or on a layer the board does
+/// not have, or with a name KiCad reads as a pattern, is not read, and is said as any rule that is not
+/// read and may ask more than is kept. A part that draws a courtyard on the back as well gives one
+/// area, the courtyard on its own side.
+#[test]
+fn what_a_rule_names_that_the_board_has_not_is_left_out_or_said() {
+    let (dir, bare) = crossed("names", 6.0, false);
+    beside(&dir, "bare", false);
+    let rule = |cond: &str| std::fs::write(dir.join("bare.kicad_dru"), format!("(version 1)\n(rule \"under\"\n\t(condition \"{}\")\n\t(constraint disallow track via))\n", cond)).unwrap();
+    // a net let in that the board does not have: left out, and said in a note. A name is a net's
+    // whatever its case, as KiCad compares names, and a net named twice is let in once
+    rule("A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U1') && A.NetName != 'M' && A.NetName != 'nosuch' && A.NetName != 'm'");
+    let rd = astar::io::read(&bare).unwrap();
+    assert!(rd.doubts.is_empty(), "{:?}", rd.doubts);
+    assert!(rd.notes.iter().any(|n| n == "the custom rule \"under\" lets in a net that the board does not have: nosuch"), "{:?}", rd.notes);
+    let sc = rd.to_scene().unwrap();
+    let m = sc.nets.iter().position(|n| n.name == "m").unwrap() as u16;
+    assert_eq!(sc.keepouts.len(), 1);
+    assert_eq!(sc.keepouts[0].lets, vec![m]);
+    rule("A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U1') && A.NetName != 'm'");
+    let rd = astar::io::read(&bare).unwrap();
+    assert!(!rd.notes.iter().any(|n| n.contains("lets in")), "{:?}", rd.notes);
+    // a class the project does not have, a layer the board does not have, and what KiCad reads as a
+    // pattern (a net let in, a layer): not read, and said
+    for cond in [
+        "A.NetClass == 'NOSUCH' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U1')",
+        "A.NetClass == 'LOUD' && A.existsOnLayer('In1.Cu') && A.intersectsFrontCourtyard('U1')",
+        "A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U1') && A.NetName != 'm*'",
+        "A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U1') && A.NetName != '?'",
+        "A.NetClass == 'LOUD' && A.existsOnLayer('*.Cu') && A.intersectsFrontCourtyard('U1')",
+    ] {
+        rule(cond);
+        let rd = astar::io::read(&bare).unwrap();
+        assert!(rd.doubts.iter().any(|d| d.contains("under") && d.contains("disallow")), "{}: {:?}", cond, rd.doubts);
+        assert!(rd.to_scene().unwrap().keepouts.is_empty(), "{}", cond);
+    }
+    // U1 with a second courtyard, on the back, 5 mm each way: the area is the one on its own side
+    let text = std::fs::read_to_string(&bare).unwrap();
+    let at = text.find("\t\t(fp_rect\n").unwrap();
+    let end = at + text[at..].find("\n\t\t)\n").unwrap() + 5;
+    let back = text[at..end].replace("F.CrtYd", "B.CrtYd").replace("(start -1.5 -2)", "(start -5 -5)").replace("(end 1.5 2)", "(end 5 5)").replace("000000000013", "000000000019");
+    assert!(back.contains("B.CrtYd") && back.contains("(start -5 -5)") && back.contains("(end 5 5)") && back.contains("000000000019"), "{}", back);
+    let text = format!("{}{}{}", &text[..end], back, &text[end..]).replace("\t\t(31 \"F.CrtYd\" user \"F.Courtyard\")\n", "\t\t(29 \"B.CrtYd\" user \"B.Courtyard\")\n\t\t(31 \"F.CrtYd\" user \"F.Courtyard\")\n");
+    std::fs::write(&bare, text).unwrap();
+    std::fs::write(dir.join("bare.kicad_dru"), RULE).unwrap();
+    let rd = astar::io::read(&bare).unwrap();
+    assert!(rd.yards.iter().any(|y| y.0 == "U1" && y.1) && rd.yards.iter().any(|y| y.0 == "U1" && !y.1), "U1 draws a courtyard on each side: {:?}", rd.yards.iter().map(|y| (&y.0, y.1, y.2.len())).collect::<Vec<_>>());
+    let sc = rd.to_scene().unwrap();
+    assert_eq!(sc.keepouts.len(), 1);
+    let (lo, hi) = sc.keepouts[0].poly.iter().fold(((f64::MAX, f64::MAX), (f64::MIN, f64::MIN)), |(lo, hi), p| ((lo.0.min(p.0), lo.1.min(p.1)), (hi.0.max(p.0), hi.1.max(p.1))));
+    assert!((lo.0 - 8.5).abs() < 0.03 && (hi.0 - 11.5).abs() < 0.03 && (lo.1 - 4.0).abs() < 0.03 && (hi.1 - 8.0).abs() < 0.03, "{:?} {:?}", lo, hi);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// An area follows its part. The three nets are drawn straight across the board and U1 stands below
 /// them; it is moved 3.5 mm up, and its courtyard comes to lie across all three. x (LOUD) comes up and
 /// is laid again outside the courtyard where it is now; d (of no class) and m (LOUD, let in) stay as
@@ -449,4 +561,230 @@ fn an_area_follows_its_part_and_a_move_keeps_it() {
         assert!(stands(&sc, "d", x, y) < -TOL && stands(&sc, "m", x, y) < -TOL);
         std::fs::remove_dir_all(&dir).ok();
     }
+}
+
+/// The board of `crossed` with two parts on the back: U2 at (5, 9.5), its courtyard 1 mm each way on
+/// the back, and U3 at (15, 9.5), which draws a courtyard on the front only.
+fn with_back_parts(bare: &str) {
+    let back = |text: String, yard_too: bool| {
+        let t = text.replace("\"F.Cu\"", "\"B.Cu\"").replace("F.SilkS", "B.SilkS");
+        if yard_too { t.replace("F.CrtYd", "B.CrtYd") } else { t }
+    };
+    add(bare, &(back(part("U2", (5.0, 9.5), (0.0, 0.0), "u2", Some((1.0, 1.0)), 300), true) + &back(part("U3", (15.0, 9.5), (0.0, 0.0), "u3", Some((1.0, 1.0)), 310), false)));
+    let text = std::fs::read_to_string(bare).unwrap().replace("\t\t(31 \"F.CrtYd\" user \"F.Courtyard\")\n", "\t\t(29 \"B.CrtYd\" user \"B.Courtyard\")\n\t\t(31 \"F.CrtYd\" user \"F.Courtyard\")\n");
+    std::fs::write(bare, text).unwrap();
+}
+
+/// A part on the back: its area is the courtyard it draws on the back, on the layer the rule names; a
+/// part on the back that draws a courtyard on the front only has none on its own side, and is said.
+/// A layer the rule names by the board's own name for it is that layer: the scene carries the layer's
+/// canonical name, and the board is read.
+#[test]
+fn a_part_on_the_back_gives_the_courtyard_of_its_side_and_a_layer_goes_by_the_boards_name_for_it() {
+    let (dir, bare) = crossed("back", 6.0, false);
+    with_back_parts(&bare);
+    beside(&dir, "bare", false);
+    let rule = |layer: &str| std::fs::write(dir.join("bare.kicad_dru"), format!("(version 1)\n(rule \"below\"\n\t(condition \"A.NetClass == 'LOUD' && A.existsOnLayer('{}') && (A.intersectsFrontCourtyard('U2') || A.intersectsFrontCourtyard('U3'))\")\n\t(constraint disallow track via))\n", layer)).unwrap();
+    let held = |what: &str| {
+        let rd = astar::io::read(&bare).unwrap();
+        assert!(rd.doubts.is_empty(), "{}: {:?}", what, rd.doubts);
+        assert!(rd.notes.iter().any(|n| n.contains("the custom rule \"below\" names a part that is not on the board or draws no courtyard on its own side: U3")), "{}: {:?}", what, rd.notes);
+        let sc = rd.to_scene().unwrap_or_else(|e| panic!("{}: {}", what, e));
+        assert_eq!(sc.keepouts.len(), 1, "{}", what);
+        let k = &sc.keepouts[0];
+        assert_eq!((k.name.as_str(), k.layers.as_slice()), ("below (U2)", &[1usize][..]), "{}", what);
+        let (lo, hi) = k.poly.iter().fold(((f64::MAX, f64::MAX), (f64::MIN, f64::MIN)), |(lo, hi), p| ((lo.0.min(p.0), lo.1.min(p.1)), (hi.0.max(p.0), hi.1.max(p.1))));
+        assert!((lo.0 - 4.0).abs() < 0.03 && (hi.0 - 6.0).abs() < 0.03 && (lo.1 - 8.5).abs() < 0.03 && (hi.1 - 10.5).abs() < 0.03, "{}: {:?} {:?}", what, lo, hi);
+    };
+    rule("B.Cu");
+    held("the layer by its canonical name");
+    // the back layer given a name of the board's own, and the rule naming it so
+    let text = std::fs::read_to_string(&bare).unwrap();
+    assert!(text.contains("\t\t(2 \"B.Cu\" signal)\n"));
+    std::fs::write(&bare, text.replace("\t\t(2 \"B.Cu\" signal)\n", "\t\t(2 \"B.Cu\" signal \"Bottom\")\n")).unwrap();
+    rule("Bottom");
+    held("the layer by the board's name for it");
+    let (code, said) = astar(&["scene", &bare, "-o", dir.join("scene.json").to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Copper the board came with that lies in an area that keeps its net out stays where it is, and is
+/// said: by a route, by a scoot that lays nothing, and by a move that may not lift it. The run ends as
+/// one with a doubt does (5) and the board is written. Copper on the other side of the board from the
+/// area is not in it.
+#[test]
+fn copper_the_board_came_with_that_lies_in_an_area_is_said_and_stays() {
+    let (x, y) = ((8.5, 11.5), (4.0, 8.0));
+    let head = "astar: IN AN AREA: 1 piece of copper the board came with lies in an area that keeps its net out: of x, in \"under (U1)\"; the first, of x, at (";
+    let tail = "), on F.Cu. astar moves nothing the board came with; KiCad's DRC will count it";
+    let found = |said: &str| {
+        let lines: Vec<&str> = said.lines().filter(|l| l.contains("IN AN AREA")).collect();
+        assert!(lines.len() == 1 && lines[0].starts_with(head) && lines[0].ends_with(tail), "{}", said);
+        let at: Vec<f64> = lines[0][head.len()..lines[0].len() - tail.len()].split(", ").map(|v| v.parse().unwrap()).collect();
+        assert!(at.len() == 2 && at[0] > x.0 - 0.01 && at[0] < x.1 + 0.01 && (at[1] - 5.4).abs() < 1e-9, "the place is on x's track where it lies in the courtyard: {}", lines[0]);
+    };
+    // a route of the board with all three nets drawn through the courtyard: nothing is laid
+    let (dir, drawn) = crossed("stood", 6.0, true);
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    beside(&dir, "drawn", false);
+    let (code, said) = astar(&["route", &drawn, "-o", &file("plain.kicad_pcb")]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(!said.contains("IN AN AREA"), "{}", said);
+    beside(&dir, "drawn", true);
+    let (code, said) = astar(&["route", &drawn, "-o", &file("ruled.kicad_pcb")]);
+    assert_eq!(code, Some(5), "{}", said);
+    found(&said);
+    beside(&dir, "ruled", true);
+    let sc = scene(&file("ruled.kicad_pcb"));
+    assert!(stands(&sc, "x", x, y) < -TOL && stands(&sc, "d", x, y) < -TOL && stands(&sc, "m", x, y) < -TOL, "all three stay as drawn");
+    // with no net let in, and a via of m's in the courtyard beside its track: three pieces of two nets
+    std::fs::write(dir.join("drawn.kicad_dru"), RULE.replace(" && A.NetName != 'm'", "")).unwrap();
+    add(&drawn, &through((10.0, 7.0), "m", 3100));
+    let (code, said) = astar(&["route", &drawn, "-o", &file("both.kicad_pcb")]);
+    assert_eq!(code, Some(5), "{}", said);
+    assert!(said.contains("astar: IN AN AREA: 3 pieces of copper the board came with lie in an area that keeps their nets out: of m, x, in \"under (U1)\"; the first, of x, at ("), "{}", said);
+    // m's via alone, its track let in again: a via is a piece, said as one
+    std::fs::write(dir.join("drawn.kicad_dru"), RULE.replace(" && A.NetName != 'm'", " && A.NetName != 'x'")).unwrap();
+    let text = std::fs::read_to_string(&drawn).unwrap();
+    let track = seg((2.0, 6.2), (18.0, 6.2), "F.Cu", "m", 2002, false);
+    assert_eq!(text.matches(track.as_str()).count(), 1, "m's track as `crossed` draws it");
+    std::fs::write(&drawn, text.replace(track.as_str(), &[seg((2.0, 6.2), (2.0, 9.0), "F.Cu", "m", 2002, false), seg((2.0, 9.0), (18.0, 9.0), "F.Cu", "m", 3101, false), seg((18.0, 9.0), (18.0, 6.2), "F.Cu", "m", 3102, false)].concat())).unwrap();
+    let (code, said) = astar(&["route", &drawn, "-o", &file("via.kicad_pcb")]);
+    assert_eq!(code, Some(5), "{}", said);
+    assert!(said.contains("astar: IN AN AREA: 1 piece of copper the board came with lies in an area that keeps its net out: of m, in \"under (U1)\"; the first, of m, at (10.00, 7.00), a via. astar moves nothing the board came with; KiCad's DRC will count it"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+    // x drawn on the back where it passes under the courtyard, the rule being of the front: not said
+    let (dir, bare) = crossed("stood-back", 6.0, false);
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    add(&bare, &[seg((2.0, 5.4), (3.0, 5.4), "F.Cu", "x", 3000, false), through((3.0, 5.4), "x", 3001), seg((3.0, 5.4), (17.0, 5.4), "B.Cu", "x", 3002, false), through((17.0, 5.4), "x", 3003), seg((17.0, 5.4), (18.0, 5.4), "F.Cu", "x", 3004, false)].concat());
+    beside(&dir, "bare", true);
+    let (code, said) = astar(&["route", &bare, "-o", &file("ruled.kicad_pcb")]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(!said.contains("IN AN AREA"), "{}", said);
+    beside(&dir, "ruled", true);
+    let sc = scene(&file("ruled.kicad_pcb"));
+    let k = sc.nets.iter().position(|n| n.name == "x").unwrap() as u16;
+    assert!(sc.copper.tracks.iter().any(|t| t.net == k && t.layer == 1) && sc.copper.vias.iter().filter(|v| v.net == k).count() == 2, "x is as it was drawn");
+    std::fs::remove_dir_all(&dir).ok();
+    // a scoot of U1 to where the three tracks run: no track is cut, the board is written, and x's is said
+    let (dir, drawn) = crossed("stood-scoot", 9.5, true);
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    beside(&dir, "drawn", true);
+    let (code, said) = astar(&["scoot", &drawn, "-o", &file("scooted.kicad_pcb"), "--part", "U1", "--by", "0,-3.5"]);
+    assert_eq!(code, Some(5), "{}", said);
+    found(&said);
+    beside(&dir, "scooted", true);
+    assert!(stands(&scene(&file("scooted.kicad_pcb")), "x", x, y) < -TOL);
+    std::fs::remove_dir_all(&dir).ok();
+    // a move of U1 to there with x's track locked: x stays, and is said; d and m stay as they may
+    let (dir, drawn) = crossed("stood-move", 9.5, true);
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    let text = std::fs::read_to_string(&drawn).unwrap();
+    let free = "\t\t(width 0.2)\n\t\t(layer \"F.Cu\")\n\t\t(net \"x\")\n";
+    assert_eq!(text.matches(free).count(), 1);
+    std::fs::write(&drawn, text.replace(free, "\t\t(width 0.2)\n\t\t(locked yes)\n\t\t(layer \"F.Cu\")\n\t\t(net \"x\")\n")).unwrap();
+    beside(&dir, "drawn", true);
+    let (code, said) = astar(&["move", &drawn, "-o", &file("moved.kicad_pcb"), "--part", "U1", "--by", "0,-3.5"]);
+    assert_eq!(code, Some(5), "{}", said);
+    found(&said);
+    beside(&dir, "moved", true);
+    let sc = scene(&file("moved.kicad_pcb"));
+    assert!(stands(&sc, "x", x, y) < -TOL && stands(&sc, "d", x, y) < -TOL && stands(&sc, "m", x, y) < -TOL);
+    // `astar free --move` of U1 the same way: the same line and the same end
+    let (code, said) = astar(&["free", &drawn, "-o", &file("freed.kicad_pcb"), "--move", "U1", "--by", "0,-3.5"]);
+    assert_eq!(code, Some(5), "{}", said);
+    found(&said);
+    beside(&dir, "freed", true);
+    assert!(stands(&scene(&file("freed.kicad_pcb")), "x", x, y) < -TOL);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A via and an arc that a part comes to stand over. x is drawn round where the courtyard will be,
+/// below it, with one piece of its copper there: a via of its own, or an arc that bends up into it. U1
+/// is moved and its courtyard comes to lie over that piece: x comes up whole and is laid again outside
+/// the courtyard, as it does for a straight track.
+#[test]
+fn a_via_or_an_arc_a_part_comes_to_stand_over_comes_up_with_its_net() {
+    let (x, y) = ((8.5, 11.5), (4.0, 8.0));
+    for what in ["via", "arc"] {
+        let (dir, bare) = crossed(&format!("over-{}", what), 9.5, false);
+        let piece = match what {
+            "via" => [seg((2.0, 3.0), (18.0, 3.0), "F.Cu", "x", 3001, false), through((10.0, 6.0), "x", 3002)].concat(),
+            _ => [seg((2.0, 3.0), (9.0, 3.0), "F.Cu", "x", 3001, false), bend((9.0, 3.0), (10.0, 4.5), (11.0, 3.0), "x", 3002), seg((11.0, 3.0), (18.0, 3.0), "F.Cu", "x", 3004, false)].concat(),
+        };
+        add(&bare, &[seg((2.0, 5.4), (2.0, 3.0), "F.Cu", "x", 3000, false), piece, seg((18.0, 3.0), (18.0, 5.4), "F.Cu", "x", 3005, false)].concat());
+        beside(&dir, "bare", true);
+        let sc = scene(&bare);
+        assert!(stands(&sc, "x", x, y) < -TOL && stands(&sc, "x", x, (7.5, 11.5)) > 1.0, "{}: drawn into where the courtyard will be, clear of where it is", what);
+        let moved = dir.join("moved.kicad_pcb").to_str().unwrap().to_string();
+        let (code, said) = astar(&["move", &bare, "-o", &moved, "--part", "U1", "--by", "0,-3.5"]);
+        assert_eq!(code, Some(0), "{}: {}", what, said);
+        assert!(!said.contains("IN AN AREA"), "{}: {}", what, said);
+        beside(&dir, "moved", true);
+        let sc = scene(&moved);
+        assert!(stands(&sc, "x", x, y) > -TOL, "{}: x stands {:.4} from the courtyard where it is now", what, stands(&sc, "x", x, y));
+        let k = sc.nets.iter().position(|n| n.name == "x").unwrap() as u16;
+        assert!(sc.copper.tracks.iter().any(|t| t.net == k), "{}: x is laid again", what);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// A net in two classes is kept out by a rule on either: x is in PWR and LOUD, and the rule that closes
+/// U1's courtyard to LOUD holds of it in the route and in the check.
+#[test]
+fn a_net_in_two_classes_is_kept_out_by_a_rule_on_one_of_them() {
+    const TWO: &str = r#"{"net_settings": {"classes": [{"name": "Default", "clearance": 0.2, "track_width": 0.2, "priority": 2147483647}, {"name": "LOUD", "clearance": 0.2, "track_width": 0.2, "priority": 1}, {"name": "PWR", "clearance": 0.2, "track_width": 0.2, "priority": 0}], "netclass_assignments": {"x": ["PWR", "LOUD"], "m": ["LOUD"]}}}"#;
+    let (dir, bare) = crossed("two", 6.0, false);
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    let (x, y) = ((8.5, 11.5), (4.0, 8.0));
+    std::fs::write(dir.join("bare.kicad_pro"), TWO).unwrap();
+    let (code, said) = astar(&["route", &bare, "-o", &file("plain.kicad_pcb"), "--plan", &file("plain.json")]);
+    assert_eq!(code, Some(0), "{}", said);
+    std::fs::write(dir.join("plain.kicad_pro"), TWO).unwrap();
+    assert!(stands(&scene(&file("plain.kicad_pcb")), "x", x, y) < -TOL);
+    std::fs::write(dir.join("bare.kicad_dru"), RULE).unwrap();
+    let sc = scene(&bare);
+    let k = sc.nets.iter().position(|n| n.name == "x").unwrap();
+    assert!(sc.classes[sc.nets[k].netclass].name.contains("PWR") && sc.classes[sc.nets[k].netclass].name.contains("LOUD"), "x is in a class made of the two: {}", sc.classes[sc.nets[k].netclass].name);
+    let (code, said) = astar(&["route", &bare, "-o", &file("ruled.kicad_pcb"), "--plan", &file("ruled.json"), "--scene", &file("scene.json")]);
+    assert_eq!(code, Some(0), "{}", said);
+    std::fs::write(dir.join("ruled.kicad_pro"), TWO).unwrap();
+    std::fs::write(dir.join("ruled.kicad_dru"), RULE).unwrap();
+    let sc = scene(&file("ruled.kicad_pcb"));
+    assert!(stands(&sc, "x", x, y) > -TOL, "x stands {:.4} from the courtyard", stands(&sc, "x", x, y));
+    assert!(stands(&sc, "d", x, y) < -TOL && stands(&sc, "m", x, y) < -TOL);
+    let (code, said) = astar(&["check", &file("scene.json"), &file("ruled.json")]);
+    assert_eq!(code, Some(0), "{}", said);
+    let (code, said) = astar(&["check", &file("scene.json"), &file("plain.json")]);
+    assert_eq!(code, Some(1), "{}", said);
+    let found: Vec<&str> = said.lines().filter(|l| l.starts_with("keepout ")).collect();
+    assert!(!found.is_empty() && found.iter().all(|l| l.starts_with("keepout x ")), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+
+/// An area that lets a net in beside one of the same class that keeps it out. U1's courtyard is closed
+/// to LOUD but for m, U9's to all of LOUD: m runs through U1's and round U9's, x round both, and d (of
+/// no class) through both.
+#[test]
+fn a_net_let_into_one_area_is_kept_out_of_another_of_its_class() {
+    let (dir, bare) = crossed("beside", 6.0, false);
+    add(&bare, &part("U9", (15.0, 6.0), (0.0, 1.2), "u9", Some((0.8, 1.5)), 400));
+    beside(&dir, "bare", false);
+    let rule = |name: &str, cond: &str| format!("(rule \"{}\"\n\t(condition \"A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && {}\")\n\t(constraint disallow track via))\n", name, cond);
+    std::fs::write(dir.join("bare.kicad_dru"), format!("(version 1)\n{}{}", rule("under", "A.intersectsFrontCourtyard('U1') && A.NetName != 'm'"), rule("shut", "A.intersectsFrontCourtyard('U9')"))).unwrap();
+    let rd = astar::io::read(&bare).unwrap();
+    assert!(rd.doubts.is_empty(), "{:?}", rd.doubts);
+    assert_eq!(rd.to_scene().unwrap().keepouts.len(), 2);
+    let out = dir.join("ruled.kicad_pcb").to_str().unwrap().to_string();
+    let (code, said) = astar(&["route", &bare, "-o", &out]);
+    assert_eq!(code, Some(0), "{}", said);
+    let sc = scene(&out);
+    let (u1, u9) = (((8.5, 11.5), (4.0, 8.0)), ((14.2, 15.8), (4.5, 7.5)));
+    assert!(stands(&sc, "m", u1.0, u1.1) < -TOL, "m runs through the courtyard that lets it in");
+    assert!(stands(&sc, "m", u9.0, u9.1) > -TOL, "m stands {:.4} from the courtyard that keeps it out", stands(&sc, "m", u9.0, u9.1));
+    assert!(stands(&sc, "x", u1.0, u1.1) > -TOL && stands(&sc, "x", u9.0, u9.1) > -TOL);
+    assert!(stands(&sc, "d", u1.0, u1.1) < -TOL && stands(&sc, "d", u9.0, u9.1) < -TOL);
+    std::fs::remove_dir_all(&dir).ok();
 }

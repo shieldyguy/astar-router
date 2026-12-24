@@ -265,7 +265,7 @@ pub fn scoot_command(args: &[String]) -> i32 {
     cfg.closed = flag("--closed").map_or(Vec::new(), |v| v.split(',').filter(|n| !n.is_empty()).map(str::to_string).collect());
     let freed = super::free::free_board(&run, &cfg, &ask);
     match freed {
-        exit::WHOLE => eprintln!("astar: scoot: {} moved {}, {} mm, with the copper round it laid again", part, by.0, by.1),
+        exit::WHOLE | exit::UNSURE => eprintln!("astar: scoot: {} moved {}, {} mm, with the copper round it laid again", part, by.0, by.1),
         _ => eprintln!("astar: scoot: {} cannot be moved {}, {} mm (the astar: free lines above say why); {} is not written", part, by.0, by.1, out),
     }
     freed
@@ -369,8 +369,8 @@ fn scoot_strict(args: &[String]) -> i32 {
                 crate::route::ask(&mut s, &cfg);
                 crate::route::Router::new(s, cfg.clone()).map_err(Error::BadInput)
             });
-            match built {
-                Ok(r) => faults.extend(rigid_stand(&r, &sco.rigid)),
+            match &built {
+                Ok(r) => faults.extend(rigid_stand(r, &sco.rigid)),
                 Err(e) => return fail(&format!("scoot: the board as moved: {}", e)),
             }
             if faults.is_empty() {
@@ -378,7 +378,15 @@ fn scoot_strict(args: &[String]) -> i32 {
                     return fail(&format!("cannot write {}: {}", out, e));
                 }
                 eprintln!("{}", said(lead));
-                return exit::WHOLE;
+                // (copper that lies in an area that keeps its net out, where it moved to or as the
+                // board came: said, as a route says it)
+                return match built.as_ref().ok().and_then(|r| r.stands_shut()) {
+                    Some((_, _, text)) => {
+                        eprintln!("astar: IN AN AREA: {}", text);
+                        exit::UNSURE
+                    }
+                    None => exit::WHOLE,
+                };
             }
             why = faults;
             if sco.whole {

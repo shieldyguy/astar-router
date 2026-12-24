@@ -107,21 +107,31 @@ impl StaticIndex {
         o.area == 0 || self.pairs.as_deref().map_or(true, |t| t.shut(o.area as usize - 1, net))
     }
 
-    /// Does copper of a net lie in an area that keeps the net out: a straight piece a-b of half-width
-    /// `half` on the layers of `lmask` (a via: its middle twice, its radius, every layer)? In it by
-    /// more than `SLACK`, the measure of everything.
-    pub(crate) fn in_shut_area(&self, a: (f64, f64), b: (f64, f64), half: f64, lmask: u32, net: u16) -> bool {
-        let Some(t) = self.pairs.as_deref() else { return false };
+    /// The areas that keep a net out in which copper of the net lies: a straight piece a-b of
+    /// half-width `half` on the layers of `lmask` (a via: its middle twice, its radius, every layer).
+    /// In one by more than `SLACK`, the measure of everything. Each area once, by its place among the
+    /// areas (`PairTab::keepout_of`).
+    pub(crate) fn shut_areas(&self, a: (f64, f64), b: (f64, f64), half: f64, lmask: u32, net: u16) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        let Some(t) = self.pairs.as_deref() else { return out };
         let (bx0, by0) = self.bucket(a.0.min(b.0), a.1.min(b.1));
         let (bx1, by1) = self.bucket(a.0.max(b.0), a.1.max(b.1));
-        (by0..=by1).any(|by| {
-            (bx0..=bx1).any(|bx| {
-                self.buckets[by * self.nx + bx].iter().any(|&i| {
+        for by in by0..=by1 {
+            for bx in bx0..=bx1 {
+                for &i in &self.buckets[by * self.nx + bx] {
                     let o = &self.objs[i as usize];
-                    o.area != 0 && o.lmask & lmask != 0 && t.shut(o.area as usize - 1, net) && o.shape.dist_seg(a, b) < half - SLACK
-                })
-            })
-        })
+                    if o.area != 0 && o.lmask & lmask != 0 && t.shut(o.area as usize - 1, net) && !out.contains(&(o.area as usize - 1)) && o.shape.dist_seg(a, b) < half - SLACK {
+                        out.push(o.area as usize - 1);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Does copper of a net lie in an area that keeps the net out (`shut_areas`)?
+    pub(crate) fn in_shut_area(&self, a: (f64, f64), b: (f64, f64), half: f64, lmask: u32, net: u16) -> bool {
+        !self.shut_areas(a, b, half, lmask, net).is_empty()
     }
 
     /// Is a straight piece of track a-b of half-width `half` at least `clr` from every other net's fixed
@@ -244,6 +254,40 @@ mod tests {
         let mut plain = StaticIndex::new(0.0, 0.0, 20.0, 20.0, 0.8, None);
         plain.add(pad());
         assert!(clear(&plain, 0.3, 5.0, l));
+    }
+
+    /// An area that keeps out some nets only is in the way of the nets it keeps out, on its layers, and
+    /// of no other net: a piece of a net it keeps out is not clear where it would lie in it, a piece of
+    /// any other net is. Copper lies in it (`in_shut_area`) where it is a net's the area keeps out, on a
+    /// layer of the area, and in it by more than the slack.
+    #[test]
+    fn an_area_is_in_the_way_of_the_nets_it_keeps_out_and_of_no_other() {
+        use crate::route::pairs::tests::area;
+        // Q 1, L 2 (LOUD), D 3; the area: on the front, x and y from 8 to 12, closed to LOUD
+        let (q, l, d) = (1u16, 2u16, 3u16);
+        let mut sc = scene("", THREE, "", NETS);
+        let k = area(&sc, Some("LOUD"), "", &[]);
+        sc.keepouts.push(k);
+        let t = PairTab::new(&sc, &[], &reach_of(&sc), 0.1).expect("a table");
+        let mut ix = StaticIndex::new(0.0, 0.0, 20.0, 20.0, 0.8, Some(Arc::new(t)));
+        let sq = || Shape::Poly { pts: vec![(8.0, 8.0), (12.0, 8.0), (12.0, 12.0), (8.0, 12.0)], r: 0.0 };
+        // (a keep-out is held to its edge: the board's clearance is not asked of it)
+        ix.add(StaticObj { area: 1, ..StaticObj::fixed(Kind::Keepout, sq(), 1, 0, -0.2) });
+        assert!(ix.in_way(&ix.objs[0], l) && !ix.in_way(&ix.objs[0], d) && !ix.in_way(&ix.objs[0], q));
+        // a piece 0.2 mm wide across the area at y, on the layers of `lmask`
+        let clear = |ix: &StaticIndex, y: f64, net: u16, lmask: u32| ix.track_clear((6.0, y), (14.0, y), 0.1, 0.2, lmask, net);
+        assert!(!clear(&ix, 10.0, l, 1) && clear(&ix, 10.0, d, 1) && clear(&ix, 10.0, q, 1), "in the way of LOUD alone");
+        assert!(clear(&ix, 10.0, l, 2), "and on its own layer alone");
+        assert!(clear(&ix, 7.9, l, 1) && !clear(&ix, 7.95, l, 1), "to its edge");
+        let lies = |ix: &StaticIndex, y: f64, net: u16, lmask: u32| ix.in_shut_area((6.0, y), (14.0, y), 0.1, lmask, net);
+        assert!(lies(&ix, 10.0, l, 1), "LOUD's copper on the front lies in it");
+        assert!(!lies(&ix, 10.0, d, 1) && !lies(&ix, 10.0, q, 1), "no other net's does");
+        assert!(!lies(&ix, 10.0, l, 2), "nor LOUD's on the back");
+        assert!(!lies(&ix, 7.9, l, 1) && lies(&ix, 7.95, l, 1), "by more than the slack");
+        // the same square as a keep-out of all is in every net's way
+        let mut all = StaticIndex::new(0.0, 0.0, 20.0, 20.0, 0.8, None);
+        all.add(StaticObj::fixed(Kind::Keepout, sq(), 1, 0, -0.2));
+        assert!(all.in_way(&all.objs[0], d) && !clear(&all, 10.0, d, 1) && !lies(&all, 10.0, l, 1), "and no copper is said to lie in it");
     }
 
     #[test]

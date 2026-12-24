@@ -779,6 +779,14 @@ mod tests {
         assert_eq!((f.pair_by(in2, &[(0, 0, NONE)], 30), f.pair_by(in2, &[(0, 0, 1)], 30), f.pair_by(by1, &[(0, 0, 1)], 50)), (Some(0), None, Some(0)));
         // nothing routed is ever in it
         assert_eq!(f.pair_d(in1, &[(0, 0, NONE)], FAR), FAR);
+        // two areas 0.4 mm apart, the second recorded the nearer to a node between them (0.1 mm off; the
+        // first 0.3 mm): a net of the second's id reads past it to the first
+        let mut g = Field::new(0.0, 0.0, 6.0, 6.0, 0.1, 2, 0.5, (0.0, 0.0));
+        g.set_pairs(vec![NO_LAYER; 4], vec![0.5], vec![0.0; 4], vec![true]);
+        g.stamp_area(&sq(1.0, 2.0), 1, 0, 0, -0.2 + 0.001);
+        g.stamp_area(&sq(2.4, 3.4), 1, 0, 1, -0.2 + 0.001);
+        let mid = at(&g, 0, 2.3, 3.0);
+        assert!(near(read(&g, mid, NONE), 30) && near(read(&g, mid, 1), 50), "{} {}", read(&g, mid, NONE), read(&g, mid, 1));
     }
 
     #[test]

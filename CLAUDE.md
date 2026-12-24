@@ -23,7 +23,8 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
 - Exit 0 every net joined, 1 nets open (`astar: open: NET: why` lines say which), 2 the input could not
   be read, 3 a stub at a pad narrower than its net asks, under `--strict`, 4 astar's own check found fault with its plan, 5 every net
   joined but KiCad will find fault astar could not help: a custom rule it did not read that may ask more
-  than it kept (`astar: NOT HELD TO: ...`), a short the board came with (`astar: SHORT: ...`).
+  than it kept (`astar: NOT HELD TO: ...`), a short the board came with (`astar: SHORT: ...`), copper
+  the board came with in an area that keeps its net out (`astar: IN AN AREA: ...`).
 - A net is one width along its run, narrower only in a stub at a pad (README, how it works, 6). A net that
   cannot pass at its width is open, never narrowed: `astar: pinch: NET: ...` says where, on which layer,
   what width fits there and how much room is missing, and the plan's `pinches` carries the same. Move parts.
@@ -174,7 +175,9 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   round a moved pad (`in the way`), and any the board came with open. From there the rounds are the
   route's own: a net laid again may go through a standing net's copper where that is much the shorter
   way, and that net is then lifted whole and routed again. A net nothing presses is not touched: its
-  copper is written back to the byte, and a move by nothing writes the board back as it was read.
+  copper is written back to the byte, and a move by nothing writes the board back as it was read, but
+  for a net whose copper lies in an area that keeps the net out (a rule that closes courtyards to a
+  class, newer than the copper): that net comes up and is laid again outside.
   Of a net with a plane or a pour, the copper from one pad down to it (a track and a through via
   outside the pad, on that pad alone; a bypass capacitor's via stub is such) stands as that pad's own
   job and gives way the same, a pad at a time: lifted, the pad is routed down again alone.
@@ -479,9 +482,16 @@ Read its notes on stderr: it says what it ignored, but the exit code does not ch
   tracks and vias that closes the courtyards of named parts to one class on one layer, but for the nets
   it names (`A.NetClass == 'X' && A.existsOnLayer('L') && (A.intersectsFrontCourtyard('REF') || ...)
   && A.NetName != 'N'`; no other `disallow`). Each such courtyard is a keep-out of the scene with a
-  `class` and `lets` (`docs/scene.md`): the route keeps the class's tracks and vias out of it, a move
-  finds it where its part stands, `astar check` judges it as a keep-out, and a pad of the class that
-  lies in one is left open and said. Without a
+  `class` and `lets` (`docs/scene.md`). The rule is read once, into the scene: a run lays none of the
+  class's tracks and vias in the area, a move finds it where its part stands and lays again a net
+  whose copper it finds there, `astar check` judges the plan's copper against the scene's areas by its
+  own geometry, and a pad of the class that lies in one, of a net the rule does not let in, is left
+  open and said. Copper the board came with in one that the run does not move (a route moves none; a
+  move leaves what is locked, what a stated pair or tap holds, and nets outside `--nets`) stays and is
+  said, by `astar route`, `astar move`, `astar scoot` and `astar free`: `astar: IN AN AREA: N pieces
+  ..., of NETS, in AREAS; the first ... at (X, Y)`, exit 5, the board written. A net an area keeps out takes no via
+  smaller than its own anywhere, and one whose clearance is above the board's keeps the difference
+  from the area, as from any keep-out. Without a
   condition, clearance and the least track, via, hole and ring are (`docs/parity.md`). Of a layer's
   clearance and a rule between classes, and of two rules between classes, `astar check` and
   `astar move` hold the later in the file, as KiCad does; between two nets `astar route` keeps the

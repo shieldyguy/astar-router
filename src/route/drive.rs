@@ -139,7 +139,7 @@ impl Routed {
             crate::exit::OPEN
         } else if strict && self.router.notes.iter().any(|n| n.kind == "stub") {
             crate::exit::NARROWED
-        } else if self.router.notes.iter().any(|n| n.kind == "short") {
+        } else if self.router.notes.iter().any(|n| n.kind == "short" || n.kind == "inside") {
             crate::exit::UNSURE
         } else {
             crate::exit::WHOLE

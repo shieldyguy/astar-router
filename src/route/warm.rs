@@ -114,6 +114,89 @@ impl Router {
         }) || vias.iter().any(|v| self.statics.in_shut_area((v.x, v.y), (v.x, v.y), v.size / 2.0, all, net))
     }
 
+    /// Copper the board came with of a net that lies in an area that keeps the net out. The run lays
+    /// none there and stands none of a move's there (`stand_warm`); what nobody may move, and what was
+    /// not asked to be routed, stays where it is, and KiCad's DRC will count it. The first such piece's
+    /// net and place, and the whole in words: how many pieces (a straight track, an arc, a via: each
+    /// once), of which nets, in which areas.
+    pub(crate) fn stands_shut(&self) -> Option<(u16, (f64, f64), String)> {
+        let t = self.pair_tab.as_ref().filter(|t| t.of_areas.contains(&true))?;
+        let all: u32 = (1u32 << self.f.nl) - 1;
+        let (mut pieces, mut nets, mut areas): (usize, Vec<u16>, Vec<usize>) = (0, Vec::new(), Vec::new());
+        let mut first: Option<(u16, (f64, f64), usize)> = None;
+        let mut lies = |net: u16, at: (f64, f64), layer: usize, found: Vec<usize>| {
+            if found.is_empty() {
+                return;
+            }
+            pieces += 1;
+            if !nets.contains(&net) {
+                nets.push(net);
+            }
+            for a in found {
+                if !areas.contains(&a) {
+                    areas.push(a);
+                }
+            }
+            first.get_or_insert((net, at, layer));
+        };
+        for tr in &self.sc.copper.tracks {
+            for p in &tr.path {
+                let pts = match p {
+                    PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
+                    PathPiece::Arc(v) => arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.005),
+                };
+                let mut found: Vec<usize> = Vec::new();
+                let mut at = pts[0];
+                for w in pts.windows(2) {
+                    for a in self.statics.shut_areas(w[0], w[1], tr.width / 2.0, 1 << tr.layer, tr.net) {
+                        if found.is_empty() {
+                            // (a place to look at: where the piece's middle line comes into the area, or is
+                            // nearest to it)
+                            let area = Shape::Poly { pts: self.sc.keepouts[t.keepout_of(a)].poly.clone(), r: 0.0 };
+                            let on = |k: usize| (w[0].0 + (w[1].0 - w[0].0) * k as f64 / 32.0, w[0].1 + (w[1].1 - w[0].1) * k as f64 / 32.0);
+                            at = (0..=32).map(on).min_by(|p, q| area.dist(p.0, p.1).total_cmp(&area.dist(q.0, q.1))).unwrap();
+                        }
+                        if !found.contains(&a) {
+                            found.push(a);
+                        }
+                    }
+                }
+                lies(tr.net, at, tr.layer, found);
+            }
+        }
+        for v in &self.sc.copper.vias {
+            lies(v.net, (v.x, v.y), usize::MAX, self.statics.shut_areas((v.x, v.y), (v.x, v.y), v.size / 2.0, all, v.net));
+        }
+        let (net, at, layer) = first?;
+        let some = |names: Vec<String>, most: usize| if names.len() <= most { names.join(", ") } else { format!("{}, and {} more", names[..most].join(", "), names.len() - most) };
+        let mut net_names: Vec<String> = nets.iter().map(|&n| self.sc.nets[n as usize].name.clone()).collect();
+        net_names.sort();
+        let mut area_names: Vec<String> = areas.iter().map(|&a| format!("\"{}\"", self.sc.keepouts[t.keepout_of(a)].name)).collect();
+        area_names.sort();
+        area_names.dedup();
+        let on = if layer == usize::MAX { "a via".to_string() } else { format!("on {}", self.sc.layers[layer]) };
+        let text = format!(
+            "{} of copper the board came with {} in {} that {} out: of {}, in {}; the first, of {}, at ({:.2}, {:.2}), {}. astar moves nothing the board came with; KiCad's DRC will count {}",
+            if pieces == 1 { "1 piece".to_string() } else { format!("{} pieces", pieces) },
+            if pieces == 1 { "lies" } else { "lie" },
+            if areas.len() == 1 { "an area".to_string() } else { format!("{} areas", areas.len()) },
+            match (areas.len() == 1, pieces == 1) {
+                (true, true) => "keeps its net",
+                (true, false) => "keeps their nets",
+                (false, true) => "keep its net",
+                (false, false) => "keep their nets",
+            },
+            some(net_names, 8),
+            some(area_names, 6),
+            self.sc.nets[net as usize].name,
+            at.0,
+            at.1,
+            on,
+            if pieces == 1 { "it" } else { "them" }
+        );
+        Some((net, at, text))
+    }
+
     /// When the rounds are over: the warm copper of every job still stood goes back into the scene as
     /// the board's own, and the job holds no track or via of it (its objects stay in the field). The
     /// warm copper of a job that was lifted is gone: its job's copper is what the route laid. Of a job

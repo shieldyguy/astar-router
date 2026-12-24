@@ -1192,7 +1192,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         }
     };
     tick("the board as written read by the route");
-    lines.extend(routed.lines(cfg.verbose).iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:") || l.starts_with("astar: bypass:")).chain(said.iter()).chain(gains.iter()).cloned());
+    lines.extend(routed.lines(cfg.verbose).iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:") || l.starts_with("astar: bypass:") || l.starts_with("astar: IN AN AREA:")).chain(said.iter()).chain(gains.iter()).cloned());
     // (what moved against what stayed, held to the board as it came: no nearer than it stood is not refused)
     let near = nearer(sc_in, &sc3, parts, false);
     // (what came up, read off the two boards: the track and the vias of the board with the parts moved
@@ -1379,7 +1379,10 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         lines.push(format!("astar: move: {} at {:.2},{:.2} was open as the board came and is open still", pad_name(&sc3, p), sc3.pads[p].x, sc3.pads[p].y));
     }
     let what = if all_open.is_empty() { what } else { format!("{}; {} pad(s) that were open as the board came are open still", what, all_open.len()) };
-    Ok(Try { ok: true, code: exit::WHOLE, lines, text, plan, mm: whole(&sc3), lost: lost_pairs, refill, what, open: Vec::new(), want: Also::default() })
+    // (copper the move did not lift that lies in an area that keeps its net out, `Router::stands_shut`:
+    // the board is written and the move ends as a route with a doubt does)
+    let code = if lines.iter().any(|l| l.starts_with("astar: IN AN AREA:")) { exit::UNSURE } else { exit::WHOLE };
+    Ok(Try { ok: true, code, lines, text, plan, mm: whole(&sc3), lost: lost_pairs, refill, what, open: Vec::new(), want: Also::default() })
     };
     let good = |t: &Try| t.ok && t.lost == 0;
     // (a routing that asks more for a pair it laid again is no result of the lift: the move is routed
@@ -1440,7 +1443,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         eprintln!("astar: move: {}; {:.2} s", kept.what, t0.elapsed().as_secs_f64());
         return kept.code;
     }
-    let (plan, text, what) = (kept.plan, kept.text, kept.what);
+    let (plan, text, what, code) = (kept.plan, kept.text, kept.what, kept.code);
     if let Some(p) = run.plan {
         if let Err(e) = std::fs::write(p, &plan) {
             return fail(&format!("cannot write {}: {}", p, e));
@@ -1453,7 +1456,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         eprintln!("astar: REFILL: {} has pours, and astar fills none: their fill is as the board came. Refill before the board is judged or made", run.out);
     }
     eprintln!("astar: move: {}; {:.2} s", what, t0.elapsed().as_secs_f64());
-    exit::WHOLE
+    code
 }
 
 /// Why a move's board is not written, as the move's last line says it: the pads left open, counted;
@@ -1934,6 +1937,9 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
     tick("the pads' lines said");
     // the whole board routed once more as it now stands: a patch is routed with the other nets left out,
     // and what the board as a whole still wants (a piece left apart, a drop to a plane) is laid here
+    // (copper left where it lies in an area that keeps its net out, `Router::stands_shut`: said by the
+    // routing of the whole board, and the run ends as a route with a doubt does)
+    let mut inside = false;
     let (text, open, faults) = if best.is_some() {
         let done = reread(text, run.board).and_then(|(rd, sc)| {
             // (a run asked for some nets only still answers for the nets it lifted; one whose pads were
@@ -1953,9 +1959,10 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
         });
         match done {
             Ok((text, open2, found, lines, said)) => {
-                for l in lines.iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:")).chain(said.iter()) {
+                for l in lines.iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:") || l.starts_with("astar: IN AN AREA:")).chain(said.iter()) {
                     eprintln!("{}", l);
                 }
+                inside = lines.iter().any(|l| l.starts_with("astar: IN AN AREA:"));
                 (text, open2, faults + found)
             }
             Err(e) => return fail(&format!("free: the board as freed: {}", e)),
@@ -2025,10 +2032,12 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
     eprintln!("astar: free: {} pad(s) were open, {} are", was_open, open.len());
     if faults > 0 {
         exit::FAULT
-    } else if open.is_empty() {
-        exit::WHOLE
-    } else {
+    } else if !open.is_empty() {
         exit::OPEN
+    } else if inside {
+        exit::UNSURE
+    } else {
+        exit::WHOLE
     }
 }
 

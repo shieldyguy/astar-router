@@ -304,14 +304,35 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
     // the rules that keep a class out of parts' courtyards: the courtyard a part draws on its own side
     // is an area closed to the tracks and vias of the class's nets on the layer the rule names, but for
     // the nets the rule lets in. The area is made where the part is, each time the board is read. A
-    // rule whose class or layer the board does not have is not read
+    // rule whose class or layer the board does not have is not read; nor is one that lets in a name
+    // with `*` or `?` in it, which KiCad reads as a pattern (so a layer or a class given as a pattern
+    // is not read either: no layer or class has such a name)
     let mut closed: Vec<J> = Vec::new();
     for r in &pro.closed {
-        if b.cu(&r.layer).is_none() || !pro.classes.iter().any(|k| k.name == r.class) {
+        if b.cu(&r.layer).is_none() || !pro.classes.iter().any(|k| k.name == r.class) || r.lets.iter().any(|x| x.contains(['*', '?'])) {
             unread.push(super::project::Unread { name: r.name.clone(), asks: vec![("disallow".to_string(), None)] });
             continue;
         }
-        let lets: Vec<J> = r.lets.iter().filter(|x| all.contains(x)).map(|x| s(x)).collect();
+        // (KiCad compares a name without regard to case. A name that is no net's lets nothing in, in
+        // KiCad as here, and is said: it is most likely a net that was renamed)
+        let mut let_in: Vec<&String> = Vec::new();
+        let mut no_net: Vec<&str> = Vec::new();
+        for x in &r.lets {
+            let low = x.to_lowercase();
+            let named: Vec<&String> = all.iter().filter(|n| n.to_lowercase() == low).collect();
+            if named.is_empty() {
+                no_net.push(x.as_str());
+            }
+            for n in named {
+                if !let_in.contains(&n) {
+                    let_in.push(n);
+                }
+            }
+        }
+        let lets: Vec<J> = let_in.iter().map(|n| s(n)).collect();
+        if !no_net.is_empty() {
+            b.note(format!("the custom rule \"{}\" lets in {} that the board does not have: {}", r.name, if no_net.len() == 1 { "a net" } else { "nets" }, no_net.join(" ")));
+        }
         let mut none: Vec<&str> = Vec::new();
         for part in &r.parts {
             // (KiCad's front courtyard is the front in the part's own frame: the one on its side)
@@ -321,7 +342,7 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
                 none.push(part.as_str());
             }
             for g in yards {
-                let mut kv = vec![("name", s(&format!("{} ({})", r.name, part))), ("layers", J::Arr(vec![s(&r.layer)])), ("poly", J::Arr(g.iter().map(|p| J::Arr(vec![n(p.0), n(p.1)])).collect())), ("forbid", J::Arr(vec![s("tracks"), s("vias")])), ("class", s(&r.class))];
+                let mut kv = vec![("name", s(&format!("{} ({})", r.name, part))), ("layers", J::Arr(vec![s(b.layer(&r.layer))])), ("poly", J::Arr(g.iter().map(|p| J::Arr(vec![n(p.0), n(p.1)])).collect())), ("forbid", J::Arr(vec![s("tracks"), s("vias")])), ("class", s(&r.class))];
                 if !lets.is_empty() {
                     kv.push(("lets", J::Arr(lets.clone())));
                 }
