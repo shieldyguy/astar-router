@@ -340,6 +340,7 @@ mod tests {
             reach: None,
             front_neck: false,
             front_bar: false,
+            cut: &[],
         };
         let out = r.search.run(&r.f, &r.costs, &r.wear, &r.kinds[0].ok, &[], &q);
         r.search.clear_targets();

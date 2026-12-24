@@ -231,6 +231,10 @@ pub struct Router {
     pub(crate) shut: Vec<crate::field::Dist>,
     pub(crate) shut_cells: Vec<u32>,
     pub(crate) shut_on: bool,
+    /// while one connection is looked for (`solve`): one bit per via site, set where a via of its net
+    /// would leave another net's pour in two (`mark_cuts`), and the sites set; empty otherwise
+    pub(crate) cut: Vec<u64>,
+    pub(crate) cut_sites: Vec<u32>,
     /// the rounds and the mending are over: the nets have their ways, and what is drawn now is drawn for good
     pub(crate) settled: bool,
     /// the stackup as the estimate reads it (`stack_of`)
@@ -927,6 +931,8 @@ impl Router {
             shut: Vec::new(),
             shut_cells: Vec::new(),
             shut_on: false,
+            cut: Vec::new(),
+            cut_sites: Vec::new(),
             settled: false,
             stack: est,
             no_way: false,
@@ -935,7 +941,7 @@ impl Router {
             front_path: std::cell::RefCell::new(None),
             stubs: Vec::new(),
             pinches: Vec::new(),
-            stats: Stats { build_s: 0.0, route_s: 0.0, routings: 0, rips: 0, rounds: 0, fences: 0, corners: 0, rounded: 0, search_s: 0.0, lay_s: 0.0, lift_s: 0.0 },
+            stats: Stats { build_s: 0.0, route_s: 0.0, routings: 0, rips: 0, rounds: 0, fences: 0, corners: 0, rounded: 0, search_s: 0.0, lay_s: 0.0, lift_s: 0.0, cut_s: 0.0, cuts: 0 },
             t0,
         };
         if copper_pads > 0 {

@@ -139,23 +139,6 @@ impl Router {
                     self.wear[i] = self.wear[i].saturating_add(1);
                 }
             }
-            // once nothing clashes: a net that leans on its pour's fill is routed again where other nets
-            // have since cut that fill (looked at only now: the fill is costly to work out)
-            if bad.is_empty() && round < self.cfg.rounds && !self.out_of_time() {
-                // (a few times a net: two nets that keep cutting each other's fill would go on for ever,
-                // and what is still cut when the rounds end is mended after them)
-                bad = (0..n).filter(|&j| !self.jobs[j].locked && self.jobs[j].refills < 3 && self.pour_stale(j)).collect();
-                for &j in &bad {
-                    self.jobs[j].refills += 1;
-                }
-                // (the clashes are settled, and the price of one has done its work: where links weigh the
-                // way through another net against the way clear of it (`whole`), the price goes back to 1,
-                // and the round that lays these raises it once, as every round does. At the last round's
-                // price no way through is ever the cheaper, and a pad whose way down was taken goes far)
-                if !bad.is_empty() && self.whole {
-                    self.pressure = 1.0;
-                }
-            }
             bad.sort_by_key(|&j| (place[j], j));
             if self.cfg.verbose {
                 let open = (0..n).filter(|&j| !self.jobs[j].open.is_empty()).count();

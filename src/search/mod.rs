@@ -156,6 +156,10 @@ pub struct Query<'a> {
     /// the net is wider than the board's own track: the fronts bar it (`cost::Front`). A net at the
     /// board's width is what a pin is left with, and no front bars it
     pub front_bar: bool,
+    /// when not empty: one bit per via site (y * w + x), set where a via of this net would leave another
+    /// net's pour in two (`Router::mark_cuts`). The fill is that net's copper: such a via is settled as
+    /// one that stands too near another net's hole is
+    pub cut: &'a [u64],
 }
 
 pub enum Outcome {
@@ -834,6 +838,11 @@ impl Search {
                 // nor may its hole stand too near another net's via's (one of its own net is `via_gap2`'s):
                 // that is a clash like copper too near, settled the same way
                 if f.holes[vi] != 0 {
+                    crosses = true;
+                    pen = pen.saturating_add(q.rip_cell.saturating_mul(3));
+                }
+                // nor may it leave another net's pour in two (`Query::cut`): the same again
+                if !q.cut.is_empty() && q.cut[vi >> 6] & (1 << (vi & 63)) != 0 {
                     crosses = true;
                     pen = pen.saturating_add(q.rip_cell.saturating_mul(3));
                 }
