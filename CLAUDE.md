@@ -472,10 +472,16 @@ Read its notes on stderr: it says what it ignored, but the exit code does not ch
   alone). That is all that is known of a net named: its copper is on the rim, inside
   what the tracks reach or on its far side as well as between the pair and its pads. A pair that is laid stays a pair: a pad of its nets that then finds no way is
   left open and said, and the run is not given up to join it. No length matching, no impedance.
-- **Of custom rules (`.kicad_dru`) with a condition, three kinds are read:** a clearance between net
+- **Of custom rules (`.kicad_dru`) with a condition, four kinds are read:** a clearance between net
   classes (`A.NetClass == 'X'`, `B.NetClass == 'Y'`, or both; each name a class as written, neither
   `A` nor `B` named twice, the rule naming no layer), a clearance that every way of matching gives to
-  a pour, and the most any rule asks from the edge, from a hole, or between holes. Without a
+  a pour, the most any rule asks from the edge, from a hole, or between holes, and a `disallow` of
+  tracks and vias that closes the courtyards of named parts to one class on one layer, but for the nets
+  it names (`A.NetClass == 'X' && A.existsOnLayer('L') && (A.intersectsFrontCourtyard('REF') || ...)
+  && A.NetName != 'N'`; no other `disallow`). Each such courtyard is a keep-out of the scene with a
+  `class` and `lets` (`docs/scene.md`): the route keeps the class's tracks and vias out of it, a move
+  finds it where its part stands, `astar check` judges it as a keep-out, and a pad of the class that
+  lies in one is left open and said. Without a
   condition, clearance and the least track, via, hole and ring are (`docs/parity.md`). Of a layer's
   clearance and a rule between classes, and of two rules between classes, `astar check` and
   `astar move` hold the later in the file, as KiCad does; between two nets `astar route` keeps the

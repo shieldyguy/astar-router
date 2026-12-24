@@ -112,7 +112,8 @@ pub fn find(r: &Router) -> Gaps {
     let mut bins: Vec<Vec<u32>> = vec![Vec::new(); nbx * nby];
     let boxes: Vec<(f64, f64, f64, f64)> = objs.iter().map(|o| o.shape.bbox()).collect();
     for (i, o) in objs.iter().enumerate() {
-        if o.kind == Kind::Fence || o.lmask & routable == 0 {
+        // (an area that keeps out some nets only bounds no gap: a gap is every net's)
+        if o.kind == Kind::Fence || o.lmask & routable == 0 || o.area != 0 {
             continue;
         }
         let (a, b) = (bin(boxes[i].0, boxes[i].1), bin(boxes[i].2, boxes[i].3));
@@ -137,7 +138,7 @@ pub fn find(r: &Router) -> Gaps {
     let mut gaps: Vec<Gap> = Vec::new();
     let (mut around, mut blockers) = (Vec::new(), Vec::new());
     for (i, o) in objs.iter().enumerate() {
-        if o.kind == Kind::Fence || o.lmask & routable == 0 {
+        if o.kind == Kind::Fence || o.lmask & routable == 0 || o.area != 0 {
             continue;
         }
         let bi = boxes[i];

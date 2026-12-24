@@ -17,12 +17,15 @@ pub struct StaticObj {
     pub job: u32,
     /// fixed copper is locked: nothing lifts it
     pub locked: bool,
+    /// an area that keeps out some nets only (`PairTab::shut`): which, counted from 1; 0 for all else.
+    /// It has no net, and is in the way of the nets it keeps out alone
+    pub area: u16,
 }
 
 impl StaticObj {
     /// An object of the board itself: no job laid it, nothing lifts it.
     pub fn fixed(kind: Kind, shape: Shape, lmask: u32, net: u16, extra: f64) -> StaticObj {
-        StaticObj { kind, shape, lmask, net, extra, job: crate::field::NO_JOB, locked: true }
+        StaticObj { kind, shape, lmask, net, extra, job: crate::field::NO_JOB, locked: true, area: 0 }
     }
 }
 
@@ -97,6 +100,30 @@ impl StaticIndex {
         }
         false
     }
+    /// Is the object in the way of a net: all that is fixed is, but an area that does not keep the net
+    /// out.
+    #[inline]
+    pub(crate) fn in_way(&self, o: &StaticObj, net: u16) -> bool {
+        o.area == 0 || self.pairs.as_deref().map_or(true, |t| t.shut(o.area as usize - 1, net))
+    }
+
+    /// Does copper of a net lie in an area that keeps the net out: a straight piece a-b of half-width
+    /// `half` on the layers of `lmask` (a via: its middle twice, its radius, every layer)? In it by
+    /// more than `SLACK`, the measure of everything.
+    pub(crate) fn in_shut_area(&self, a: (f64, f64), b: (f64, f64), half: f64, lmask: u32, net: u16) -> bool {
+        let Some(t) = self.pairs.as_deref() else { return false };
+        let (bx0, by0) = self.bucket(a.0.min(b.0), a.1.min(b.1));
+        let (bx1, by1) = self.bucket(a.0.max(b.0), a.1.max(b.1));
+        (by0..=by1).any(|by| {
+            (bx0..=bx1).any(|bx| {
+                self.buckets[by * self.nx + bx].iter().any(|&i| {
+                    let o = &self.objs[i as usize];
+                    o.area != 0 && o.lmask & lmask != 0 && t.shut(o.area as usize - 1, net) && o.shape.dist_seg(a, b) < half - SLACK
+                })
+            })
+        })
+    }
+
     /// Is a straight piece of track a-b of half-width `half` at least `clr` from every other net's fixed
     /// copper, and as far from each net's copper as a rule between its class and that net's asks?
     /// Measured exactly, piece against shape, and to within `SLACK`, as everywhere.
@@ -109,7 +136,7 @@ impl StaticIndex {
             for bx in bx0..=bx1 {
                 for &i in &self.buckets[by * self.nx + bx] {
                     let o = &self.objs[i as usize];
-                    if o.lmask & lmask == 0 || (o.net == net && net != 0) {
+                    if o.lmask & lmask == 0 || (o.net == net && net != 0) || !self.in_way(o, net) {
                         continue;
                     }
                     let d = o.shape.dist_seg(a, b);
@@ -225,7 +252,7 @@ mod tests {
         let (q, l, d) = (1u16, 2u16, 3u16);
         let ix = StaticIndex::new(0.0, 0.0, 6.0, 6.0, 0.8, None);
         let mut f = Field::new(0.0, 0.0, 6.0, 6.0, 0.1, 2, 0.5, (0.0, 0.0));
-        f.set_pairs(t.layer_of.clone(), t.reach.clone(), vec![0.0; 5]);
+        f.set_pairs(t.layer_of.clone(), t.reach.clone(), vec![0.0; 5], t.of_areas.clone());
         // a routed track of QUIET along y = 1, 0.2 mm wide
         f.add_obj(DynObj { kind: Kind::Track, net: q, job: 7, locked: false, layer: 0, ax: 1.0, ay: 1.0, bx: 4.0, by: 1.0, r: 0.1, alive: true });
         let (clr, more) = (vec![0.2; 5], vec![0.0; 5]);

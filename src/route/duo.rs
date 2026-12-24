@@ -505,7 +505,7 @@ impl Router {
                             y.by.push(c.sn1);
                         }
                         // (and the net a rule between classes keeps the line further from)
-                        if let Some(n) = self.f.pair_by(ci, net, self.foes(net), t_min).filter(|n| !y.by.contains(n)) {
+                        if let Some(n) = self.f.pair_by(ci, self.foes(net), t_min).filter(|n| !y.by.contains(n)) {
                             y.by.push(n);
                         }
                     }

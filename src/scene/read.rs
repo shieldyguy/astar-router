@@ -197,7 +197,7 @@ impl Scene {
                 })
                 .collect();
             if poly.len() >= 3 {
-                keepouts.push(Keepout { layers: if ls.is_empty() { (0..layers.len()).collect() } else { ls }, poly, forbid: FORBID_COPPER, name: String::new(), net: 0 });
+                keepouts.push(Keepout { layers: if ls.is_empty() { (0..layers.len()).collect() } else { ls }, poly, forbid: FORBID_COPPER, name: String::new(), net: 0, class: None, lets: Vec::new() });
             }
         }
 

@@ -115,7 +115,7 @@ impl Router {
         let mut near: Vec<(f64, usize)> = Vec::new();
         for &i in &s.buckets[cy * s.nx + cx] {
             let o = &s.objs[i as usize];
-            if (o.net == net && o.net != 0) || o.lmask & (1 << l) == 0 {
+            if (o.net == net && o.net != 0) || o.lmask & (1 << l) == 0 || !s.in_way(o, net) {
                 continue;
             }
             near.push((o.shape.dist(at.0, at.1), i as usize));
@@ -139,7 +139,11 @@ impl Router {
         match o.kind {
             Kind::Edge => "the board's edge".into(),
             Kind::Hole => "a hole".into(),
-            Kind::Keepout => "a keep-out".into(),
+            // (an area that keeps out some nets only is said by its name: a rule's, where a rule made it)
+            Kind::Keepout => match self.pair_tab.as_ref().filter(|_| o.area != 0).map(|t| &self.sc.keepouts[t.keepout_of(o.area as usize - 1)].name) {
+                Some(name) if !name.is_empty() => format!("the keep-out \"{}\"", name),
+                _ => "a keep-out".into(),
+            },
             Kind::Pad | Kind::Fence => {
                 // the pad the copper is, or the pad a fence is the way out of
                 let pad = self.sc.pads.iter().filter(|q| q.net == o.net).min_by(|a, b| o.shape.dist(a.x, a.y).partial_cmp(&o.shape.dist(b.x, b.y)).unwrap());

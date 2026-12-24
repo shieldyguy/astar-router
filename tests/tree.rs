@@ -125,7 +125,7 @@ fn what_a_read_says_of_a_pair_is_kept_by_the_pair_where_a_pad_stands_in_two() {
         sc.copper.tracks.push(track(1, 1, (3.0, 3.0), (9.0, 3.0)));
         sc.copper.tracks.push(track(1, 1, (3.0, 3.0), (3.0, 7.0)));
         let forbid = Forbid { tracks: true, vias: true, zones: false, pads: false, footprints: false };
-        sc.keepouts.push(Keepout { layers: vec![0], poly: vec![(0.0, 4.6), (12.0, 4.6), (12.0, 5.4), (0.0, 5.4)], forbid, name: String::new(), net: 0 });
+        sc.keepouts.push(Keepout { layers: vec![0], poly: vec![(0.0, 4.6), (12.0, 4.6), (12.0, 5.4), (0.0, 5.4)], forbid, name: String::new(), net: 0, class: None, lets: Vec::new() });
         sc
     };
     for pairs in [[("P.1", "A.1"), ("P.1", "B.1")], [("P.1", "B.1"), ("P.1", "A.1")]] {

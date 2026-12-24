@@ -256,7 +256,7 @@ fn room_noted_for_a_pair_stands_where_its_capacitor_is_stated_on_a_second_pin() 
         sc.copper.vias.push(via(vcc, (6.0, 5.0)));
         sc.copper.vias.push(via(vcc, (9.0, 5.0)));
         let forbid = Forbid { tracks: true, vias: true, zones: false, pads: false, footprints: false };
-        sc.keepouts.push(Keepout { layers: vec![0], poly: vec![(7.2, 0.0), (7.8, 0.0), (7.8, 8.0), (7.2, 8.0)], forbid, name: String::new(), net: 0 });
+        sc.keepouts.push(Keepout { layers: vec![0], poly: vec![(7.2, 0.0), (7.8, 0.0), (7.8, 8.0), (7.2, 8.0)], forbid, name: String::new(), net: 0, class: None, lets: Vec::new() });
         sc
     };
     for flip in [false, true] {

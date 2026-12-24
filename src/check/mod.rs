@@ -375,6 +375,8 @@ pub fn check(sc: &Scene, plan: &Plan, planes: &[(u16, usize)]) -> Report {
     for &(ax, ay, bx, by) in &sc.outline {
         b.add(What::Edge, false, 0, all, Solid::Cap { a: (ax, ay), b: (bx, by), r: 0.0 }, NONE, edge, 0.0, (ax, ay));
     }
+    // (which keep-out a label is: whom it keeps out is asked of the scene's own, `Rules::kept_out`)
+    let mut area_of: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
     for (i, k) in sc.keepouts.iter().enumerate() {
         let forbids = k.forbid.tracks as u8 + 2 * k.forbid.vias as u8;
         if forbids == 0 || k.poly.len() < 3 {
@@ -382,6 +384,7 @@ pub fn check(sc: &Scene, plan: &Plan, planes: &[(u16, usize)]) -> Report {
         }
         let lmask = k.layers.iter().fold(0u32, |m, &l| m | (1 << l));
         let item = b.label(if k.name.is_empty() { format!("keep-out {}", i + 1) } else { format!("the keep-out \"{}\"", k.name) });
+        area_of.insert(item, i);
         // (its net: the one net it does not keep out)
         b.add(What::Keepout, false, k.net, lmask, Solid::Area { outer: k.poly.clone(), holes: Vec::new(), r: 0.0 }, NONE, item, forbids as f64, k.poly[0]);
     }
@@ -597,7 +600,7 @@ pub fn check(sc: &Scene, plan: &Plan, planes: &[(u16, usize)]) -> Report {
                             What::Npth if c.plan => (sc.rules.hole_clearance, EPS, "hole"),
                             What::Hole if c.net != h.net && (c.plan || h.plan) => (sc.rules.hole_clearance, EPS, "hole"),
                             What::Edge if c.plan => (sc.rules.edge, EDGE_EPS, "edge"),
-                            What::Keepout if c.plan && (h.net == 0 || h.net != c.net) && ((c.what == What::Track && h.own as u8 & 1 != 0) || (c.what == What::Via && h.own as u8 & 2 != 0)) => (0.0, 0.0, "keepout"),
+                            What::Keepout if c.plan && rules.kept_out(&sc.keepouts[area_of[&h.item]], c.net) && ((c.what == What::Track && h.own as u8 & 1 != 0) || (c.what == What::Via && h.own as u8 & 2 != 0)) => (0.0, 0.0, "keepout"),
                             _ => continue,
                         }
                     }

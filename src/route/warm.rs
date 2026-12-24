@@ -29,6 +29,11 @@ impl Router {
         let mut lean: Vec<(usize, u16, Vec<(usize, usize)>)> = Vec::new();
         for (net, pad, tracks, vias) in &warm {
             let Some(j) = self.warm_job(*net, *pad) else { continue };
+            // (copper that lies in an area that keeps its net out is not stood: a part has come to stand
+            // over it, or the rule is newer than the copper. Its job is routed, as one with no copper is)
+            if self.lies_shut(*net, tracks, vias) {
+                continue;
+            }
             // (a net that gives way by its stretch, `tear`, whose copper as given does not join its pads:
             // what stands of it is old copper, and its job joins it in the first round)
             if pad.is_none() && self.tearable(j) && !self.joins_all(*net, tracks, vias) {
@@ -90,6 +95,23 @@ impl Router {
                 }
             }
         }
+    }
+
+    /// Does any of this copper of a net lie in an area that keeps the net out (`PairTab::shut`)?
+    fn lies_shut(&self, net: u16, tracks: &[crate::scene::OldTrack], vias: &[crate::scene::OldVia]) -> bool {
+        if self.pair_tab.as_ref().map_or(true, |t| !t.of_areas.contains(&true)) {
+            return false;
+        }
+        let all: u32 = (1u32 << self.f.nl) - 1;
+        tracks.iter().any(|t| {
+            t.path.iter().any(|p| {
+                let pts = match p {
+                    PathPiece::Line(v) => vec![(v[0], v[1]), (v[2], v[3])],
+                    PathPiece::Arc(v) => arc_points((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), 0.005),
+                };
+                pts.windows(2).any(|w| self.statics.in_shut_area(w[0], w[1], t.width / 2.0, 1 << t.layer, net))
+            })
+        }) || vias.iter().any(|v| self.statics.in_shut_area((v.x, v.y), (v.x, v.y), v.size / 2.0, all, net))
     }
 
     /// When the rounds are over: the warm copper of every job still stood goes back into the scene as

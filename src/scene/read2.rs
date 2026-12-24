@@ -381,7 +381,7 @@ impl Scene {
         let mut keepouts = Vec::new();
         for (i, k) in top.arr("keepouts")?.iter().enumerate() {
             let at = format!("keepouts[{}]", i);
-            let o = O::new(k, at.clone(), &["layers", "poly", "forbid", "name", "net"])?;
+            let o = O::new(k, at.clone(), &["layers", "poly", "forbid", "name", "net", "class", "lets"])?;
             let mut ls = Vec::new();
             for l in o.strs("layers")? {
                 ls.push(names.layer(l, &at)?);
@@ -400,7 +400,23 @@ impl Scene {
                     }
                 }
             }
-            keepouts.push(Keepout { layers: if ls.is_empty() { (0..layers.len()).collect() } else { ls }, poly: points(o.arr("poly")?, &at)?, forbid, name: o.s_opt("name")?.unwrap_or("").to_string(), net: names.net(o.s_opt("net")?.unwrap_or(""), &at)? });
+            // (an area of one class, or one that lets several nets through, is held for the nets it keeps
+            // out alone, as a track's way is: it is read of an area that forbids tracks)
+            let class = match o.s_opt("class")? {
+                Some(c) => Some(class_of(c, &at)?),
+                None => None,
+            };
+            let mut lets: Vec<u16> = Vec::new();
+            for n in o.strs("lets")? {
+                let n = names.net(n, &at)?;
+                if n != 0 && !lets.contains(&n) {
+                    lets.push(n);
+                }
+            }
+            if (class.is_some() || !lets.is_empty()) && !forbid.tracks {
+                return Err(format!("{}: class and lets are read of an area that forbids tracks", at));
+            }
+            keepouts.push(Keepout { layers: if ls.is_empty() { (0..layers.len()).collect() } else { ls }, poly: points(o.arr("poly")?, &at)?, forbid, name: o.s_opt("name")?.unwrap_or("").to_string(), net: names.net(o.s_opt("net")?.unwrap_or(""), &at)?, class, lets });
         }
 
         // copper already on the board

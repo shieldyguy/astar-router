@@ -255,6 +255,13 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
   clearance, which takes the rule's place on that layer) the route keeps the larger, and `-v` says so
   for a rule that asks less than the nets of its classes keep (`rule:`). A track width for one layer
   is not used.
+- A custom rule that closes the courtyards of parts to the tracks and vias of one class
+  (`(constraint disallow track via)`, in the one form `docs/parity.md` gives) is kept: inside a named
+  part's courtyard there is no track of the class's nets on the rule's layer and no via of theirs, but
+  for the nets the rule lets in. The area is the courtyard as drawn, and copper stays wholly out of
+  it. It is where its part stands, after a move as before. `astar check` judges it as a keep-out. A
+  pad of the class that lies in such a courtyard is left open, and the run names the rule and the
+  part. Any other `disallow` is not read, and the run says so.
 - A board's custom rules (`.kicad_dru`) are not read as KiCad reads them in these cases. "The run
   says so" is a note, or exit 5 where the rule may ask more than is kept.
   - A condition that names `A` or `B` twice (`A.NetClass == 'X' && A.NetClass == 'Y'`) is not read,

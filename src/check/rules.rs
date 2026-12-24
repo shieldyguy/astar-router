@@ -42,6 +42,13 @@ impl<'a> Rules<'a> {
         c == k || self.sc.classes.get(c).map_or(false, |x| x.of.contains(&k))
     }
 
+    /// Does a keep-out keep a net's copper out: the net is of the area's class where the area names
+    /// one (docs/scene.md `keepouts`: `class`), and is neither the net the area lets through (`net`)
+    /// nor one of those it lets through besides (`lets`).
+    pub fn kept_out(&self, k: &crate::scene::Keepout, net: u16) -> bool {
+        k.class.map_or(true, |c| net != 0 && self.in_class(net, c)) && (k.net == 0 || k.net != net) && !k.lets.contains(&net)
+    }
+
     /// Between two nets on one layer: the pair of `class_pairs` that holds there (`pair_on`); else the
     /// layer's own rule; else the larger of the two nets' own.
     ///
