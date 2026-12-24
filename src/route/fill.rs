@@ -7,7 +7,7 @@
 //! spine nodes side by side are one piece of copper.
 
 use super::{Router, Track};
-use crate::field::{DynObj, Field, Kind, ALL_LAYERS};
+use crate::field::{ddist, DynObj, Field, Kind, ALL_LAYERS, TICK};
 use crate::geom::{hypot, Shape};
 use crate::scene::{PathPiece, Zone, ZonePads};
 use std::collections::HashMap;
@@ -177,6 +177,19 @@ fn spoke_ends(shape: &Shape, angle: f64, grow: f64) -> Vec<((f64, f64), (f64, f6
         .collect()
 }
 
+/// The nodes where a relief's spoke that ends at `end` and runs along `dir` may meet the fill: from its
+/// end outward. `each` is given each in turn until it says true.
+fn spoke_lands(f: &Field, end: (f64, f64), dir: (f64, f64), mut each: impl FnMut(usize, usize) -> bool) {
+    let mut t = 0.0;
+    while t <= 3.0 * f.pitch {
+        let (x, y) = f.node_near(end.0 + dir.0 * t, end.1 + dir.1 * t);
+        if each(x, y) {
+            return;
+        }
+        t += f.pitch / 2.0;
+    }
+}
+
 impl Router {
     /// The pours of a net that the board fills again round new copper: not a plane (the drops' business),
     /// not a shape drawn in copper.
@@ -203,7 +216,7 @@ impl Router {
     /// A net's pours as they would be filled now, for a caller that comes before the route has them
     /// (`Router::pours`); None for a net without one.
     pub(crate) fn pour_now(&self, net: u16) -> Option<Pour> {
-        self.pour_base(net).map(|base| self.filled(&base, net))
+        self.pour_base(net).map(|base| self.filled(&base, net, None))
     }
 
     /// What never changes about the fill of a net's plane; None for a net with no plane a zone draws.
@@ -347,19 +360,21 @@ impl Router {
 
     /// A net's pours as KiCad would fill them round the copper that stands now; None for a net without one.
     pub(crate) fn pour(&self, net: u16) -> Option<Pour> {
-        self.pours.get(&net).map(|base| self.filled(base, net))
+        self.pours.get(&net).map(|base| self.filled(base, net, None))
     }
 
     /// A net's plane as KiCad would fill it round the vias that stand now; None for a net without one.
     pub(crate) fn plane_fill(&self, net: u16) -> Option<Pour> {
-        self.plane_bases.get(&net).map(|base| self.filled(base, net))
+        self.plane_bases.get(&net).map(|base| self.filled(base, net, None))
     }
 
-    fn filled(&self, base: &PourBase, net: u16) -> Pour {
+    /// The fill round the copper that stands, and round `with` as well when it is given: a piece of
+    /// copper that is not laid yet.
+    fn filled(&self, base: &PourBase, net: u16, with: Option<&DynObj>) -> Pour {
         let f = &self.f;
         let (w, h, per) = (f.w, f.h, f.w * f.h);
         let mut open = base.open.clone();
-        for o in &f.objs {
+        for o in f.objs.iter().chain(with) {
             if !o.alive || o.net == net {
                 continue;
             }
@@ -482,18 +497,15 @@ impl Router {
                                 continue;
                             }
                             // the fill the spoke runs into: the first there is from its end outward
-                            let mut t = 0.0;
-                            while t <= 3.0 * f.pitch {
-                                let (x, y) = f.node_near(ex + dx * t, ey + dy * t);
+                            spoke_lands(f, (ex, ey), (dx, dy), |x, y| {
                                 let c = comp[at(x, y)];
                                 if c != 0 {
                                     join(&mut up, i as u32, n as u32 + c);
                                     joined.push((i as u32, c));
                                     reliefs.last_mut().unwrap().3.push(c);
-                                    break;
                                 }
-                                t += f.pitch / 2.0;
-                            }
+                                c != 0
+                            });
                         }
                     }
                 }
@@ -539,6 +551,267 @@ impl Router {
                     c != 0 && !now.values().any(|&g| g == pm.comp_group[c as usize])
                 })
             })
+    }
+
+    /// Is the via site marked: a via of the connection now looked for would leave another net's pour in two there?
+    fn is_cut(&self, vi: usize) -> bool {
+        self.cut.get(vi >> 6).map_or(false, |m| m & (1 << (vi & 63)) != 0)
+    }
+
+    /// A way found for one connection, before it is laid: would a via of it leave another net's pour in
+    /// two? Then every via site round that one where a hole does as much is marked for the search
+    /// (`search::Query::cut`), and true is returned: the way is looked for again.
+    ///
+    /// A pour's fill is its net's copper. A via of another net takes a hole out of it (the via, the
+    /// clearance, half the pour's least width: what `filled` takes), and the fill goes round the hole:
+    /// nothing is parted and the pour is none the worse. Where the hole leaves fill on two sides of it
+    /// and none round it, and what the fill joined is joined no longer (pads of the net that stand over
+    /// one piece of it, ends of the net's tracks in it), the via has gone through that net's copper as
+    /// a track through a track does. So it is settled the same way: not taken while there is a way
+    /// clear of other nets' copper, taken at the price of a clash where that way costs more, and the
+    /// pour's net is then laid again round it like any net gone through.
+    pub(crate) fn mark_cuts(&mut self, ask: &super::solve::Ask, path: &[(u8, u16, u16)]) -> bool {
+        let net = ask.net;
+        let mut nets: Vec<u16> = self.pours.keys().copied().filter(|&p| p != net).collect();
+        if nets.is_empty() {
+            return false;
+        }
+        nets.sort_unstable();
+        let (w, h) = (self.f.w, self.f.h);
+        let mut found: Vec<u32> = Vec::new();
+        for k in 1..path.len() {
+            let (a, b) = (path[k - 1], path[k]);
+            // (a via: two nodes at one place on two layers; none is laid where the net goes through the board already)
+            if a.0 == b.0 || ask.own_vias.contains(&(b.2, b.1)) {
+                continue;
+            }
+            let (x, y) = (b.2 as usize, b.1 as usize);
+            let vi = y * w + x;
+            if self.is_cut(vi) || found.contains(&(vi as u32)) {
+                continue;
+            }
+            let r = if self.via_is_small(net, x, y) { self.via_r_s } else { self.kind(net).r };
+            for &p in &nets {
+                let base = &self.pours[&p];
+                let Some(l) = self.hole_parts(base, p, net, x, y, r) else { continue };
+                if self.hole_keeps(base, p, net, x, y, r) {
+                    continue;
+                }
+                // the sites round it where a hole leaves fill of this pour on two sides, as far as they go
+                // on from one another: the neck the via stands in
+                let first = found.len();
+                found.push(vi as u32);
+                let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::new();
+                seen.insert(vi as u32);
+                let mut at = first;
+                while at < found.len() {
+                    let (sx, sy) = ((found[at] as usize % w) as i64, (found[at] as usize / w) as i64);
+                    at += 1;
+                    for (dx, dy) in [(-1i64, -1i64), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+                        let (nx, ny) = (sx + dx, sy + dy);
+                        if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 {
+                            continue;
+                        }
+                        let ni = (ny as usize * w + nx as usize) as u32;
+                        if seen.insert(ni) && !self.is_cut(ni as usize) && self.hole_parts(base, p, net, nx as usize, ny as usize, r).is_some() {
+                            found.push(ni);
+                        }
+                    }
+                }
+                if self.cfg.verbose {
+                    eprintln!("  {}: a via at ({:.2}, {:.2}) would leave {}'s pour on {} in two: {} via sites there cost a clash, and the way is looked for again", ask.what, self.f.wx(x), self.f.wy(y), self.sc.nets[p as usize].name, self.sc.layers[l], found.len() - first);
+                }
+                break;
+            }
+        }
+        if found.is_empty() {
+            return false;
+        }
+        if self.cut.is_empty() {
+            self.cut = vec![0u64; w * h / 64 + 1];
+        }
+        for vi in found {
+            if !self.is_cut(vi as usize) {
+                self.cut[vi as usize >> 6] |= 1 << (vi & 63);
+                self.cut_sites.push(vi);
+            }
+        }
+        true
+    }
+
+    /// Would the hole of a via of `net`, `r` in radius, at node (x, y) leave fill of this pour on two
+    /// sides of it, as far as the fill near the hole shows: the fill as `filled` has it, in a window
+    /// four times the hole's reach each way? The layer where it would. A side counts where it goes on
+    /// past the window, or holds something the pour joins (a pad of the net the pour runs into or that
+    /// stands over it, an end of the net's tracks): a pocket of fill with nothing in it loses nothing.
+    /// Where every node just outside the hole is fill, the fill goes round and there is nothing to ask.
+    /// (Where a hole leaves fill in two with something on both sides, this never says no: it says yes
+    /// too often, where two sides are one further off than the window shows, and the window's size
+    /// decides how often and nothing else. A hole that parts no fill and takes a pad's spokes is not
+    /// asked about: that pad's net is laid again for its fill, `pour_stale`.)
+    fn hole_parts(&self, base: &PourBase, p: u16, net: u16, x: usize, y: usize, r: f64) -> Option<usize> {
+        let f = &self.f;
+        let (w, per) = (f.w, f.w * f.h);
+        let (cx, cy) = (f.wx(x), f.wy(y));
+        for &l in &base.layers {
+            let need = r + base.clr[l].max(self.net_clr(net)) + base.half[l] + EPS;
+            let fill = |xx: usize, yy: usize| get(&base.open, l * per + yy * w + xx) && !get(&base.gap, l * per + yy * w + xx);
+            // the hole takes fill, and the nodes just outside it are not all fill (routed copper of another
+            // net further off than the pour's clearance and half its width takes none of it)
+            // (the field keeps that distance to `rmax`, in ticks, from copper drawn out by what its net asks
+            // over the board's clearance: so the board's clearance at least, and a tick)
+            let m = (need / f.pitch).ceil() as usize + 2;
+            let far = base.clr[l] + base.half[l] + EPS;
+            let off = base.clr[l].max(self.sc.rules.clearance) + base.half[l] + EPS + TICK;
+            let (mut takes, mut whole) = (false, off <= f.rmax && x >= m && y >= m && x + m < f.w && y + m < f.h);
+            for yy in y.saturating_sub(m)..=(y + m).min(f.h - 1) {
+                for xx in x.saturating_sub(m)..=(x + m).min(f.w - 1) {
+                    let d = hypot(f.wx(xx) - cx, f.wy(yy) - cy);
+                    if d < need {
+                        takes |= fill(xx, yy);
+                    } else if d < need + 1.5 * f.pitch {
+                        whole &= fill(xx, yy) && ddist(&f.cells[f.idx(l, yy, xx)], p) as f64 * TICK >= off;
+                    }
+                }
+            }
+            if !takes || whole {
+                continue;
+            }
+            // the window: 0 no fill, 1 fill, 2 fill the hole takes, 3 fill of a side already seen
+            let m = 4 * (need / f.pitch).ceil() as usize + 1;
+            let (x0, y0, x1, y1) = (x.saturating_sub(m), y.saturating_sub(m), (x + m).min(f.w - 1), (y + m).min(f.h - 1));
+            let (ww, wh) = (x1 - x0 + 1, y1 - y0 + 1);
+            let mut cell = vec![0u8; ww * wh];
+            for yy in y0..=y1 {
+                for xx in x0..=x1 {
+                    if fill(xx, yy) {
+                        cell[(yy - y0) * ww + (xx - x0)] = if hypot(f.wx(xx) - cx, f.wy(yy) - cy) < need { 2 } else { 1 };
+                    }
+                }
+            }
+            f.each_near(l, (f.wx(x0) - far, f.wy(y0) - far), (f.wx(x1) + far, f.wy(y1) + far), |o| {
+                if o.net == p {
+                    return;
+                }
+                let need = o.r - self.more_clr(o.net) + base.clr[l].max(self.net_clr(o.net)) + base.half[l] + EPS;
+                let shape = Shape::Capsule { ax: o.ax, ay: o.ay, bx: o.bx, by: o.by, r: 0.0 };
+                let Some((ox0, oy0, ox1, oy1)) = f.range(o.ax.min(o.bx) - need, o.ay.min(o.by) - need, o.ax.max(o.bx) + need, o.ay.max(o.by) + need) else { return };
+                for yy in oy0.max(y0)..=oy1.min(y1) {
+                    for xx in ox0.max(x0)..=ox1.min(x1) {
+                        if shape.dist(f.wx(xx), f.wy(yy)) < need {
+                            cell[(yy - y0) * ww + (xx - x0)] = 0;
+                        }
+                    }
+                }
+            });
+            // where something the pour joins stands: the net's pads over the fill, those the pour runs into
+            // (at the pad, or where a relief's spokes may land: as `filled` joins them), the ends of the
+            // net's tracks in the fill
+            let mut thing = vec![false; ww * wh];
+            for (i, &pi) in self.sc.nets[p as usize].pads.iter().enumerate() {
+                let pad = &self.sc.pads[pi];
+                let (nx, ny) = f.node_near(pad.x, pad.y);
+                if (x0..=x1).contains(&nx) && (y0..=y1).contains(&ny) {
+                    thing[(ny - y0) * ww + (nx - x0)] = true;
+                }
+                for &(jl, how) in &base.joins[i] {
+                    if jl != l {
+                        continue;
+                    }
+                    match how {
+                        Join::Solid => {
+                            let reach = 0.75 * f.pitch;
+                            let (bx0, by0, bx1, by1) = pad.shape.bbox();
+                            let Some((px0, py0, px1, py1)) = f.range(bx0 - reach, by0 - reach, bx1 + reach, by1 + reach) else { continue };
+                            for yy in py0.max(y0)..=py1.min(y1) {
+                                for xx in px0.max(x0)..=px1.min(x1) {
+                                    if pad.shape.dist(f.wx(xx), f.wy(yy)) <= reach {
+                                        thing[(yy - y0) * ww + (xx - x0)] = true;
+                                    }
+                                }
+                            }
+                        }
+                        Join::Spokes(g) => {
+                            for (end, dir) in spoke_ends(&pad.shape, pad.spoke_angle.unwrap_or(90.0), g + base.half[l] + 0.005) {
+                                spoke_lands(f, end, dir, |xx, yy| {
+                                    if (x0..=x1).contains(&xx) && (y0..=y1).contains(&yy) {
+                                        thing[(yy - y0) * ww + (xx - x0)] = true;
+                                    }
+                                    false
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            for e in self.jobs.iter().filter(|j| j.net == p && j.done).flat_map(|j| j.pour_ends.iter()) {
+                let (el, ei) = (e.0 as usize / per, e.0 as usize % per);
+                let (ex, ey) = (ei % w, ei / w);
+                if el == l && (x0..=x1).contains(&ex) && (y0..=y1).contains(&ey) {
+                    thing[(ey - y0) * ww + (ex - x0)] = true;
+                }
+            }
+            // the sides: the pieces of fill that stand beside what the hole takes
+            let mut sides = 0;
+            let mut stack: Vec<usize> = Vec::new();
+            for i0 in 0..ww * wh {
+                let beside = |i: usize, cell: &[u8]| (i % ww > 0 && cell[i - 1] == 2) || (i % ww + 1 < ww && cell[i + 1] == 2) || (i >= ww && cell[i - ww] == 2) || (i + ww < ww * wh && cell[i + ww] == 2);
+                if cell[i0] != 1 || !beside(i0, &cell) {
+                    continue;
+                }
+                let mut counts = false;
+                cell[i0] = 3;
+                stack.push(i0);
+                while let Some(i) = stack.pop() {
+                    counts |= thing[i] || i % ww == 0 || i % ww + 1 == ww || i < ww || i + ww >= ww * wh;
+                    for k in [(i % ww > 0).then(|| i - 1), (i % ww + 1 < ww).then(|| i + 1), (i >= ww).then(|| i - ww), (i + ww < ww * wh).then(|| i + ww)].into_iter().flatten() {
+                        if cell[k] == 1 {
+                            cell[k] = 3;
+                            stack.push(k);
+                        }
+                    }
+                }
+                sides += counts as usize;
+                if sides == 2 {
+                    return Some(l);
+                }
+            }
+        }
+        None
+    }
+
+    /// With a via of `net` standing at node (x, y), does this pour join all it joins now? What it joins:
+    /// the pads of its net it runs into, the pads of its net that stand over a piece of it (each goes
+    /// down into the piece under its middle), and the ends of its net's tracks in it (`Job::pour_ends`).
+    fn hole_keeps(&self, base: &PourBase, p: u16, net: u16, x: usize, y: usize, r: f64) -> bool {
+        let f = &self.f;
+        let (w, per) = (f.w, f.w * f.h);
+        let (px, py) = (f.wx(x), f.wy(y));
+        let via = DynObj { kind: Kind::Via, net, job: crate::field::NO_JOB, locked: false, layer: ALL_LAYERS, ax: px, ay: py, bx: px, by: py, r: r + self.more_clr(net), alive: true };
+        let (now, then) = (self.filled(base, p, None), self.filled(base, p, Some(&via)));
+        // (two things in one group now are in one group then)
+        let mut to: HashMap<u32, u32> = HashMap::new();
+        let mut kept = |a: u32, b: u32| *to.entry(a).or_insert(b) == b;
+        for i in 0..now.pad_group.len() {
+            if !kept(now.pad_group[i], then.pad_group[i]) {
+                return false;
+            }
+        }
+        let mut cells: Vec<usize> = Vec::new();
+        for &pi in &self.sc.nets[p as usize].pads {
+            let pad = &self.sc.pads[pi];
+            let (nx, ny) = f.node_near(pad.x, pad.y);
+            cells.extend(base.layers.iter().map(|&l| l * per + ny * w + nx));
+        }
+        cells.extend(self.jobs.iter().filter(|j| j.net == p && j.done).flat_map(|j| j.pour_ends.iter().map(|e| e.0 as usize)));
+        for cell in cells {
+            let (c0, c1) = (now.comp[cell] as usize, then.comp[cell] as usize);
+            // (a place the hole itself takes is no piece's: the thing there goes down elsewhere)
+            if c0 != 0 && c1 != 0 && !kept(now.comp_group[c0], then.comp_group[c1]) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Is the straight piece a-b of this net, `half` wide each side, clear of everything of another net
@@ -869,6 +1142,43 @@ mod tests {
         assert_eq!(vcc.vias.len(), 2, "each pad goes down to the pour");
         let reach: f64 = vcc.tracks.iter().flat_map(|t| t.pts.windows(2)).map(|w| crate::geom::hypot(w[1].0 - w[0].0, w[1].1 - w[0].1)).sum();
         assert!(reach < 6.0, "and is not wired to the other across the board ({} mm)", reach);
+    }
+
+    /// A pour on a closed layer in two lobes joined by a bar no wider than a via's hole, a pad of its net
+    /// over each lobe; and a signal from the front to the back whose two pads stand over the bar, so that
+    /// the nearest place for its via is in the bar. Its via stands clear of the bar: the fill is one
+    /// piece still, and the pour's net is joined by it, not by a track round a cut.
+    #[test]
+    fn a_via_leaves_another_nets_pour_in_one_where_there_is_a_way_that_does() {
+        let pad = |r: &str, net: &str, x: f64, y: f64, side: &str| format!(r#"{{"ref": "{r}", "num": "1", "net": "{net}", "side": "{side}", "at": [{x}, {y}], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#, x - 0.4, y - 0.4, x + 0.4, y - 0.4, x + 0.4, y + 0.4, x - 0.4, y + 0.4);
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]}},
+                "outline": [{{"line": [0, 0, 20, 0]}}, {{"line": [20, 0, 20, 10]}}, {{"line": [20, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+                "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+                "nets": [{{"name": "VCC"}}, {{"name": "SIG"}}],
+                "pads": [{}, {}, {}, {}],
+                "copper": {{"zones": [{{"net": "VCC", "layer": "In2.Cu", "outline": [[0, 0], [6, 0], [6, 4.6], [14, 4.6], [14, 0], [20, 0], [20, 10], [14, 10], [14, 5.4], [6, 5.4], [6, 10], [0, 10]], "pads": "solid", "min_width": 0.25}}]}}}}"#,
+            pad("C1", "VCC", 3.0, 5.0, "F"),
+            pad("C2", "VCC", 17.0, 5.0, "F"),
+            pad("R1", "SIG", 10.0, 4.7, "F"),
+            pad("R2", "SIG", 10.0, 5.3, "B")
+        );
+        let cfg = Cfg { closed: vec!["In2.Cu".to_string()], ..Cfg::default() };
+        let r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &cfg).unwrap().router;
+        assert!(r.jobs.iter().all(|j| j.done && j.open.is_empty()), "both nets are joined");
+        // the signal has its one via, and the hole of it leaves fill in the bar (y 4.6 to 5.4 between the
+        // lobes): the piece under the one pad of the pour's net is the piece under the other
+        let sig = r.jobs.iter().find(|j| r.sc.nets[j.net as usize].name == "SIG").unwrap();
+        assert_eq!(sig.vias.len(), 1);
+        let pm = r.pour(r.jobs.iter().find(|j| r.sc.nets[j.net as usize].name == "VCC").unwrap().net).unwrap();
+        let under = |x: f64, y: f64| pm.comp[r.f.idx(2, r.f.node_near(x, y).1, r.f.node_near(x, y).0)];
+        assert!(under(3.0, 5.0) != 0 && under(3.0, 5.0) == under(17.0, 5.0), "the via at ({}, {}) leaves the pour in two", r.f.wx(sig.vias[0].0 as usize), r.f.wy(sig.vias[0].1 as usize));
+        // so the pour joins its two pads' vias, and no track of the net runs from one lobe to the other
+        let vcc = r.jobs.iter().find(|j| r.sc.nets[j.net as usize].name == "VCC").unwrap();
+        assert_eq!(vcc.vias.len(), 2, "each pad goes down to the pour");
+        let reach: f64 = vcc.tracks.iter().flat_map(|t| t.pts.windows(2)).map(|w| crate::geom::hypot(w[1].0 - w[0].0, w[1].1 - w[0].1)).sum();
+        assert!(reach < 6.0, "the net is wired round the cut ({} mm)", reach);
+        assert!((0..r.jobs.len()).all(|j| !r.pour_stale(j)), "no net leans on fill that is not there");
     }
 
     /// The pour on the back, the pads on the front: no pad touches the fill, each goes down to it by a via.

@@ -371,11 +371,13 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
         }
         out.push(format!("  corners: {} of {} rounded, {:.3} s", r.stats.rounded, r.stats.corners, r.clock.secs("arcs")));
         out.push(format!(
-            "  route: search {:.3} s, laying copper {:.3} s, lifting {:.3} s, the rest {:.3} s",
+            "  route: search {:.3} s, laying copper {:.3} s, lifting {:.3} s, vias asked whether they part a pour {:.3} s ({} ways looked for again), the rest {:.3} s",
             r.stats.search_s,
             r.stats.lay_s,
             r.stats.lift_s,
-            r.stats.route_s - r.stats.search_s - r.stats.lay_s - r.stats.lift_s
+            r.stats.cut_s,
+            r.stats.cuts,
+            r.stats.route_s - r.stats.search_s - r.stats.lay_s - r.stats.lift_s - r.stats.cut_s
         ));
         for n in r.notes.iter().filter(|n| n.kind == "stub") {
             out.push(format!("  {}: {}{}", n.kind, if n.net == 0 { String::new() } else { format!("{}: ", r.sc.nets[n.net as usize].name) }, n.detail));

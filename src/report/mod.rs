@@ -22,6 +22,10 @@ pub struct Stats {
     pub search_s: f64,
     pub lay_s: f64,
     pub lift_s: f64,
+    /// seconds asking whether a via of a way found would leave another net's pour in two
+    /// (`Router::mark_cuts`), and the ways looked for again because one would
+    pub cut_s: f64,
+    pub cuts: u32,
 }
 
 /// A report entry (docs/hooks.md, "Report entry"): something the run has to say about a net or a place.

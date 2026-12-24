@@ -81,7 +81,13 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       one, pcb via BOARD NET drops a via to it beside each pad. astar reads the zones,
                       routes into and across them, wires nothing a pour joins, and draws no pour. A zone
                       over half an inner layer or more is a plane: the layer is closed to tracks and
-                      every pad of the net gets a via. A ground with no pour is refused (exit 2)
+                      every pad of the net gets a via. A ground with no pour is refused (exit 2).
+                      A via of another net takes a hole out of a pour's fill (the via, the clearance, half
+                      the pour's least width), and one thing is asked of the pour: that all it joined is
+                      joined still, the pads of its net on it and over it and the ends of its net's tracks
+                      in it. Where it would not be, the via goes through that net's copper: it costs what a
+                      via too near another net's hole costs (--rip), and is taken only where the way clear
+                      of other copper costs more
          --tracks NET: the net is wired as a net though the board draws no pour of it (a ground)
          --once: a board that stays open is not routed again whole with the pad-exit rules firmer and then
                       without the style rules (the seconds on boards not kept): what is open is astar free's

@@ -47,6 +47,15 @@ impl Router {
     /// (`walled_in`): `Router::no_way` then says that the pad is shut in by what stays, and not by the
     /// other nets or by the search's own limit.
     pub(crate) fn solve(&mut self, ask: &Ask) -> Option<(Vec<(u8, u16, u16)>, bool)> {
+        let got = self.solve_kept(ask);
+        // (the sites marked were this connection's: the fill is another with every piece of copper laid)
+        for vi in self.cut_sites.drain(..) {
+            self.cut[vi as usize >> 6] &= !(1 << (vi & 63));
+        }
+        got
+    }
+
+    fn solve_kept(&mut self, ask: &Ask) -> Option<(Vec<(u8, u16, u16)>, bool)> {
         self.search.front_shut = false;
         let got = self.solve_once(ask);
         // A way that runs through copper that stays (a bypass pair's track, `bypass`) is taken only
@@ -111,6 +120,23 @@ impl Router {
     }
 
     fn solve_once(&mut self, ask: &Ask) -> Option<(Vec<(u8, u16, u16)>, bool)> {
+        loop {
+            let got = self.solve_as_marked(ask);
+            // A via that would leave another net's pour in two has gone through that net's copper
+            // (`mark_cuts`): the way is looked for again with the sites where a via would do so marked,
+            // and takes one only where no way clear of other nets' copper costs less
+            let Some((path, _)) = &got else { return got };
+            let t = Instant::now();
+            let again = self.mark_cuts(ask, path);
+            self.stats.cut_s += t.elapsed().as_secs_f64();
+            if !again {
+                return got;
+            }
+            self.stats.cuts += 1;
+        }
+    }
+
+    fn solve_as_marked(&mut self, ask: &Ask) -> Option<(Vec<(u8, u16, u16)>, bool)> {
         self.no_way = false;
         let mut last = Outcome::Exhausted;
         for insist in [false, true] {
@@ -183,6 +209,7 @@ impl Router {
             reach: self.reach,
             front_neck: self.front_neck,
             front_bar: self.sc.nets[net as usize].width > self.sc.rules.track + 1e-9,
+            cut: if self.cut_sites.is_empty() { &[] } else { &self.cut },
         };
         let p0 = self.search.pops;
         let ts = Instant::now();
