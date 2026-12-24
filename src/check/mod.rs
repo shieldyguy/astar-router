@@ -13,9 +13,14 @@
 //!   and out of every keep-out, by the scene's rules (`rules.rs`)? A zone's last fill is not held
 //!   against the plan: KiCad fills it again round the plan's copper.
 //!
-//! It shares no code with the router: only `geom` (shapes, `seg_dist2`, `arc_points`), the scene
-//! reader and the JSON reader. `astar check SCENE PLAN` prints one finding a line and exits 0 clean,
-//! 1 with findings, 2 when it could not read its input.
+//! What it holds copper to, and how far apart two pieces of copper are, is its own (`rules.rs`,
+//! `dist.rs`). It shares with the router `geom` (shapes, `seg_dist2`, `arc_points`), the scene reader
+//! and the JSON reader, and one model: the fill of a pour. Which pieces a pour joins is worked out by
+//! the router's fill (`fill_model` builds a `Router` and lays the plan's copper in it; `field`,
+//! `route::fill::Pour`), so the router's reading of a rule between classes is the check's for what a
+//! pour joins; and how far a track's neck runs at a pad is `route::neck_end`, the formula the route
+//! draws by. `astar check SCENE PLAN` prints one finding a line and exits 0 clean, 1 with findings,
+//! 2 when it could not read its input.
 
 pub mod dist;
 pub mod plan;

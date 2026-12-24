@@ -594,8 +594,9 @@ impl Router {
         }
     }
     /// May the net lay the board's small via where its own does not fit. Not a net that keeps more than
-    /// the board's clearance, nor one that a rule between classes asks more of: the small via's sites are
-    /// the board's, found with its clearance alone. (The search: `Query::t_via_fixed`.)
+    /// the board's clearance, nor one a rule between classes asks more of than its clearances keep
+    /// (`foes(net)` is not empty): the small via's sites are the board's, found with its clearance
+    /// alone. (The search: `Query::t_via_fixed`.)
     pub(crate) fn small_via(&self, net: u16) -> bool {
         self.t_via_s != 0 && self.kind(net).small && self.t_via_of(net) == self.kind(net).t && self.foes(net).is_empty()
     }

@@ -526,3 +526,48 @@ fn a_rule_of_a_class_with_itself_is_kept_between_two_nets_of_it() {
     assert!(vias(&plan, "A").is_empty() != vias(&plan, "B").is_empty(), "one of the two goes round: {:?} {:?}", vias(&plan, "A"), vias(&plan, "B"));
     assert!(air_between(&plan, "A", "B", "F.Cu") >= 0.5 - TOL, "{:.4}", air_between(&plan, "A", "B", "F.Cu"));
 }
+
+/// Scene 16. A pair of two nets of a class HV, 0.5 mm asked between HV and itself, on pads 1.0 mm by
+/// 0.1 mm at a pitch of 0.66 mm, the whole turned 45 degrees and each pad drawn with a fifth point.
+/// A pad of more than four points is measured by its bounding box, so these pass for pads as wide as
+/// the pair's 0.2 mm track, and nothing before the last test of the two halves against each other
+/// refuses them. Out of such pads the two tracks, turned onto the pair's line, would stand 0.46 mm
+/// apart. With no rule the pair is laid, 0.2 mm apart. With the rule it is not laid as a pair: the
+/// two nets are joined each on its own, 0.5 mm of air between them or more, and the check finds
+/// nothing.
+#[test]
+fn a_pair_is_not_laid_where_its_halves_would_stand_nearer_at_the_pads_than_the_rule() {
+    let c = std::f64::consts::FRAC_1_SQRT_2;
+    // (about the middle of the four pads, to the middle of a board 30 mm square)
+    let turn = |x: f64, y: f64| (15.0 + (x - 15.0) * c - (y - 5.83) * c, 15.0 + (x - 15.0) * c + (y - 5.83) * c);
+    let pad = |name: &str, net: &str, x: f64, y: f64| {
+        let pts: Vec<String> = [(x - 0.5, y - 0.05), (x, y - 0.05), (x + 0.5, y - 0.05), (x + 0.5, y + 0.05), (x - 0.5, y + 0.05)].iter().map(|&(px, py)| format!("[{:.9}, {:.9}]", turn(px, py).0, turn(px, py).1)).collect();
+        let (part, num) = name.split_once('.').unwrap();
+        format!(r#"{{"ref": "{}", "num": "{}", "net": "{}", "at": [{:.9}, {:.9}], "tht": false, "side": "F", "shape": {{"poly": [{}]}}}}"#, part, num, net, turn(x, y).0, turn(x, y).1, pts.join(", "))
+    };
+    let scene = |pairs: &str| {
+        format!(
+            r#"{{"version": 2, "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+               "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+               "classes": [{{"name": "HV"}}], "class_pairs": [{}],
+               "outline": [{{"line": [0, 0, 30, 0]}}, {{"line": [30, 0, 30, 30]}}, {{"line": [30, 30, 0, 30]}}, {{"line": [0, 30, 0, 0]}}],
+               "nets": [{{"name": "DP", "class": "HV"}}, {{"name": "DM", "class": "HV"}}],
+               "pads": [{}, {}, {}, {}]{}}}"#,
+            pairs,
+            pad("J1.1", "DP", 8.0, 5.5),
+            pad("J1.2", "DM", 8.0, 6.16),
+            pad("U1.1", "DP", 22.0, 5.5),
+            pad("U1.2", "DM", 22.0, 6.16),
+            USB
+        )
+    };
+    let (plan, rep) = routed(&scene(""));
+    assert!(rep.clean(), "{}", said(&rep));
+    assert!(pair_said(&plan).starts_with("laid as a pair on F.Cu"), "{}", pair_said(&plan));
+    let air = air_between(&plan, "DP", "DM", "F.Cu");
+    assert!(air >= 0.2 - TOL && air < 0.2 + 1e-6, "{:.4} of air between the two", air);
+    let (plan, rep) = routed(&scene(r#"{"a": "HV", "b": "HV", "clearance": 0.5}"#));
+    assert!(rep.clean(), "{}", said(&rep));
+    assert!(pair_said(&plan).starts_with("routed as two nets, not as a pair: its two tracks side by side do not fit among the copper at its pads"), "{}", pair_said(&plan));
+    assert!(air_between(&plan, "DP", "DM", "F.Cu") >= 0.5 - TOL, "{:.4}", air_between(&plan, "DP", "DM", "F.Cu"));
+}
