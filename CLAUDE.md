@@ -410,6 +410,18 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   ground of three pads or more with no zone is refused, exit 2:
   `astar: GND has no pour on this board, and astar draws none: pcb pour BOARD --add GND LAYER draws it ...`.
   `--tracks GND` wires it as a net.
+  A via of another net takes a hole out of a pour's fill (the via, the clearance, half the pour's
+  least width), and one thing is asked of the pour: that all it joined is joined still, its net's
+  pads on it and over it and the ends of its net's tracks in it. A way found for a connection is
+  asked that of each of its vias before it is laid (`Router::mark_cuts`, `route/fill.rs`: first
+  whether the hole leaves fill on two sides that each go on or hold something the pour joins, then
+  the pour's fill worked out with the via and without). Where the pour would not join all it joins,
+  the via sites of that neck cost what a via too near another net's hole costs (`--rip`,
+  `search::Query::cut`) and the way is looked for again: the neck is kept while a way clear of other
+  nets' copper is the cheaper. The marks last one connection. `-v` names each (`a via at (x, y) would
+  leave P's pour on LAYER in two: N via sites there cost a clash, and the way is looked for again`)
+  and says what the question took. A hole that parts no fill and takes a pad's spokes is not asked
+  about; that pad's net is laid again for its fill.
 - A block laid out alone whose ground is its host's pour: `--drops GND` (vias only, no pour drawn).
 
 ## What it does not do yet (an outside review, 2026-11-19)
