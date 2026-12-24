@@ -415,10 +415,17 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   asked that of each of its vias before it is laid (`Router::mark_cuts`, `route/fill.rs`: first
   whether the hole takes the fill an end of a track stands in, or leaves fill on two sides that each
   go on or hold something the pour joins; then the pour's fill worked out with the via and without,
-  read as `pour_stale` reads a net). The via asked about is the net's own for a link that lays no
-  smaller (`Ask::full`), else the one the copper round the site allows (`via_is_small`). Where the
-  pour would not join all it joins, the via sites round that one where a hole does as much cost what
-  a via too near another net's hole costs (`--rip`, `search::Query::cut`) and the way is looked for
+  read as `pour_stale` reads a net, except that an end counts only where it stands with the via
+  laid, `end_stands`: routed copper of the pour's net is on its node, and the via is clear of that
+  copper). A record can outlive its copper: a net's own job takes as its ends those of each pad's
+  way down it leans on, and has them still when the way down has been laid elsewhere; and a link
+  keeps its last node whatever copper is there, another job's too. Such a node is bare, and a via
+  that stands in an end's copper is a clash already, settled as one. `pour_stale` reads every
+  record, so a via the question passes can leave a job stale by such an end: the job is laid again
+  after the rounds. The via asked about is the net's own for a link that lays no smaller
+  (`Ask::full`), else the one the copper round the site allows (`via_is_small`). Where the pour
+  would not join all it joins, the via sites round that one where a hole does as much cost what a
+  via too near another net's hole costs (`--rip`, `search::Query::cut`) and the way is looked for
   again. A marked site is another net's copper to the search. A search sets it aside while it looks
   for a way clear of other nets' copper, and takes it where that look ends without one: past its
   count of nodes (`Ask::hard`; a guide's leg has only `Ask::cap`), or with no ground left (a stated
