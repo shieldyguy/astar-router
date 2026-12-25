@@ -680,7 +680,7 @@ fn a_move_takes_the_nets_named_to_give_way() {
     assert!(notes(&file("plain.plan.json")).is_empty(), "none named: {}", said);
     let (code, said) = astar(&["move", &drawn, "-o", &file("again.kicad_pcb"), "--again", "x", "--slow", "x,d", "--yield", "8", "--plan", &file("again.plan.json")]);
     assert_eq!(code, Some(0), "{}", said);
-    assert_eq!(notes(&file("again.plan.json")), ["named to give way, of the nets routed: d, x; 2 in all. --yield is 8"], "{}", said);
+    assert_eq!(notes(&file("again.plan.json")), ["named to give way, of the nets asked for: d, x; 2 in all. --yield is 8"], "{}", said);
     let (code, said) = astar(&["move", &drawn, "-o", &file("no.kicad_pcb"), "--again", "x", "--slow", "nope"]);
     assert_eq!(code, Some(2), "{}", said);
     assert!(said.contains("--slow nope: the board has no net of that name"), "{}", said);

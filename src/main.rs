@@ -125,14 +125,15 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       out of its pins are kept clear of, and it is not counted as open
          --slow NET:  these nets give way to the others (* as in --nets): lines that are set and then stay,
                       whose copper may be any length. They stand after the others in the order the nets
-                      are joined in, in the first pass and in every round (the stated pairs of --bypass
-                      and --near are laid before any net is joined, as ever, theirs among them; the two
-                      nets of a pair are named together, and a pair keeps the pairs' place, first). A
-                      way through the copper of a net that does not give way costs one of them --yield X
-                      times what --rip says, and a way through its copper costs the other that many
-                      times less (X: 4; from 1, where their place in the order is all that is left, to
-                      100); between two that give way the price is --rip's own. astar reads no net's
-                      name: the nets are the ones named here
+                      are joined in, in the first pass and in every round (what is laid before the nets
+                      is laid as ever, theirs with the rest: the stated pairs of --bypass, the pairs,
+                      the stated pairs of --near; the two nets of a pair are named together, and a pair
+                      keeps the pairs' place, first of the nets). A way through the copper of a net
+                      that does not give way costs one of them --yield X times what --rip says, and a
+                      way through its copper costs the other that many times less (X: 4; from 1, where
+                      their place in the order is all that is left, to 100); between two that give way
+                      the price is --rip's own. astar reads no net's name: the nets are the ones named
+                      here
          --taps PIN=PAD: PIN's only copper is one run from PAD, a pad of its net (a sense pin at its
                       capacitor), each REF.NUM. No tie is laid on PIN, and where the run stands on the board
                       PIN gets no via of its own and nothing else of its net starts or ends on PIN or the run

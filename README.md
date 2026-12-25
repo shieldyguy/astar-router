@@ -163,15 +163,20 @@ every run.
    every net is named the route is as with none. The router reads no net's name: which nets they
    are is the design's to say.
    What that is, exactly. The order is of the nets' own jobs (`make_net_jobs`), the ones that join
-   a net's pads. What is laid before any net is joined is laid there as before: the stated bypass
-   pairs and the stated near pairs (`--bypass`, `--near`), a named net's among them. A pair the
-   route plans as a pair stands with the pairs, first, and keeps that place where the pair is given
-   up in the run and its two nets are joined one by one; its two nets are named together or not at
-   all, on every board and in every run (where they are laid as a pair their centre line gives way
-   as they do). A net with a plane has no job of its own: its pads' drops (`drops`) stand before
-   every net's job, named or not. The jobs that stand after every net's (a pour's drops, a warm
-   pad's leg, the reliefs) stand after these too; in the rounds a leg is laid again at its own
-   net's place. The price is asked node by node of the nearest routed copper there
+   a net's pads. What the first pass lays before those it lays as before, a named net's with the
+   rest (`negotiate::run`): the stated bypass pairs (`--bypass`), then the pairs, then the stated
+   near pairs (`--near`) of every other net, then the drops of the nets with a plane (`drops`). A
+   round lays its jobs again in the order they were made (the drops, the bypass pairs, the nets);
+   a job that comes up in a round with the job its track ended on (`lift`) is laid again at that
+   round's end unless its turn is still to come, whichever net it is. A pair the route plans as a
+   pair stands with the pairs, first of the nets, and keeps that place where the pair is given up
+   in the run and its two nets are joined one by one (a pair with no room out of its pads is no
+   pair from the start, `no_ports`, and its two nets stand as the nets they are); its two nets are
+   named together or not at all, on every board and in every run (where they are laid as a pair
+   their centre line gives way as they do). A net with a plane has no job of its own. The jobs
+   that stand after every net's (a pour's drops, a warm pad's leg, the reliefs) stand after these
+   too; in the rounds a leg is laid again at its own net's place. The price is asked node by node
+   of the nearest routed copper there
    (`field::Cell::dn1`): where that is the net's own copper, and for a via by another net's hole or
    one that cuts another net's pour, it is `--rip`'s own. Neither price is over 4.0e6 before what
    the node has worn multiplies it (`solve::yield_prices`, `Router::wear`): in the rounds, where
@@ -180,8 +185,8 @@ every run.
    clashes after the rounds is settled as before, the smaller net laid again whichever it is
    (`negotiate::run`), and so is the mending. In the first pass of a route begun from copper that
    stands, a pair's centre line and the nets the start is for (`laid_first`) pay nothing for any
-   copper, named or not. The run's note (`gives way`) says the names and the factor as they were
-   given, of the nets routed.
+   copper, named or not. The run's note (`gives way`) says which of the nets it was asked to route
+   are named, by name in the board's order, how many they are, and the factor.
    **One tolerance** (`geom::SLACK`). KiCad's DRC lets a clearance be short by 0.5 um. astar lets its
    own be short by 0.4 um of that, the same in the grid's thresholds and in every exact check of a
    piece of track against what stands beside it, pads and routed copper alike (measured exactly, piece

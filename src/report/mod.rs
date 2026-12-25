@@ -126,14 +126,14 @@ impl Router {
             let names = if left.len() <= 8 { left.join(", ") } else { format!("{}, and {} more", left[..8].join(", "), left.len() - 8) };
             self.note("not asked", 0, None, format!("{} nets were not asked for and get no copper ({}): their pads, their copper and the way out of their pins are kept clear of; whether they are joined is not looked at", left.len(), names));
         }
-        // nets named as ones that give way, of those this run routes (a pair's centre line has no pad),
-        // and the factor: the names and the number, as they were given. What they do is the help's to
+        // nets named as ones that give way, of those this run was asked to route (a pair's centre line
+        // has no pad), by name in the board's order, and the factor. What they do is the help's to
         // say, not a run's: it is not the same for every net named (a pair's place in the order, a net
         // laid first in a move, a factor of 1)
         let slow: Vec<&str> = self.sc.nets.iter().enumerate().filter(|(i, n)| self.slow.get(*i).copied().unwrap_or(false) && n.pads.len() >= 2 && n.in_scope).map(|(_, n)| n.name.as_str()).collect();
         if !slow.is_empty() {
             let names = if slow.len() <= 8 { slow.join(", ") } else { format!("{}, and {} more", slow[..8].join(", "), slow.len() - 8) };
-            self.note("gives way", 0, None, format!("named to give way, of the nets routed: {}; {} in all. --yield is {}", names, slow.len(), self.cfg.yield_mul));
+            self.note("gives way", 0, None, format!("named to give way, of the nets asked for: {}; {} in all. --yield is {}", names, slow.len(), self.cfg.yield_mul));
         }
         // pads that lie on each other are joined as they are
         for &(p, other, at) in &self.old.shorts.clone() {

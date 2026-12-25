@@ -39,17 +39,17 @@ fn the_command_takes_the_names_and_the_factor_and_the_run_says_which_nets() {
     let named = go(&["--slow", "B"]);
     assert_eq!(named.status.code(), Some(0), "{}", said(&named));
     let detail = gives_way(&plan()).expect("the run names the net that gives way");
-    assert_eq!(detail, "named to give way, of the nets routed: B; 1 in all. --yield is 4");
+    assert_eq!(detail, "named to give way, of the nets asked for: B; 1 in all. --yield is 4");
     // (of the nets named the run names those it routes: with B alone asked for, B; and the factor
     // is the one given)
     let starred = go(&["--slow", "*", "--yield", "8"]);
     assert_eq!(starred.status.code(), Some(0), "{}", said(&starred));
     let detail = gives_way(&plan()).expect("the run names the nets that give way");
-    assert_eq!(detail, "named to give way, of the nets routed: B; 1 in all. --yield is 8");
+    assert_eq!(detail, "named to give way, of the nets asked for: B; 1 in all. --yield is 8");
     let every = run(&["route", scene.as_str(), out.to_str().unwrap(), "--slow", "*", "--yield", "1"]);
     assert_eq!(every.status.code(), Some(0), "{}", said(&every));
     let detail = gives_way(&plan()).expect("the run names the nets that give way");
-    assert_eq!(detail, "named to give way, of the nets routed: A, B, G; 3 in all. --yield is 1");
+    assert_eq!(detail, "named to give way, of the nets asked for: A, B, G; 3 in all. --yield is 1");
 
     // a name no net has, and a number that is no factor: input not taken, said
     let no_net = go(&["--slow", "NOPE"]);

@@ -1490,7 +1490,7 @@ mod tests {
         assert!(r.open_nets().is_empty());
         assert!(job_of(&r, "W") > job_of(&r, "S"));
         let said: Vec<&str> = r.notes.iter().filter(|n| n.kind == "gives way").map(|n| n.detail.as_str()).collect();
-        assert_eq!(said, ["named to give way, of the nets routed: W; 1 in all. --yield is 4"]);
+        assert_eq!(said, ["named to give way, of the nets asked for: W; 1 in all. --yield is 4"]);
         let (s, w) = (mm(&r, "S"), mm(&r, "W"));
         assert!(s < 2.5, "S is {} mm", s);
         assert!(w > 20.0 && w < 23.0, "W is {} mm", w);
@@ -1690,7 +1690,7 @@ mod tests {
             assert!(r.slow[d.p as usize] && r.slow[d.n as usize] && r.slow[d.centre as usize], "{:?}: {:?}", names, r.slow);
             assert!(!r.slow[0]);
             let said: Vec<&str> = r.notes.iter().filter(|n| n.kind == "gives way").map(|n| n.detail.as_str()).collect();
-            assert_eq!(said, ["named to give way, of the nets routed: DP, DM; 2 in all. --yield is 4"], "{:?}", names);
+            assert_eq!(said, ["named to give way, of the nets asked for: DP, DM; 2 in all. --yield is 4"], "{:?}", names);
         }
         // none named: no net gives way, the centre line among them
         let r = route(scene(), &Cfg::default()).unwrap().router;
@@ -1755,11 +1755,11 @@ mod tests {
             r.notes.iter().filter(|n| n.kind == "gives way").map(|n| n.detail.clone()).collect::<Vec<_>>()
         };
         let all = said(&Cfg { slow: vec!["*".to_string()], ..Cfg::default() });
-        assert_eq!(all, ["named to give way, of the nets routed: N0, N1, N2, N3, N4, N5, N6, N7, and 2 more; 10 in all. --yield is 4"]);
+        assert_eq!(all, ["named to give way, of the nets asked for: N0, N1, N2, N3, N4, N5, N6, N7, and 2 more; 10 in all. --yield is 4"]);
         let eight = said(&Cfg { slow: (0..8).map(|i| format!("N{}", i)).collect(), ..Cfg::default() });
-        assert_eq!(eight, ["named to give way, of the nets routed: N0, N1, N2, N3, N4, N5, N6, N7; 8 in all. --yield is 4"]);
+        assert_eq!(eight, ["named to give way, of the nets asked for: N0, N1, N2, N3, N4, N5, N6, N7; 8 in all. --yield is 4"]);
         let two = said(&Cfg { slow: vec!["*".to_string()], nets: vec!["N3".to_string(), "N7".to_string()], yield_mul: 2.5, ..Cfg::default() });
-        assert_eq!(two, ["named to give way, of the nets routed: N3, N7; 2 in all. --yield is 2.5"]);
+        assert_eq!(two, ["named to give way, of the nets asked for: N3, N7; 2 in all. --yield is 2.5"]);
         let none = said(&Cfg { slow: vec!["N1".to_string()], nets: vec!["N3".to_string()], ..Cfg::default() });
         assert!(none.is_empty(), "{:?}", none);
     }
