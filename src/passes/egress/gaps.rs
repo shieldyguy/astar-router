@@ -55,8 +55,8 @@ pub struct Gaps {
     /// per layer (empty for a layer that carries no tracks): per node, its region's number + 1; 0: not free
     pub label: Vec<Vec<u32>>,
     pub regions: Vec<Region>,
-    /// the first pad's place in the exact index
-    pub pad0: usize,
+    /// each pad's place in the exact index (`Router::statics`), in the scene's order
+    pub pad_objs: Vec<u32>,
 }
 
 impl Gaps {
@@ -71,14 +71,18 @@ impl Gaps {
     pub fn open_at(&self, l: usize, y: usize, x: usize, w: usize) -> bool {
         self.region(l, y, x, w).map_or(false, |k| self.regions[k].open)
     }
+    /// The pad a piece of fixed copper is, where it is one.
+    pub fn pad_of(&self, obj: u32) -> Option<usize> {
+        self.pad_objs.binary_search(&obj).ok()
+    }
     /// What a piece of fixed copper is called.
     pub fn name(&self, r: &Router, obj: u32) -> String {
         let o = &r.statics.objs[obj as usize];
         match o.kind {
-            Kind::Pad => {
-                let p = &r.sc.pads[obj as usize - self.pad0];
-                format!("{}.{}", p.ref_, p.num)
-            }
+            Kind::Pad => match self.pad_of(obj) {
+                Some(p) => format!("{}.{}", r.sc.pads[p].ref_, r.sc.pads[p].num),
+                None => "pad".into(),
+            },
             Kind::Edge => "edge".into(),
             Kind::Hole => "hole".into(),
             Kind::Keepout => "keepout".into(),
@@ -101,7 +105,12 @@ pub fn find(r: &Router) -> Gaps {
     let gmax = GAP_TRACKS * (w + c) + c;
     let f = &r.f;
     let objs = &r.statics.objs;
-    let pad0 = r.sc.outline.len() + r.sc.holes.len() + r.sc.keepouts.len();
+    // Each pad's piece of the exact index, found and not counted: before the pads stand the board's edge,
+    // its holes, the keep-outs that are in a track's way (not every keep-out) and the copper the board
+    // came with, a piece for each stretch of it, and a pad's own hole may stand between two pads
+    // (`Router::new`). One piece of `Kind::Pad` a pad, in the scene's order.
+    let pad_objs: Vec<u32> = (0..objs.len() as u32).filter(|&i| objs[i as usize].kind == Kind::Pad).collect();
+    debug_assert_eq!(pad_objs.len(), r.sc.pads.len(), "one piece of the exact index a pad");
     let routable: u32 = r.routable.iter().fold(0, |m, &l| m | (1 << l));
     let t_def = Router::thr(f.pitch, w / 2.0, c, true);
 
@@ -319,5 +328,5 @@ pub fn find(r: &Router) -> Gaps {
             }
         }
     }
-    Gaps { gaps, wall, label, regions, pad0 }
+    Gaps { gaps, wall, label, regions, pad_objs }
 }

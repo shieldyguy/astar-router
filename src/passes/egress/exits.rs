@@ -211,7 +211,7 @@ pub fn candidates(r: &Router, gaps: &Gaps, anchors: &Anchors, d: &Demand, ws: &m
             ws.heap.push(Reverse((c0, i as u32)));
         }
     }
-    let own_obj = (gaps.pad0 + p) as u32;
+    let own_obj = gaps.pad_objs[p];
     let trace = |ws: &Work, end: usize| -> (Vec<(u16, u16)>, Vec<u32>) {
         let (mut path, mut through) = (Vec::new(), Vec::new());
         let mut i = end;
@@ -318,7 +318,7 @@ pub fn candidates(r: &Router, gaps: &Gaps, anchors: &Anchors, d: &Demand, ws: &m
             if let Some(&q) = anchors.get(&(net, (base + i) as u32)) {
                 if q as usize != p && !out.iter().any(|c| c.how == How::Join(q)) {
                     let (path, mut through) = trace(ws, i);
-                    let q_obj = gaps.pad0 as u32 + q;
+                    let q_obj = gaps.pad_objs[q as usize];
                     through.retain(|&k| gaps.gaps[k as usize].a != q_obj && gaps.gaps[k as usize].b != q_obj);
                     out.push(Cand { how: How::Join(q), layer: l as u8, len: g as f64 / 1000.0, path, via: None, gaps: through, cost: g, dead: false });
                     joins += 1;
