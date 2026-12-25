@@ -14,6 +14,13 @@ use crate::field::{DynObj, Kind, ALL_LAYERS};
 use crate::geom::{arc_points, Shape};
 use crate::scene::PathPiece;
 
+/// The copper layers a via the board came with passes, as a mask: all `nl` of them where it is through.
+/// (An area is a place on its layers: a via is in it where it passes one of them, as KiCad reads it
+/// and as astar's check does.)
+fn passes(v: &crate::scene::OldVia, nl: usize) -> u32 {
+    v.span.map_or((1u32 << nl) - 1, |(a, z)| (a.min(z)..=a.max(z)).fold(0u32, |m, l| m | (1 << l)))
+}
+
 impl Router {
     /// What other nets keep their clearance from round a via: its copper, or more where the board asks
     /// more room round a hole than the ring and the clearance give (as the router's own vias: `Router::new`).
@@ -102,7 +109,7 @@ impl Router {
         if self.pair_tab.as_ref().map_or(true, |t| !t.of_areas.contains(&true)) {
             return false;
         }
-        let all: u32 = (1u32 << self.f.nl) - 1;
+        let nl = self.f.nl;
         tracks.iter().any(|t| {
             t.path.iter().any(|p| {
                 let pts = match p {
@@ -111,7 +118,7 @@ impl Router {
                 };
                 pts.windows(2).any(|w| self.statics.in_shut_area(w[0], w[1], t.width / 2.0, 1 << t.layer, net))
             })
-        }) || vias.iter().any(|v| self.statics.in_shut_area((v.x, v.y), (v.x, v.y), v.size / 2.0, all, net))
+        }) || vias.iter().any(|v| self.statics.in_shut_area((v.x, v.y), (v.x, v.y), v.size / 2.0, passes(v, nl), net))
     }
 
     /// Copper the board came with of a net that lies in an area that keeps the net out. The run lays
@@ -122,7 +129,6 @@ impl Router {
     /// once), of which nets, in which areas, and the first piece's layer and, of several areas, its own.
     pub(crate) fn stands_shut(&self) -> Option<(u16, (f64, f64), String)> {
         let t = self.pair_tab.as_ref().filter(|t| t.of_areas.contains(&true))?;
-        let all: u32 = (1u32 << self.f.nl) - 1;
         let (mut pieces, mut nets, mut areas): (usize, Vec<u16>, Vec<usize>) = (0, Vec::new(), Vec::new());
         let mut first: Option<(u16, (f64, f64), usize, usize)> = None;
         let mut lies = |net: u16, at: (f64, f64), layer: usize, found: Vec<usize>| {
@@ -166,7 +172,7 @@ impl Router {
             }
         }
         for v in &self.sc.copper.vias {
-            lies(v.net, (v.x, v.y), usize::MAX, self.statics.shut_areas((v.x, v.y), (v.x, v.y), v.size / 2.0, all, v.net));
+            lies(v.net, (v.x, v.y), usize::MAX, self.statics.shut_areas((v.x, v.y), (v.x, v.y), v.size / 2.0, passes(v, self.f.nl), v.net));
         }
         let (net, at, layer, in_area) = first?;
         let some = |names: Vec<String>, most: usize| if names.len() <= most { names.join(", ") } else { format!("{}, and {} more", names[..most].join(", "), names.len() - most) };
@@ -300,5 +306,34 @@ impl Router {
             Some(p) => self.drop_of.get(&p).copied(),
             None => self.net_job(net),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::passes;
+    use crate::route::pairs::tests::{area, scene_on, NETS, THREE};
+    use crate::route::{Cfg, Router};
+    use crate::scene::{Keepout, OldVia};
+
+    /// A via the board came with passes every layer where it is through the board, and from one of its
+    /// two layers to the other, both with it, where it is not, whichever is given first. Warm copper
+    /// lies in an area by that: a via of a net the area keeps out, where it passes a layer of the area.
+    #[test]
+    fn a_via_lies_in_an_area_where_it_passes_one_of_its_layers() {
+        let via = |span| OldVia { net: 2, x: 10.0, y: 10.0, size: 0.6, drill: 0.3, span, locked: false };
+        assert_eq!((passes(&via(None), 4), passes(&via(None), 2)), (0b1111, 0b11));
+        assert_eq!((passes(&via(Some((0, 1))), 4), passes(&via(Some((1, 3))), 4), passes(&via(Some((3, 1))), 4), passes(&via(Some((2, 2))), 4)), (0b0011, 0b1110, 0b1110, 0b0100));
+        // L (net 2) is of LOUD, D (net 3) of no class the area names; the area: x and y from 8 to 12 on
+        // the back of four layers, closed to LOUD
+        let mut sc = scene_on(&["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"], "", THREE, "", NETS);
+        let back = Keepout { layers: vec![3], ..area(&sc, Some("LOUD"), "", &[]) };
+        sc.keepouts.push(back);
+        let r = Router::new(sc, Cfg::default()).expect("a router");
+        let (l, d) = (2u16, 3u16);
+        assert!(r.lies_shut(l, &[], &[via(None)]), "a via through the board");
+        assert!(r.lies_shut(l, &[], &[via(Some((2, 3)))]) && r.lies_shut(l, &[], &[via(Some((3, 1)))]), "one that reaches the back");
+        assert!(!r.lies_shut(l, &[], &[via(Some((0, 1)))]) && !r.lies_shut(l, &[], &[via(Some((2, 0)))]), "one that does not");
+        assert!(!r.lies_shut(d, &[], &[via(None)]), "a net the area does not keep out");
     }
 }

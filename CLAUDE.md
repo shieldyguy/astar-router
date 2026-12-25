@@ -480,11 +480,17 @@ Read its notes on stderr: it says what it ignored, but the exit code does not ch
   classes (`A.NetClass == 'X'`, `B.NetClass == 'Y'`, or both; each name a class as written, neither
   `A` nor `B` named twice, the rule naming no layer), a clearance that every way of matching gives to
   a pour, the most any rule asks from the edge, from a hole, or between holes, and a `disallow` of
-  tracks and vias that closes the courtyards of named parts to one class on one layer, but for the nets
-  it names (`A.NetClass == 'X' && A.existsOnLayer('L') && (A.intersectsFrontCourtyard('REF') || ...)
-  && A.NetName != 'N'`; no other `disallow`). Each such courtyard is a keep-out of the scene with a
-  `class` and `lets` (`docs/scene.md`). The rule is read once, into the scene: a run lays none of the
-  class's tracks and vias in the area, a move finds it where its part stands and lays again a net
+  tracks and vias that closes places of the board to one class, but for the nets it names, in two
+  forms: the courtyards of named parts on one layer (`A.NetClass == 'X' && A.existsOnLayer('L') &&
+  (A.intersectsFrontCourtyard('REF') || ...) && A.NetName != 'N'`), or the zones of a name on the
+  layers they are drawn on (`A.NetClass == 'X' && (A.intersectsArea('NAME') || ...) && A.NetName !=
+  'N'`, no layer: every zone of the name, the board's and a footprint's, a rule area or a pour, the
+  name with regard to case). No other `disallow`, and a rule is of one form. Each such courtyard or
+  zone is a keep-out of the scene with a `class` and `lets` (`docs/scene.md`), made by `io/scene.rs`
+  from the rule (`io/project.rs` `closed_by`, `Place`) and the part's courtyards (`Feet::yards`) or
+  the board's named zones (`Rest::named`); a rule area that by itself keeps nothing out is in the
+  scene only as such a rule's. The rule is read once, into the scene: a run lays none of the
+  class's tracks and vias in the area, a move finds it where its part or its zone stands and lays again a net
   whose copper it finds there, `astar check` judges the plan's copper against the scene's areas by its
   own geometry, and a pad of the class that lies in one, of a net the rule does not let in, is left
   open and said. Copper the board came with in one that the run does not move (a route moves none; a
@@ -494,7 +500,8 @@ Read its notes on stderr: it says what it ignored, but the exit code does not ch
   stood again there, and the pad is routed down outside)
   stays and is said, by `astar route`, `astar move`, `astar scoot` and `astar free`:
   `astar: IN AN AREA: N pieces ..., of NETS, in AREAS; the first ... at (X, Y)`, exit 5, the board
-  written; tracks and vias are counted, a footprint's drawing in copper is not, and an area goes by
+  written; tracks and vias are counted, a footprint's drawing in copper is not, a via is in an area
+  where it passes a layer of it (`route/warm.rs` `passes`), and an area goes by
   its name (a courtyard drawn as two outlines is one). `astar free` says it of the board it writes
   whichever way that board came to be so (with nothing lifted the board is read for the line,
   `io/free.rs` `stands_shut`), beside its 1 where a pad stays open, and of a board it does not

@@ -177,11 +177,12 @@ in a track's way; one that forbids vias alone closes its via sites; one that for
 `class` (optional): the area keeps out the nets of this class and no other net. `lets` (optional): nets it
 lets through as well as `net`; with no `class`, every net but those is kept out. Both are read of an area
 that forbids tracks, and are an error in one that does not. To a net such an area keeps out it is a
-keep-out: no track of the net on the area's layers, and no via of the net (a via has copper on every
-layer). To every other net it is not there. A pad of a net it
+keep-out: no track of the net on the area's layers, and no via of the net (a via the router lays has
+copper on every layer; one the board came with is in the area where it passes one of its layers). To
+every other net it is not there. A pad of a net it
 keeps out that lies in it is left open, and the run names the area. What it forbids of pours (`zones`) it
-forbids of every net's. A custom rule that closes parts' courtyards to a class is read as such areas
-(`docs/parity.md`).
+forbids of every net's. A custom rule that closes parts' courtyards, or named zones of the board, to a
+class is read as such areas (`docs/parity.md`).
 
 ### `copper`
 
