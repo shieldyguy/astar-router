@@ -9,7 +9,7 @@ pub mod fences;
 pub mod pairs;
 pub mod ties;
 
-use crate::route::{Node, Router};
+use crate::route::{Cfg, Node, Router};
 use std::time::Instant;
 
 pub struct Pass {
@@ -54,6 +54,17 @@ pub const FIELD: usize = PASSES.len();
 /// A pass's place in `PASSES` (and on the clock).
 pub fn index(name: &str) -> Option<usize> {
     PASSES.iter().position(|p| p.name == name)
+}
+
+/// The passes that run only where the run asks for them by name (`--with NAME`, `Cfg::with`): a way to
+/// draw that a run does not take unless it is told to.
+pub const ASKED: &[&str] = &["exits"];
+
+/// Does a run with these settings go through the pass at `i` of `PASSES`? Not through one it leaves out
+/// (`Cfg::skip`), and through one of `ASKED` only where it asks for it (`Cfg::with`).
+pub fn on(cfg: &Cfg, i: usize) -> bool {
+    let name = PASSES[i].name;
+    !cfg.skip.iter().any(|s| s == name) && (!ASKED.contains(&name) || cfg.with.iter().any(|s| s == name))
 }
 
 /// Seconds per pass. A pass that starts while another runs stops the other's clock until it is done,

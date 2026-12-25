@@ -145,7 +145,8 @@ mod tests {
         // (the fab's narrowest track is half the nets' own: there is something to narrow to, and the run
         // does not)
         sc.rules.floors.track = Some(0.1);
-        let mut r = route(sc, &Cfg { radius_mm: 0.0, ..Cfg::default() }).unwrap().router;
+        // (with its pads left by their ends, `passes::exits`: C's long run is the one the piece below is put beside)
+        let mut r = route(sc, &Cfg { radius_mm: 0.0, with: vec!["exits".to_string()], ..Cfg::default() }).unwrap().router;
         let j = (0..r.jobs.len()).find(|&j| r.sc.nets[r.jobs[j].net as usize].name == "C").unwrap();
         let drawn = |r: &crate::route::Router| -> Vec<(f64, Vec<(f64, f64)>)> { r.jobs[j].tracks.iter().map(|t| (t.width, t.pts.clone())).collect() };
         let before = drawn(&r);

@@ -6,3 +6,6 @@ __pycache__/
 /tests/golden/ccb.txt
 /tests/golden/tb150.txt
 /tests/golden/ub400.txt
+/tests/golden/ccb.exits.txt
+/tests/golden/tb150.exits.txt
+/tests/golden/ub400.exits.txt

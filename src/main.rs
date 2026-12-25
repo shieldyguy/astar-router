@@ -78,7 +78,7 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                                                                whatever copper the board has
        astar route SCENE.json PLAN.json [--pitch MM] [--weight W] [--weight-soft W] [--via MM] [--plane-via MM]
              [--share MM] [--turn MM] [--inner X] [--rip MM] [--rip-drop MM] [--fence MM] [--lane MM] [--toll X]
-             [--rounds N] [--pressure X] [--radius MM] [--seconds S] [--skip PASS] [--once] [--strict] [-v]
+             [--rounds N] [--pressure X] [--radius MM] [--seconds S] [--skip PASS] [--with PASS] [--once] [--strict] [-v]
              [--cross X] [--drops NET[,NET]] [--nets NET[,NET]] [--except NET[,NET]] [--slow NET[,NET]] [--yield X]
              [--route-on NET=LAYER[+LAYER][,...]] [--closed LAYER[,LAYER]] [--stub MM] [--tracks NET[,NET]] [--taps PIN=PAD[,...]] [--near PAD=TO[,...]] [--bypass CAP=PIN[,...]]
          pours:       a net's pour is a zone drawn on the board, on any layer, over the board or a region,
@@ -100,8 +100,13 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       other copper. After the rounds the clashes are settled with none taken; a net still
                       open then is laid through what stands in its way and may take one
          --tracks NET: the net is wired as a net though the board draws no pour of it (a ground)
-         --once: a board that stays open is not routed again whole with the pad-exit rules firmer and then
-                      without the style rules (the seconds on boards not kept): what is open is astar free's
+         --once: a board that stays open is not routed again whole (with the nets --slow names that it
+                      left open giving way no longer; with --with exits, with the pad-exit rules firmer;
+                      then without the style rules: the seconds on boards not kept): what is open is
+                      astar free's
+         --with PASS: a pass that runs only where it is asked for (astar --passes lists each as with --with).
+                      exits: a long pad is left and reached along its length, by an end, or straight across
+                      its side in line with its centre
          --rip MM:    what a way through another net's copper costs, in mm of track for each 0.5 mm of it (8; a via
                       three times that a layer), --pressure X times more each round (1.4), and once more for each
                       round nets have met at the place. In a route of the whole board a net's link takes the way
@@ -133,7 +138,10 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       way through its copper costs the other that many times less (X: 4; from 1, where
                       their place in the order is all that is left, to 100); between two that give way
                       the price is --rip's own. astar reads no net's name: the nets are the ones named
-                      here
+                      here. Where the routing leaves one of them open for want of room and not every
+                      net gives way, the board is routed once more with it, and the other net of a
+                      pair it is in, giving way no longer; that board is kept when fewer nets are
+                      open, and the run then says which nets (not with --once)
          --taps PIN=PAD: PIN's only copper is one run from PAD, a pad of its net (a sense pin at its
                       capacitor), each REF.NUM. No tie is laid on PIN, and where the run stands on the board
                       PIN gets no via of its own and nothing else of its net starts or ends on PIN or the run
@@ -159,9 +167,10 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
        astar SCENE.json PLAN.json [...]   the same; exit 0 whenever a plan was written
        astar check SCENE.json PLAN.json   astar's own exact check of a plan against its scene: exit 0 clean, 1 findings
        astar explain ...                  why a pad or a net could not be joined (not built yet: T12)
-       astar egress SCENE.json [--pitch MM] [--skip PASS] [--part REF] [-v]
+       astar egress SCENE.json [--pitch MM] [--skip PASS] [--with PASS] [--part REF] [-v]
                                           the egress plan of a scene, before any copper; exit 1 on a deficit
-       astar --passes                     the passes, in the order they run";
+       astar --passes                     the passes, in the order they run; --skip PASS leaves one out, and one
+                                          listed as with --with PASS runs only where the run asks for it";
 
 fn usage() -> ! {
     eprintln!("{}", USAGE);
@@ -493,9 +502,17 @@ fn route_command(args: &[String], old_form: bool, cfg: Cfg, free: Option<astar::
                     _ => refuse(&format!("--skip takes the name of a pass: {}", PASSES.iter().map(|p| p.name).collect::<Vec<_>>().join(", "))),
                 }
             }
+            "--with" => {
+                i += 1;
+                match args.get(i) {
+                    Some(name) if astar::passes::ASKED.contains(&name.as_str()) => cfg.with.push(name.clone()),
+                    _ => refuse(&format!("--with takes the name of a pass that runs only where it is asked for: {}", astar::passes::ASKED.join(", "))),
+                }
+            }
             "--passes" => {
                 for p in PASSES {
-                    println!("{:<7} {:<7} {}", p.name, p.step.stage(), p.about);
+                    let asked = if astar::passes::ASKED.contains(&p.name) { format!("with --with {}: ", p.name) } else { String::new() };
+                    println!("{:<7} {:<7} {}{}", p.name, p.step.stage(), asked, p.about);
                 }
                 std::process::exit(exit::WHOLE);
             }

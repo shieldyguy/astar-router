@@ -153,11 +153,14 @@ pub struct Router {
     /// came with, and the pad each is on (`passes::drops`, `Router::down_nodes`)
     pub(crate) down: HashMap<u16, std::rc::Rc<HashMap<Node, usize>>>,
     /// pad -> its plane drop job
-    /// the board is routed with the exit rule left out, because with it this many nets stayed open (`drive`)
+    /// the board is routed with the style rules left out, because with them this many nets stayed open (`drive`)
     pub(crate) sides: Option<usize>,
     /// Some(n): this board was routed with a pad's side dear to cross (`Cfg::exit_firm_mm`), after n
     /// nets stayed open with it cheap (`drive::board`)
     pub(crate) by_ends: Option<usize>,
+    /// Some(n): this board was routed with the nets of `Cfg::stand` giving way no longer, after n nets
+    /// stayed open while they gave way (`drive::board`)
+    pub(crate) stood: Option<usize>,
     /// the tracks and vias the board came with, in islands (`old`)
     pub(crate) old: old::Old,
     /// the pieces laid between neighbouring pins of one part on one net (`passes::ties`): the net, the piece
@@ -466,11 +469,16 @@ pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
     }
     // (a pair is one thing: its two nets give way together or not at all, on every board and in every
     // run, whether or not this run lays them as a pair)
-    let gives = |i: u16| cfg.slow.iter().any(|p| like(p, &sc.nets[i as usize].name));
+    let gives = |i: u16| cfg.gives_way(&sc.nets[i as usize].name);
     for pair in &sc.pairs {
         if gives(pair.p) != gives(pair.n) {
             let (one, other) = if gives(pair.p) { (pair.p, pair.n) } else { (pair.n, pair.p) };
-            return Err(format!("--slow names {}, one net of the pair {}, and not {}: name the two, or neither", sc.nets[one as usize].name, pair.name, sc.nets[other as usize].name));
+            let (one, other) = (&sc.nets[one as usize].name, &sc.nets[other as usize].name);
+            // (the two are named, and one of them alone gives way no longer: `Cfg::stand`)
+            if cfg.slow.iter().any(|p| like(p, other)) {
+                return Err(format!("{} gives way no longer and {}, the other net of the pair {}, still gives way: the two together, or neither", other, one, pair.name));
+            }
+            return Err(format!("--slow names {}, one net of the pair {}, and not {}: name the two, or neither", one, pair.name, other));
         }
     }
     for (pad, to) in &cfg.near {
@@ -746,7 +754,7 @@ impl Router {
             sc.nets[i].clearance = most;
         }
         // the pairs that run side by side, each with a net of its own for its centre line (`duo`)
-        let (duos, duo_notes) = duo::plan(&mut sc, cfg.skip.iter().any(|s| s == "pairs"));
+        let (duos, duo_notes) = duo::plan(&mut sc, !crate::passes::index("pairs").map_or(false, |i| crate::passes::on(&cfg, i)));
         let clr = sc.rules.clearance;
         let (minx, miny, maxx, maxy) = extent(&sc);
         // how far an object's distance must be known: the widest track's half-width plus its clearance, and
@@ -978,7 +986,7 @@ impl Router {
         let slow: Vec<bool> = if cfg.slow.is_empty() {
             Vec::new()
         } else {
-            let mut v: Vec<bool> = sc.nets.iter().enumerate().map(|(i, n)| i != 0 && cfg.slow.iter().any(|p| like(p, &n.name))).collect();
+            let mut v: Vec<bool> = sc.nets.iter().enumerate().map(|(i, n)| i != 0 && cfg.gives_way(&n.name)).collect();
             for d in &duos {
                 v[d.centre as usize] = v[d.p as usize] && v[d.n as usize];
             }
@@ -1021,6 +1029,7 @@ impl Router {
             drop_of: HashMap::new(),
             sides: None,
             by_ends: None,
+            stood: None,
             old: old::Old::default(),
             ties: Vec::new(),
             bypass_ok: Vec::new(),

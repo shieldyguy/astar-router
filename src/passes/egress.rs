@@ -2,7 +2,7 @@
 //! toward where; a way out for each; and where there are not enough of them (plan/T04-egress.md).
 //!
 //! ```text
-//! astar egress SCENE.json [--pitch MM] [--skip PASS] [--part REF] [-v]
+//! astar egress SCENE.json [--pitch MM] [--skip PASS] [--with PASS] [--part REF] [-v]
 //! ```
 //!
 //! prints the plan and exits 0, 1 when a pad has no way out (a deficit), 2 when the scene cannot be taken.
@@ -61,7 +61,7 @@ pub struct Deficit {
 pub fn prepare(sc: Scene, cfg: &Cfg) -> Result<Router, Error> {
     crate::route::check(&sc, cfg).map_err(Error::BadInput)?;
     crate::route::unpoured(&sc, cfg).map_err(Error::BadInput)?;
-    let on = |i: usize| !cfg.skip.iter().any(|s| s == PASSES[i].name);
+    let on = |i: usize| super::on(cfg, i);
     let mut r = Router::new(sc, cfg.clone()).map_err(Error::BadInput)?;
     for (i, p) in PASSES.iter().enumerate() {
         if let (Step::Plan(f), true) = (p.step, on(i)) {
@@ -378,7 +378,7 @@ impl Egress {
 
 /// `astar egress`: the egress plan of a scene, printed. Returns the exit code.
 pub fn command(args: &[String]) -> i32 {
-    const USAGE: &str = "usage: astar egress SCENE.json [--pitch MM] [--skip PASS] [--part REF] [-v]\n         exit: 0 every pad has a way out, 1 a deficit, 2 the input could not be taken";
+    const USAGE: &str = "usage: astar egress SCENE.json [--pitch MM] [--skip PASS] [--with PASS] [--part REF] [-v]\n         exit: 0 every pad has a way out, 1 a deficit, 2 the input could not be taken";
     let mut cfg = Cfg::default();
     let (mut file, mut only, mut verbose) = (None, None, false);
     let mut i = 0;
@@ -394,6 +394,10 @@ pub fn command(args: &[String]) -> i32 {
             },
             "--skip" => match next(&mut i) {
                 Some(s) if PASSES.iter().any(|p| p.name == s) => cfg.skip.push(s.clone()),
+                _ => return bad(USAGE),
+            },
+            "--with" => match next(&mut i) {
+                Some(s) if super::ASKED.contains(&s.as_str()) => cfg.with.push(s.clone()),
                 _ => return bad(USAGE),
             },
             "--part" => match next(&mut i) {
@@ -431,4 +435,21 @@ pub fn command(args: &[String]) -> i32 {
 fn bad(what: &str) -> i32 {
     eprintln!("{}", what);
     crate::exit::BAD_INPUT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_board_the_plan_is_made_of_is_the_one_the_run_would_route() {
+        // the pass that leaves a long pad by an end plans each such pad's ways in (`Costs::exits`). The
+        // board the egress plan is made of has them where the run asks for the pass and nowhere else,
+        // as the route's own board has (`passes::on`)
+        let sc = || Scene::load(&format!("{}/tests/scenes/exit_end.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let exits = || vec!["exits".to_string()];
+        assert!(prepare(sc(), &Cfg::default()).unwrap().costs.exits.is_empty());
+        assert!(!prepare(sc(), &Cfg { with: exits(), ..Cfg::default() }).unwrap().costs.exits.is_empty());
+        assert!(prepare(sc(), &Cfg { with: exits(), skip: exits(), ..Cfg::default() }).unwrap().costs.exits.is_empty());
+    }
 }

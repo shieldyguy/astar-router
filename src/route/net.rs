@@ -1480,6 +1480,94 @@ mod tests {
         assert!(w < 20.5, "W is {} mm", w);
     }
 
+    /// A net named to give way that the settings say gives way no longer (`Cfg::stand`) is a net like
+    /// the others: the board is the one routed with no net named, and the run says nothing of nets
+    /// that give way. By its whole name: a star there names no net.
+    #[test]
+    fn a_net_that_gives_way_no_longer_is_routed_as_one_not_named() {
+        let w = "W".to_string();
+        let stands = route(lane(false), &Cfg { slow: vec![w.clone()], stand: vec![w.clone()], ..cfg(false, 12.0) }).unwrap().router;
+        let plain = route(lane(false), &cfg(false, 12.0)).unwrap().router;
+        assert_eq!(copper(&stands), copper(&plain));
+        assert!(stands.slow.iter().all(|s| !s) && stands.notes.iter().all(|n| n.kind != "gives way"));
+        let named = gives("W", 12.0);
+        assert_ne!(copper(&named), copper(&plain));
+        let star = route(lane(false), &Cfg { slow: vec![w], stand: vec!["*".to_string()], ..cfg(false, 12.0) }).unwrap().router;
+        assert_eq!(copper(&star), copper(&named));
+    }
+
+    /// The nets the next routing of a board lets stand (`drive::owed`): of the nets left open for want
+    /// of room, the ones that give way, and with a pair's net its mate; and what the board says to the
+    /// loop over the further routings (`drive::seen`). The open pads are planted here: no board this
+    /// small leaves a net that gives way open, since the last laying of the rounds takes what stands
+    /// in its way.
+    #[test]
+    fn a_net_that_gives_way_and_is_left_open_is_owed_its_way() {
+        use crate::route::drive::{owed, seen};
+        let pad = |r: &crate::route::Router, name: &str| r.sc.pads.iter().position(|p| p.ref_ == name).unwrap();
+        let mut r = gives("W", 12.0);
+        assert_eq!(seen(&r), (0, false));
+        assert!(owed(&r).is_empty());
+        let (js, jw) = (job_of(&r, "S"), job_of(&r, "W"));
+        // S, which does not give way, with a pad open: another routing could join it, and no net is
+        // owed its way
+        let p = pad(&r, "S2");
+        r.jobs[js].open.push(p);
+        assert_eq!(seen(&r), (1, true));
+        assert!(owed(&r).is_empty());
+        // (nor could a board whose routing was ended gain by another: `Router::halt`)
+        r.halt = true;
+        assert_eq!(seen(&r), (1, false));
+        r.halt = false;
+        // (a pad the board itself walls in is open whatever the routing)
+        r.jobs[js].walled.push(p);
+        assert_eq!(seen(&r), (1, false));
+        r.jobs[js].walled.clear();
+        // W with a pad open is owed its way, and not where the board itself walls the pad in
+        let p = pad(&r, "W2");
+        r.jobs[jw].open.push(p);
+        assert_eq!(seen(&r), (2, true));
+        assert_eq!(owed(&r), ["W"]);
+        r.jobs[jw].walled.push(p);
+        assert!(owed(&r).is_empty());
+        // where every net gives way none stands behind another: no net is owed its way
+        let mut r = route(lane(false), &Cfg { slow: vec!["*".to_string()], ..cfg(false, 12.0) }).unwrap().router;
+        let jw = job_of(&r, "W");
+        let p = pad(&r, "W2");
+        r.jobs[jw].open.push(p);
+        assert_eq!(seen(&r), (1, true));
+        assert!(owed(&r).is_empty());
+        // a pair gives way as one. Laid as two nets, one of them open brings its mate. (The scene of a
+        // pair, and with it a third net, X, that does not give way.)
+        let text = std::fs::read_to_string(format!("{}/tests/scenes/pair.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let x = |n: u32, at: f64| {
+            format!(
+                r#"{{"ref": "X{n}", "num": "1", "net": "X", "at": [{at}, 10.5], "fp": [{at}, 10.5], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, 10.2], [{}, 10.2], [{}, 10.8], [{}, 10.8]], "r": 0}}}}"#,
+                at - 0.3,
+                at + 0.3,
+                at + 0.3,
+                at - 0.3
+            )
+        };
+        let text = text.replacen("\"nets\": [", "\"nets\": [{\"name\": \"X\"}, ", 1).replacen("\"pads\": [", &format!("\"pads\": [{}, {}, ", x(1, 10.0), x(2, 14.0)), 1);
+        assert!(text.contains("{\"name\": \"X\"}") && text.contains("\"ref\": \"X2\""));
+        let scene = || Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+        let both = vec!["DP".to_string(), "DM".to_string()];
+        let mut r = route(scene(), &Cfg { slow: both.clone(), skip: vec!["pairs".into()], ..Cfg::default() }).unwrap().router;
+        assert!(owed(&r).is_empty());
+        let j = job_of(&r, "DM");
+        let p = r.sc.nets[r.jobs[j].net as usize].pads[0];
+        r.jobs[j].open.push(p);
+        assert_eq!(owed(&r), ["DM", "DP"]);
+        // and laid as a pair the same: the pair is routed by the jobs of its two nets
+        let mut r = route(scene(), &Cfg { slow: both, ..Cfg::default() }).unwrap().router;
+        assert_eq!(r.duos.len(), 1);
+        let j = job_of(&r, "DP");
+        let p = r.sc.nets[r.jobs[j].net as usize].pads[0];
+        r.jobs[j].open.push(p);
+        assert_eq!(owed(&r), ["DP", "DM"]);
+    }
+
     /// A net that gives way is laid after the others, and round them. At 12 mm of track for each
     /// 0.5 mm S takes the ring round W where neither is named
     /// (`a_link_goes_round_where_the_way_through_costs_more`): W is the wider and is laid first. With W
@@ -1718,6 +1806,10 @@ mod tests {
         let sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
         let r = route(sc, &Cfg { slow: vec!["DP".to_string(), "DM".to_string()], skip: vec!["pairs".into()], ..Cfg::default() }).unwrap().router;
         assert!(r.duos.is_empty() && r.slow.iter().filter(|&&s| s).count() == 2, "{:?}", r.slow);
+        // (nor does one of the two give way no longer where its mate still does, `Cfg::stand`)
+        let sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+        let said = route(sc, &Cfg { slow: vec!["DP".to_string(), "DM".to_string()], stand: vec!["DP".to_string()], ..Cfg::default() }).err().map(|e| e.to_string()).unwrap_or_default();
+        assert_eq!(said, "DP gives way no longer and DM, the other net of the pair USB, still gives way: the two together, or neither");
     }
 
     /// Ten nets, each two pads 4 mm apart in a row of its own, one layer.

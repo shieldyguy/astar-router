@@ -87,3 +87,42 @@ fn the_passes_are_listed_in_order() {
     let names: Vec<String> = String::from_utf8_lossy(&o.stdout).lines().map(|l| l.split_whitespace().next().unwrap_or("").to_string()).collect();
     assert_eq!(names, ["ties", "fences", "exits", "cross", "drops", "pairs", "route", "tight", "arcs"]);
 }
+
+#[test]
+fn a_pass_that_runs_only_where_asked_is_asked_for_by_name_and_said() {
+    // asked for: taken, and said on stderr and in the plan
+    let (code, err, plan) = astar(&["route", &fixture("exit_end.json"), "--with", "exits"], true);
+    assert_eq!(code, 0, "{}", err);
+    assert!(err.contains("astar: passes asked for: exits") && plan.contains("\"asked\": [\"exits\"]"), "{}", err);
+    // not asked for: neither
+    let (code, err, plan) = astar(&["route", &fixture("exit_end.json")], true);
+    assert_eq!(code, 0, "{}", err);
+    assert!(!err.contains("asked for") && plan.contains("\"asked\": []"), "{}", err);
+    // asked for and left out: left out, and said as left out; asked for twice: said once
+    let (code, err, plan) = astar(&["route", &fixture("exit_end.json"), "--with", "exits", "--skip", "exits"], true);
+    assert_eq!(code, 0, "{}", err);
+    assert!(!err.contains("asked for") && plan.contains("\"asked\": []") && plan.contains("\"skipped\": [\"exits\"]"), "{}", err);
+    let (code, err, plan) = astar(&["route", &fixture("exit_end.json"), "--with", "exits", "--with", "exits"], true);
+    assert_eq!(code, 0, "{}", err);
+    assert!(err.contains("astar: passes asked for: exits\n") && plan.contains("\"asked\": [\"exits\"]"), "{}", err);
+    // a pass that runs anyway cannot be asked for, nor can a name that is no pass
+    for name in ["fences", "nope"] {
+        let (code, err, plan) = astar(&["route", &fixture("exit_end.json"), "--with", name], true);
+        assert_eq!(code, 2, "{}: {}", name, err);
+        assert!(err.contains("--with takes the name of a pass that runs only where it is asked for: exits") && plan.is_empty(), "{}: {}", name, err);
+    }
+    // the egress plan takes the same word and refuses the same
+    let egress = |with: &str| {
+        let o = Command::new(env!("CARGO_BIN_EXE_astar")).args(["egress", &fixture("exit_end.json"), "--with", with]).output().unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    assert!(matches!(egress("exits").0, Some(0) | Some(1)), "{:?}", egress("exits"));
+    let (code, err) = egress("fences");
+    assert!(code == Some(2) && err.starts_with("usage: astar egress"), "{:?}: {}", code, err);
+    // the list of passes marks it, and it alone
+    let o = Command::new(env!("CARGO_BIN_EXE_astar")).arg("--passes").output().unwrap();
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    let marked: Vec<&str> = text.lines().filter(|l| l.contains("with --with")).map(|l| l.split_whitespace().next().unwrap_or("")).collect();
+    assert_eq!(marked, ["exits"], "{}", text);
+    assert!(text.lines().any(|l| l.starts_with("exits") && l.contains(" with --with exits: a long pad")), "{}", text);
+}

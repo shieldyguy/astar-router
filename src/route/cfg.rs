@@ -43,6 +43,10 @@ pub struct Cfg {
     pub except: Vec<String>,
     /// the nets that give way (`--slow`): lines that are set and stay, which may be any length
     pub slow: Vec<String>,
+    /// nets that give way no longer though `slow` names them, each by its whole name: a run sets it
+    /// for the nets its routing left open while they gave way, and routes the board once more
+    /// (`drive::board`)
+    pub stand: Vec<String>,
     /// how many times more a net that gives way pays to stand in the copper of one that does not, and
     /// how many times less the other pays to stand in its copper (`--yield`): 1, where their place in
     /// the order is all that is left, to 100
@@ -94,6 +98,9 @@ pub struct Cfg {
     pub radius_mm: f64,
     /// passes left out, by name (`passes::PASSES`)
     pub skip: Vec<String>,
+    /// passes that run only where they are asked for (`passes::ASKED`) and that this run asks for, by
+    /// name; one that is also left out is left out
+    pub with: Vec<String>,
     /// a board that stays open is routed the once, not again with the style rules eased (`drive::board`):
     /// for a caller that has its own next move for an open net (`io::free` lifts more)
     pub once: bool,
@@ -135,6 +142,7 @@ impl Default for Cfg {
             nets: Vec::new(),
             except: Vec::new(),
             slow: Vec::new(),
+            stand: Vec::new(),
             yield_mul: 4.0,
             route_on: Vec::new(),
             closed: Vec::new(),
@@ -157,6 +165,7 @@ impl Default for Cfg {
             budget_s: 0.0,
             radius_mm: 1.0,
             skip: Vec::new(),
+            with: Vec::new(),
             once: false,
             pairs_at: None,
             max_cells: 120_000_000,
@@ -166,6 +175,12 @@ impl Default for Cfg {
 }
 
 impl Cfg {
+    /// Does the run name this net as one that gives way (`slow`), and not as one that gives way no
+    /// longer (`stand`)?
+    pub(crate) fn gives_way(&self, name: &str) -> bool {
+        self.slow.iter().any(|p| super::like(p, name)) && !self.stand.iter().any(|s| s == name)
+    }
+
     /// Are these settings the router can run with? The first thing wrong is the error.
     pub fn check(&self) -> Result<(), String> {
         if !(0.01..=1.0).contains(&self.pitch) {
@@ -214,6 +229,9 @@ impl Cfg {
         }
         if let Some(s) = self.skip.iter().find(|s| crate::passes::index(s).is_none()) {
             return Err(format!("no pass is called {}: the passes are {}", s, crate::passes::PASSES.iter().map(|p| p.name).collect::<Vec<_>>().join(", ")));
+        }
+        if let Some(s) = self.with.iter().find(|s| !crate::passes::ASKED.contains(&s.as_str())) {
+            return Err(format!("{} is not a pass that runs only where it is asked for: those are {}", s, crate::passes::ASKED.join(", ")));
         }
         Ok(())
     }

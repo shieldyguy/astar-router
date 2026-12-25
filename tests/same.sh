@@ -7,6 +7,9 @@
 #
 # The golden of a board is one line a net: the sha256 of the net's tracks and vias as the plan gives
 # them, and one line for the planes. `timing_s`, `summary` and `left_out` are not part of it.
+# A board is routed twice: as a run that asks for nothing (golden NAME.txt), and with --with exits, the
+# pass that runs only where it is asked for (golden NAME.exits.txt; where there is none, that run is
+# skipped, and said).
 # Exit 0: every board's copper is the golden's. Exit 1: it is not, or a board could not be routed.
 #
 # The repo carries dock and g474 (corpus/boards). ccb, tb150 and ub400 are not in it: where a router-bench
@@ -69,28 +72,41 @@ fi
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/astar-same.XXXXXX") || exit 1
 fail=0
+RAN=""
 for b in $BOARDS; do
     scene=$(scene_of "$b")
-    "$ASTAR_BIN" route "$scene" "$TMP/$b.json" 2> "$TMP/$b.err"
-    rc=$?
-    # 0 every net joined, 1 nets open, 3 a stub narrower than asked: a plan was written each time
-    if [ "$rc" != 0 ] && [ "$rc" != 1 ] && [ "$rc" != 3 ]; then
-        echo "same.sh: FAIL: $b: the router exited with an error:" >&2
-        tail -n 5 "$TMP/$b.err" >&2
-        fail=1
-        continue
-    fi
-    if [ ! -s "$TMP/$b.json" ]; then
-        echo "same.sh: FAIL: $b: the router wrote no plan" >&2
-        fail=1
-    fi
+    for v in "" .exits; do
+        n="$b$v"
+        if [ -n "$v" ] && [ "$record" != 1 ] && [ ! -s "$GOLDEN/$n.txt" ]; then
+            echo "same.sh: skip  $n: no golden here (tests/same.sh --record makes one)"
+            continue
+        fi
+        if [ -n "$v" ]; then
+            "$ASTAR_BIN" route "$scene" "$TMP/$n.json" --with exits 2> "$TMP/$n.err"
+        else
+            "$ASTAR_BIN" route "$scene" "$TMP/$n.json" 2> "$TMP/$n.err"
+        fi
+        rc=$?
+        # 0 every net joined, 1 nets open, 3 a stub narrower than asked: a plan was written each time
+        if [ "$rc" != 0 ] && [ "$rc" != 1 ] && [ "$rc" != 3 ]; then
+            echo "same.sh: FAIL: $n: the router exited with an error:" >&2
+            tail -n 5 "$TMP/$n.err" >&2
+            fail=1
+            continue
+        fi
+        if [ ! -s "$TMP/$n.json" ]; then
+            echo "same.sh: FAIL: $n: the router wrote no plan" >&2
+            fail=1
+        fi
+        RAN="$RAN $n"
+    done
 done
 if [ "$fail" != 0 ]; then
     echo "same.sh: FAIL (plans kept in $TMP)" >&2
     exit 1
 fi
 
-python3 - "$TMP" "$GOLDEN" "$record" $BOARDS <<'EOF'
+python3 - "$TMP" "$GOLDEN" "$record" $RAN <<'EOF'
 import hashlib, json, os, sys
 
 tmp, golden, record, boards = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4:]
@@ -126,7 +142,7 @@ for b in boards:
     want = open(path).read().split("\n")
     want = [w for w in want if w]
     if got == want:
-        print("same.sh: ok    %-6s %d nets, the copper is the golden's" % (b, len(got) - 1))
+        print("same.sh: ok    %-11s %d nets, the copper is the golden's" % (b, len(got) - 1))
         continue
     bad += 1
     g = {l.split("  ", 1)[1]: l.split("  ", 1)[0] for l in got}
@@ -135,7 +151,7 @@ for b in boards:
     gone = sorted(k for k in w if k not in g)
     new = sorted(k for k in g if k not in w)
     order = not changed and not gone and not new
-    print("same.sh: FAIL  %-6s THE COPPER DIFFERS FROM THE GOLDEN: %d nets changed, %d gone, %d new%s"
+    print("same.sh: FAIL  %-11s THE COPPER DIFFERS FROM THE GOLDEN: %d nets changed, %d gone, %d new%s"
           % (b, len(changed), len(gone), len(new), "; the same nets in another order" if order else ""))
     for label, names in (("changed", changed), ("gone", gone), ("new", new)):
         if names:
@@ -148,5 +164,5 @@ if [ "$rc" != 0 ]; then
     exit 1
 fi
 rm -rf "$TMP"
-[ "$record" = 1 ] && echo "same.sh: golden recorded" || echo "same.sh: PASS: the copper of$BOARDS is identical to the golden"
+[ "$record" = 1 ] && echo "same.sh: golden recorded" || echo "same.sh: PASS: the copper of$RAN is identical to the golden"
 exit 0
