@@ -48,7 +48,9 @@ KiCad's; where it is wrong about the board, the line says so.
 The reader's notes (`source.notes`, and `astar: board:` lines on stderr) name what it could not say:
 
 - rule areas that keep out neither tracks nor vias (zones, pads or footprints only): not in the scene, since
-  until the router reads `forbid` every keep-out keeps tracks and vias out;
+  until the router reads `forbid` every keep-out keeps tracks and vias out. Those that a custom rule
+  closes to a class by their name (below) are not counted among them: such an area is in the scene as
+  that rule's keep-out, or its rule is named as one that is not read;
 - custom rules of the `.kicad_dru` it cannot read, by name. Read: a clearance or a width with no condition,
   on all layers or on some (`rules.layers`); a clearance between named classes (`class_pairs`): a condition
   of `A.NetClass == 'X'`, of `B.NetClass == 'Y'`, or of the two joined by `&&`, where each name is a class
@@ -57,11 +59,13 @@ The reader's notes (`source.notes`, and `astar: board:` lines on stderr) name wh
   the rule names no layer (KiCad holds such a rule on that layer; it is not read), with
   the layers on which the pair came after the layer's clearance in the file (`over`: of two rules that
   match, the later holds); the most any rule asks from the edge, a hole, or between holes (`rules.edge`,
-  `hole_clearance`, `hole_to_hole`); a rule that closes the courtyards of parts to the tracks and vias of
-  a class, in one form: `(constraint disallow track via)`, no `(layer)` clause, and a condition whose
-  terms, joined by `&&` in any order, are `A.NetClass == 'X'` once, `A.existsOnLayer('L')` once, one
-  `A.intersectsFrontCourtyard('REF')` or several joined by `||` inside one bracket, and any number of
-  `A.NetName != 'N'`. Each courtyard a named part draws on its own side (KiCad's front courtyard is the
+  `hole_clearance`, `hole_to_hole`); a rule that closes the courtyards of parts, or named areas, to the
+  tracks and vias of a class, in two forms: `(constraint disallow track via)`, no `(layer)` clause, and
+  a condition whose terms, joined by `&&` in any order, are `A.NetClass == 'X'` once, any number of
+  `A.NetName != 'N'`, and either `A.existsOnLayer('L')` once with one
+  `A.intersectsFrontCourtyard('REF')` or several joined by `||` inside one bracket, or no layer and one
+  `A.intersectsArea('NAME')` or several joined by `||` inside one bracket. A rule is of one form:
+  courtyards and areas in one rule, or a layer beside an area, are not read. Each courtyard a named part draws on its own side (KiCad's front courtyard is the
   front in the part's own frame) is a keep-out on layer L named `RULE (REF)` that forbids tracks and
   vias, with `class` X and `lets` the nets N (`keepouts`), made where the part stands each time a board
   is read: after a part is moved the area is where the part is. X is a class of the project as written
@@ -71,9 +75,25 @@ The reader's notes (`source.notes`, and `astar: board:` lines on stderr) name wh
   here, and is said in a note. KiCad reads a name with `*` or `?` in it as a pattern: a rule that
   lets in such a name, or names such a layer (`'*.Cu'`), is not read. A reference is a plain one: a
   wildcard, a library id and `${Class:NAME}` are not read. A named part that is not on the board, or
-  draws no courtyard on its own side, is said in a note and the rule holds of the others. No other
-  `disallow` is read (another kind of item, `intersectsBackCourtyard`, `B`, an `||` outside the one
-  bracket). A rule KiCad would match nothing with (a class or a layer the board does not have) is
+  draws no courtyard on its own side, is said in a note and the rule holds of the others.
+  An area NAME is every zone of that name that is on a copper layer, the board's own and those a
+  footprint carries, whatever else the zone is (a rule area that keeps something out or nothing, a
+  pour): each is a keep-out named `RULE (NAME)` on the copper layers the zone is drawn on, its outline
+  as drawn with its holes cut in, that forbids tracks and vias, with `class` X and `lets` the nets N.
+  This is KiCad's `intersectsArea` (pcbexpr_functions.cpp, `searchAreas` and `collidesWithArea`, and
+  KiCad 10.0.6's DRC on a board of twenty-one such rules): a track is in an area when it overlaps the
+  outline on a layer of the zone, a via when it does on a layer it passes; a zone's name is matched
+  with regard to case, where a net's and a class's are matched without. KiCad draws the outline in by
+  half a micron before it looks, so copper that only touches it is out; astar keeps copper a micron
+  off the outline as drawn, as off any keep-out. The area is the board's and stays where it is drawn;
+  a zone a footprint carries is read where its part stands. A name that no zone on a copper layer has
+  is said in a note, by the rule's name, and the rule holds of the others. Not read: a name KiCad
+  takes as something other than a zone's name (`A` or `B`, the rule's own two items; 36 hex digits
+  and dashes, a zone's uuid; a name with `*` or `?`, a pattern), and a layer beside an area
+  (`A.existsOnLayer('L') && A.intersectsArea('NAME')` holds of a via that is on L and passes a layer
+  of the zone, which one area on its layers cannot say; the zone's own layers say where). No other
+  `disallow` is read (another kind of item, `intersectsBackCourtyard`, `enclosedByArea`,
+  `intersectsKeepout`, `B`, an `||` outside the one bracket). A rule KiCad would match nothing with (a class or a layer the board does not have) is
   said as any rule not read, and `(severity ignore)` is not looked at: the rule is kept;
 - net class patterns that look like regular expressions and match nothing as wildcards;
 - copper text, non-plated holes with copper round them, zones that do not connect to pads at all, scaled

@@ -256,19 +256,29 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
   clearance, which takes the rule's place on that layer) the route keeps the larger, and `-v` says so
   for a rule that asks less than the nets of its classes keep (`rule:`). A track width for one layer
   is not used.
-- A custom rule that closes the courtyards of parts to the tracks and vias of one class
-  (`(constraint disallow track via)`, in the one form `docs/parity.md` gives) is kept: inside a named
-  part's courtyard a run lays no track of the class's nets on the rule's layer and no via of theirs,
-  but for the nets the rule lets in, and a move does not stand a net's copper there again: the net
-  comes up and is laid outside. The area is the courtyard as drawn, and copper stays wholly out of
-  it. It is where its part stands, after a move as before. The rule is read once, into the scene, and
+- A custom rule that closes the courtyards of parts, or named areas of the board, to the tracks and
+  vias of one class (`(constraint disallow track via)`, in the two forms `docs/parity.md` gives) is
+  kept: inside a named part's courtyard a run lays no track of the class's nets on the rule's layer
+  and no via of theirs, but for the nets the rule lets in, and a move does not stand a net's copper
+  there again: the net comes up and is laid outside. The area is the courtyard as drawn, and copper
+  stays wholly out of it. It is where its part stands, after a move as before.
+  A named area (`A.intersectsArea('NAME')`) is every zone of that name as it is drawn, on the copper
+  layers it is drawn on: the board's zones and those a footprint carries, a rule area (one that by
+  itself keeps nothing out, too) or a pour. A run lays no track of the class's nets in it on those
+  layers and no via of theirs, since a via passes every layer. It is the board's: it stays where it
+  is drawn when a part moves, and a zone a footprint carries goes with its part. A name is a zone's
+  with regard to case, as KiCad matches it, and a name that no zone on a copper layer has is said in
+  a note by the rule's name. A rule area that keeps out neither tracks, vias nor pours is not in the
+  scene unless such a rule names it; the run says how many there are that none names.
+  The rule is read once, into the scene, and
   `astar check` judges the plan's copper against the scene's areas by its own geometry, as against a
-  keep-out. A pad of the class that lies in such a courtyard, of a net the rule does not let in, is
-  left open, and the run names the rule and the part.
+  keep-out. A pad of the class that lies in such an area, of a net the rule does not let in, is
+  left open, and the run names the rule and the part or the zone.
   Copper the board came with that lies in such an area and that the run does not move stays, and is
   said: `astar: IN AN AREA: ...` with how many pieces (tracks and vias; a footprint's drawing in
-  copper is neither), of which nets, in which areas (an area by its name: a courtyard drawn as two
-  outlines is one), and the first piece's net, place, layer and area, and the run ends 5 with the
+  copper is neither; a track is in an area on a layer of the area, a via where it passes one), of
+  which nets, in which areas (an area by its name: a courtyard drawn as two outlines is one, and so
+  are two zones of one name), and the first piece's net, place, layer and area, and the run ends 5 with the
   board written (`astar route`, `astar move`, `astar scoot`, `astar free`). `astar free` says it of
   the board it writes whichever way that board came to be so, with nothing lifted too; where a pad
   stays open the line stands beside its 1, and of a board it does not write it says nothing. A

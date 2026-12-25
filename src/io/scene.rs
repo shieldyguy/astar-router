@@ -106,7 +106,9 @@ pub fn read(path: &str) -> Result<Read, String> {
 pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, String> {
     let mut b = Board::open(text)?;
     let feet = b.feet();
-    let rest = b.rest(&feet);
+    // (the areas the custom rules close to a class by their names: `Place::Areas`)
+    let closing: Vec<&str> = pro.closed.iter().flat_map(|r| match &r.place { super::project::Place::Areas(names) => names.iter().map(|n| n.as_str()).collect(), _ => Vec::new() }).collect();
+    let rest = b.rest(&feet, &closing);
 
     // the rules: the Default class, held up by the board's minimums
     let dc = pro.default_class().clone();
@@ -301,15 +303,22 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
             _ => unread.push(super::project::Unread { name: r.name.clone(), asks: r.clearance.map(|v| ("clearance".to_string(), Some(v))).into_iter().chain(r.track.map(|v| ("track_width".to_string(), Some(v)))).collect() }),
         }
     }
-    // the rules that keep a class out of parts' courtyards: the courtyard a part draws on its own side
-    // is an area closed to the tracks and vias of the class's nets on the layer the rule names, but for
-    // the nets the rule lets in. The area is made where the part is, each time the board is read. A
-    // rule whose class or layer the board does not have is not read; nor is one that lets in a name
-    // with `*` or `?` in it, which KiCad reads as a pattern (so a layer or a class given as a pattern
-    // is not read either: no layer or class has such a name)
+    // the rules that keep a class out of parts' courtyards or out of named areas. A courtyard a part
+    // draws on its own side is an area closed to the tracks and vias of the class's nets on the layer
+    // the rule names, but for the nets the rule lets in; a zone of a name the rule gives is one on the
+    // layers the zone is drawn on, every zone of that name, the board's and a footprint's, as KiCad
+    // reads `intersectsArea` (a name is a zone's with regard to case). The area is made where the part
+    // or the zone is, each time the board is read. A rule whose class or layer the board does not have
+    // is not read; nor is one that lets in a name with `*` or `?` in it, which KiCad reads as a pattern
+    // (so a layer or a class given as a pattern is not read either: no layer or class has such a name)
     let mut closed: Vec<J> = Vec::new();
     for r in &pro.closed {
-        if b.cu(&r.layer).is_none() || !pro.classes.iter().any(|k| k.name == r.class) || r.lets.iter().any(|x| x.contains(['*', '?'])) {
+        use super::project::Place;
+        let layer = match &r.place {
+            Place::Yards { layer, .. } => b.cu(layer).is_some(),
+            Place::Areas(_) => true,
+        };
+        if !layer || !pro.classes.iter().any(|k| k.name == r.class) || r.lets.iter().any(|x| x.contains(['*', '?'])) {
             unread.push(super::project::Unread { name: r.name.clone(), asks: vec![("disallow".to_string(), None)] });
             continue;
         }
@@ -333,25 +342,52 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
         if !no_net.is_empty() {
             b.note(format!("the custom rule \"{}\" lets in {} that the board does not have: {}", r.name, if no_net.len() == 1 { "a net" } else { "nets" }, no_net.join(" ")));
         }
+        // the places: each by what the rule calls it, on its layers, as it is drawn; and what the rule
+        // names that is not there
+        let mut places: Vec<(&str, Vec<J>, &Vec<(f64, f64)>)> = Vec::new();
         let mut none: Vec<&str> = Vec::new();
-        for part in &r.parts {
-            // (KiCad's front courtyard is the front in the part's own frame: the one on its side)
-            let back = feet.parts.iter().find(|p| p.get("ref").s() == Some(part.as_str())).map(|p| p.get("side").s() == Some("B"));
-            let yards: Vec<&Vec<(f64, f64)>> = feet.yards.iter().filter(|y| y.0 == *part && Some(y.1) == back).flat_map(|y| y.2.iter()).collect();
-            if yards.is_empty() {
-                none.push(part.as_str());
-            }
-            for g in yards {
-                let mut kv = vec![("name", s(&format!("{} ({})", r.name, part))), ("layers", J::Arr(vec![s(b.layer(&r.layer))])), ("poly", J::Arr(g.iter().map(|p| J::Arr(vec![n(p.0), n(p.1)])).collect())), ("forbid", J::Arr(vec![s("tracks"), s("vias")])), ("class", s(&r.class))];
-                if !lets.is_empty() {
-                    kv.push(("lets", J::Arr(lets.clone())));
+        match &r.place {
+            Place::Yards { layer, parts } => {
+                for part in parts {
+                    // (KiCad's front courtyard is the front in the part's own frame: the one on its side)
+                    let back = feet.parts.iter().find(|p| p.get("ref").s() == Some(part.as_str())).map(|p| p.get("side").s() == Some("B"));
+                    let yards: Vec<&Vec<(f64, f64)>> = feet.yards.iter().filter(|y| y.0 == *part && Some(y.1) == back).flat_map(|y| y.2.iter()).collect();
+                    if yards.is_empty() {
+                        none.push(part.as_str());
+                    }
+                    places.extend(yards.into_iter().map(|g| (part.as_str(), vec![s(b.layer(layer))], g)));
                 }
-                closed.push(obj(kv));
+            }
+            Place::Areas(names) => {
+                for name in names {
+                    let zones: Vec<&(String, Vec<usize>, Vec<(f64, f64)>)> = rest.named.iter().filter(|z| z.0 == *name).collect();
+                    if zones.is_empty() {
+                        none.push(name.as_str());
+                    }
+                    places.extend(zones.into_iter().map(|z| (name.as_str(), z.1.iter().map(|&l| s(&b.copper[l])).collect(), &z.2)));
+                }
             }
         }
+        for (what, layers, g) in places {
+            let mut kv = vec![("name", s(&format!("{} ({})", r.name, what))), ("layers", J::Arr(layers)), ("poly", J::Arr(g.iter().map(|p| J::Arr(vec![n(p.0), n(p.1)])).collect())), ("forbid", J::Arr(vec![s("tracks"), s("vias")])), ("class", s(&r.class))];
+            if !lets.is_empty() {
+                kv.push(("lets", J::Arr(lets.clone())));
+            }
+            closed.push(obj(kv));
+        }
         if !none.is_empty() {
-            let which = if none.len() == 1 { "a part that is not on the board or draws no courtyard on its own side".to_string() } else { format!("{} parts that are not on the board or draw no courtyard on their own side", none.len()) };
-            b.note(format!("the custom rule \"{}\" names {}: {}", r.name, which, none.join(" ")));
+            let which = match (&r.place, none.len()) {
+                (Place::Yards { .. }, 1) => "a part that is not on the board or draws no courtyard on its own side".to_string(),
+                (Place::Yards { .. }, k) => format!("{} parts that are not on the board or draw no courtyard on their own side", k),
+                (Place::Areas(_), 1) => "an area that is not on the board or is on no copper layer".to_string(),
+                (Place::Areas(_), k) => format!("{} areas that are not on the board or are on no copper layer", k),
+            };
+            // (a zone's name may have spaces in it: each in quotes)
+            let list = match &r.place {
+                Place::Yards { .. } => none.join(" "),
+                Place::Areas(_) => none.iter().map(|x| format!("\"{}\"", x)).collect::<Vec<_>>().join(" "),
+            };
+            b.note(format!("the custom rule \"{}\" names {}: {}", r.name, which, list));
         }
     }
     // a rule that was not read and may ask more than the router keeps anyway is a doubt about the routed

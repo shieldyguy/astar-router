@@ -20,6 +20,10 @@ pub struct Rest {
     pub groups: Vec<J>,
     /// every zone with a net: (net, layer, the area of its outline in mm2), in file order
     pub pours: Vec<(String, String, f64)>,
+    /// every zone that is on a copper layer, the board's and the footprints', whatever it keeps out or
+    /// pours: (its name, its copper layers, its outline with its holes cut in). A custom rule can close
+    /// such an area to a class by its name
+    pub named: Vec<(String, Vec<usize>, Vec<(f64, f64)>)>,
 }
 
 impl Board {
@@ -70,7 +74,7 @@ impl Board {
     }
 
     /// One `(zone ...)`: a rule area becomes keep-outs, a copper zone one zone a layer and outline.
-    fn zone(&self, z: Id, frame: &Frame, out: &mut Rest, quiet: &mut (usize, usize)) {
+    fn zone(&self, z: Id, frame: &Frame, out: &mut Rest, quiet: &mut Vec<String>) {
         let d = &self.doc;
         let layers = self.cu_layers(z);
         // the first polygon is the zone's outline, the others are holes in it (as KiCad reads them)
@@ -78,13 +82,17 @@ impl Board {
         let Some(outline) = rings.next() else { return };
         let holes: Vec<Vec<(f64, f64)>> = rings.collect();
         let name = d.str_of(z, "name").unwrap_or_default().into_owned();
+        if !layers.is_empty() {
+            out.named.push((name.clone(), layers.clone(), keyhole(&outline, &holes)));
+        }
         if let Some(k) = d.find(z, "keepout") {
             let no = |what: &str| d.str_of(k, what).as_deref() == Some("not_allowed");
             let forbid: Vec<J> = [("tracks", "tracks"), ("vias", "vias"), ("copperpour", "zones"), ("pads", "pads"), ("footprints", "footprints")].iter().filter(|(k, _)| no(k)).map(|(_, v)| s(v)).collect();
             // a router lays tracks and vias, and drops vias into planes: an area that keeps out none of
-            // tracks, vias and pours is not its business
+            // tracks, vias and pours is not its business by itself (a custom rule may close it to a
+            // class by its name: `named`)
             if !no("tracks") && !no("vias") && !no("copperpour") {
-                quiet.0 += 1;
+                quiet.push(name);
                 return;
             }
             if layers.is_empty() {
@@ -152,12 +160,13 @@ impl Board {
         }
     }
 
-    /// Everything on the board that is not a footprint (and the footprints' own zones).
-    pub fn rest(&mut self, feet: &Feet) -> Rest {
+    /// Everything on the board that is not a footprint (and the footprints' own zones). `closing`: the
+    /// names of the areas that the custom rules close to a class.
+    pub fn rest(&mut self, feet: &Feet, closing: &[&str]) -> Rest {
         let mut out = Rest::default();
         let d = &self.doc;
         let (first, last) = (0usize, self.copper.len() - 1);
-        let mut quiet = (0usize, 0usize);
+        let mut quiet: Vec<String> = Vec::new();
         // what is drawn on the mask layers, looked at once all the copper is known
         let mut openings: Vec<super::shapes::Drawn> = Vec::new();
         let (mut texts, mut odd) = (0usize, 0usize);
@@ -289,8 +298,11 @@ impl Board {
             self.mask_opening(dr, feet, &mut out);
         }
         let mut notes = Vec::new();
-        if quiet.0 > 0 {
-            notes.push(format!("{} rule areas keep out neither tracks nor vias (only zones, pads or footprints): not in the scene", quiet.0));
+        // (an area that a custom rule closes to a class is that rule's to say: in the scene where the
+        // rule is read, and named as a rule that is not read where it is not)
+        let idle = quiet.iter().filter(|n| !closing.contains(&n.as_str())).count();
+        if idle > 0 {
+            notes.push(format!("{} rule areas keep out neither tracks nor vias (only zones, pads or footprints): not in the scene", idle));
         }
         if texts > 0 {
             notes.push(format!("{} texts are written in copper: not read", texts));

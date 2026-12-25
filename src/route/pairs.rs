@@ -349,6 +349,11 @@ pub(crate) mod tests {
     /// A scene of four pads a net, on a board of two layers: `classes`, `pairs` and `rules` as scene 2
     /// states them, and the nets by name and class.
     pub(crate) fn scene(rules: &str, classes: &str, pairs: &str, nets: &[(&str, &str)]) -> Scene {
+        scene_on(&["F.Cu", "B.Cu"], rules, classes, pairs, nets)
+    }
+
+    /// The same scene on a board of these copper layers.
+    pub(crate) fn scene_on(copper: &[&str], rules: &str, classes: &str, pairs: &str, nets: &[(&str, &str)]) -> Scene {
         let nets_j: Vec<String> = nets.iter().map(|(n, c)| format!(r#"{{"name": "{}", "class": "{}"}}"#, n, c)).collect();
         let pads: Vec<String> = nets
             .iter()
@@ -376,11 +381,12 @@ pub(crate) mod tests {
             })
             .collect();
         let text = format!(
-            r#"{{"version": 2, "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+            r#"{{"version": 2, "stack": {{"copper": [{}]}},
                "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25{}}},
                "classes": [{}], "class_pairs": [{}],
                "outline": [{{"line": [0, 0, 20, 0]}}, {{"line": [20, 0, 20, 20]}}, {{"line": [20, 20, 0, 20]}}, {{"line": [0, 20, 0, 0]}}],
                "nets": [{}], "pads": [{}]}}"#,
+            copper.iter().map(|l| format!("\"{}\"", l)).collect::<Vec<_>>().join(", "),
             rules,
             classes,
             pairs,
