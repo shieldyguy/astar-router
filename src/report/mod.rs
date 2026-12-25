@@ -126,6 +126,12 @@ impl Router {
             let names = if left.len() <= 8 { left.join(", ") } else { format!("{}, and {} more", left[..8].join(", "), left.len() - 8) };
             self.note("not asked", 0, None, format!("{} nets were not asked for and get no copper ({}): their pads, their copper and the way out of their pins are kept clear of; whether they are joined is not looked at", left.len(), names));
         }
+        // nets named as ones that give way
+        let slow: Vec<&str> = self.sc.nets.iter().enumerate().filter(|(i, _)| self.slow.get(*i).copied().unwrap_or(false)).map(|(_, n)| n.name.as_str()).collect();
+        if !slow.is_empty() {
+            let names = if slow.len() <= 8 { slow.join(", ") } else { format!("{}, and {} more", slow[..8].join(", "), slow.len() - 8) };
+            self.note("gives way", 0, None, format!("named to give way: {}; {} in all. Each is laid after the other nets, and a way through their copper costs it more than a way through its copper costs them", names, slow.len()));
+        }
         // pads that lie on each other are joined as they are
         for &(p, other, at) in &self.old.shorts.clone() {
             let (pad, name) = (&self.sc.pads[p], self.sc.nets[other as usize].name.clone());

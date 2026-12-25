@@ -152,6 +152,16 @@ every run.
    or the same nets have come up to route again for the seventh time (the same set every round, or two
    sets turn about: nets going round in a circle). A last strict pass takes off anything that still
    clashes.
+   **Nets that give way** (`--slow NET[,NET]`, `Router::slow`). Which of two nets goes round is
+   settled by what the way round costs each, and a net pays nothing for what it carries: an enable
+   that is set once and stays stands in a clock's way as the clock stands in its. The nets named
+   give way. Their jobs stand after the others (a pair laid as a pair stays with the pairs, first),
+   so each is laid after them in the first pass and
+   laid again after them in every round, round what the others have just laid; a way through the
+   copper of a net that does not give way costs one of them `--yield` times the price (4; 1 to 100), and a way
+   through its copper costs the other that many times less. Between two nets that give way the
+   price is as between two that do not, and where every net is named the route is as with none.
+   The router reads no net's name: which nets they are is the design's to say.
    **One tolerance** (`geom::SLACK`). KiCad's DRC lets a clearance be short by 0.5 um. astar lets its
    own be short by 0.4 um of that, the same in the grid's thresholds and in every exact check of a
    piece of track against what stands beside it, pads and routed copper alike (measured exactly, piece

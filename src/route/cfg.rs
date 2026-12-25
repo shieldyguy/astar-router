@@ -41,6 +41,12 @@ pub struct Cfg {
     pub nets: Vec<String>,
     /// nets to leave as they are (`--except`), over `nets`
     pub except: Vec<String>,
+    /// the nets that give way (`--slow`): lines that are set and stay, which may be any length
+    pub slow: Vec<String>,
+    /// how many times more a net that gives way pays to stand in the copper of one that does not, and
+    /// how many times less the other pays to stand in its copper (`--yield`): 1, where their place in
+    /// the order is all that is left, to 100
+    pub yield_mul: f64,
     /// nets whose tracks are kept to layers (`--route-on 'CLK*=B.Cu'`): a name with `*`, and the layers its
     /// tracks may run on. Vias are not part of it: a through via goes through every layer as always.
     pub route_on: Vec<(String, Vec<String>)>,
@@ -128,6 +134,8 @@ impl Default for Cfg {
             drops: Vec::new(),
             nets: Vec::new(),
             except: Vec::new(),
+            slow: Vec::new(),
+            yield_mul: 4.0,
             route_on: Vec::new(),
             closed: Vec::new(),
             taps: Vec::new(),
@@ -199,6 +207,10 @@ impl Cfg {
         }
         if self.inner_mul <= 0.0 || self.pressure <= 0.0 {
             return Err("--inner and --pressure must be more than 0".into());
+        }
+        // (under 1 the two prices would change places: the nets named would be the ones given way to)
+        if !(1.0..=100.0).contains(&self.yield_mul) {
+            return Err(format!("--yield is {}: it must be 1 to 100", self.yield_mul));
         }
         if let Some(s) = self.skip.iter().find(|s| crate::passes::index(s).is_none()) {
             return Err(format!("no pass is called {}: the passes are {}", s, crate::passes::PASSES.iter().map(|p| p.name).collect::<Vec<_>>().join(", ")));

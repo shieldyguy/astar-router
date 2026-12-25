@@ -228,6 +228,11 @@ pub struct Router {
     pub(crate) keeps: HashMap<u16, crate::search::Keep>,
     pub(crate) tried: Vec<u16>,
     pub(crate) shun: Vec<u16>,
+    /// per net: it gives way (`Cfg::slow`): a line that is set and stays, which may be any length. It
+    /// pays `Cfg::yield_mul` times more to stand in the copper of a net that does not give way, such a
+    /// net pays as many times less to stand in its copper, and it is laid after the others
+    /// (`negotiate::run`). Empty where no net is named
+    pub(crate) slow: Vec<bool>,
     /// while a try of `mend` is on: every job routed in it (`route_job`; both nets of a pair,
     /// `route_duo`) and every job lifted in it (`lift`), whoever routes or lifts it (`touch`): what
     /// the try touched, to put back
@@ -451,7 +456,7 @@ pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
             }
         }
     }
-    for (flag, names) in [("--nets", &cfg.nets), ("--except", &cfg.except)] {
+    for (flag, names) in [("--nets", &cfg.nets), ("--except", &cfg.except), ("--slow", &cfg.slow)] {
         for name in names {
             if !sc.nets.iter().skip(1).any(|n| like(name, &n.name)) {
                 return Err(format!("{} {}: the board has no net of that name", flag, name));
@@ -957,6 +962,8 @@ impl Router {
                 ViaKind { size: v.0, drill: v.1, r: via_r(v.0, v.1), t: Self::thr(pitch, via_r(v.0, v.1), clr, false), ok: Vec::new(), hole_near: Vec::new(), gap2: (gap * gap).ceil() as i64, small: smaller(v) }
             })
             .collect();
+        // (net 0 is no net: it is never one of them)
+        let slow: Vec<bool> = if cfg.slow.is_empty() { Vec::new() } else { sc.nets.iter().enumerate().map(|(i, n)| i != 0 && cfg.slow.iter().any(|p| like(p, &n.name))).collect() };
         let mut r = Router {
             sc,
             f,
@@ -1024,6 +1031,7 @@ impl Router {
             keeps: HashMap::new(),
             tried: Vec::new(),
             shun: Vec::new(),
+            slow,
             routed: None,
             shut: Vec::new(),
             shut_cells: Vec::new(),

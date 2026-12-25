@@ -169,6 +169,12 @@ impl Router {
         let price = if insist { 1.0 } else { self.pressure };
         let tight = super::exact::Tight { statics: &self.statics, clr: &self.clr_tab, more: &self.more_tab, pairs: self.pair_tab.as_deref() };
         let foes = self.pair_tab.as_ref().map_or(&[][..], |t| t.foes(net));
+        // what standing in another net's copper costs this net, per node; and who gives way (`slow`): a
+        // net that does pays the factor more in the copper of one that does not, and one that does not
+        // pays the factor less in the copper of one that does
+        let rip = ask.rip_mm * price * 1000.0 * self.cfg.pitch / 0.5;
+        let gives = self.slow.get(net as usize).copied().unwrap_or(false);
+        let factor = self.cfg.yield_mul;
         let q = Query {
             net,
             keep: self.keeps.get(&net),
@@ -196,7 +202,10 @@ impl Router {
             then_soft: !self.strict,
             priced: ask.priced,
             hard_pops: ask.hard,
-            rip_cell: (ask.rip_mm * price * 1000.0 * self.cfg.pitch / 0.5).min(4.0e6) as u32,
+            rip_cell: rip.min(4.0e6) as u32,
+            slow: &self.slow,
+            gives,
+            rip_other: (if gives { rip * factor } else { rip / factor }).min(4.0e6) as u32,
             via_cost: (ask.via_mm * 1000.0) as u32,
             share_cost: (self.cfg.share_mm * 1000.0) as u32,
             fill_cost: if ask.down { ((self.cfg.plane_via_mm * 1000.0) as u32).max(1) } else { 0 },

@@ -79,7 +79,7 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
        astar route SCENE.json PLAN.json [--pitch MM] [--weight W] [--weight-soft W] [--via MM] [--plane-via MM]
              [--share MM] [--turn MM] [--inner X] [--rip MM] [--rip-drop MM] [--fence MM] [--lane MM] [--toll X]
              [--rounds N] [--pressure X] [--radius MM] [--seconds S] [--skip PASS] [--once] [--strict] [-v]
-             [--cross X] [--drops NET[,NET]] [--nets NET[,NET]] [--except NET[,NET]]
+             [--cross X] [--drops NET[,NET]] [--nets NET[,NET]] [--except NET[,NET]] [--slow NET[,NET]] [--yield X]
              [--route-on NET=LAYER[+LAYER][,...]] [--closed LAYER[,LAYER]] [--stub MM] [--tracks NET[,NET]] [--taps PIN=PAD[,...]] [--near PAD=TO[,...]] [--bypass CAP=PIN[,...]]
          pours:       a net's pour is a zone drawn on the board, on any layer, over the board or a region,
                       several nets on one layer: pcb pour BOARD --add NET LAYER [--rect X,Y,W,H] draws
@@ -123,6 +123,14 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
          --nets NET:  only these nets are routed (* stands for any run of letters: --nets 'SPI_*,CLK');
          --except NET: these are not. A net not routed gets no copper: its pads, its copper and the way
                       out of its pins are kept clear of, and it is not counted as open
+         --slow NET:  these nets give way to the others (* as in --nets): lines that are set and then stay,
+                      whose copper may be any length. They stand after the others in the order the nets
+                      are laid in, in the first pass and in every round. A way through the copper of a
+                      net that does not give way costs one of them --yield X times what --rip says, and
+                      a way through its copper costs the other that many times less (X: 4; from 1, where
+                      their place in the order is all that is left, to 100); between two that give way
+                      the price is --rip's own. astar reads no net's name: the nets are the ones named
+                      here
          --taps PIN=PAD: PIN's only copper is one run from PAD, a pad of its net (a sense pin at its
                       capacitor), each REF.NUM. No tie is laid on PIN, and where the run stands on the board
                       PIN gets no via of its own and nothing else of its net starts or ends on PIN or the run
@@ -414,12 +422,12 @@ fn route_command(args: &[String], old_form: bool, cfg: Cfg, free: Option<astar::
                     _ => refuse(&format!("{} takes the name of a {} (or several, with commas between)", flag, if flag == "--closed" { "copper layer" } else { "net" })),
                 }
             }
-            "--nets" | "--except" => {
+            "--nets" | "--except" | "--slow" => {
                 let flag = a.to_string();
                 i += 1;
                 match args.get(i) {
                     Some(names) if !names.starts_with("--") => {
-                        let into = if flag == "--nets" { &mut cfg.nets } else { &mut cfg.except };
+                        let into = if flag == "--nets" { &mut cfg.nets } else if flag == "--slow" { &mut cfg.slow } else { &mut cfg.except };
                         into.extend(names.split(',').filter(|n| !n.is_empty()).map(str::to_string));
                     }
                     _ => refuse(&format!("{} takes the names of nets, with commas between (* for any run of letters)", flag)),
@@ -471,6 +479,7 @@ fn route_command(args: &[String], old_form: bool, cfg: Cfg, free: Option<astar::
             "--turn" => cfg.turn_mm = val(&mut i),
             "--inner" => cfg.inner_mul = val(&mut i),
             "--rip" => cfg.rip_mm = val(&mut i),
+            "--yield" => cfg.yield_mul = val(&mut i),
             "--rip-drop" => cfg.rip_drop_mm = val(&mut i),
             "--radius" => cfg.radius_mm = val(&mut i),
             "--seconds" => cfg.budget_s = val(&mut i),

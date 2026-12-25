@@ -68,7 +68,10 @@ pub const LEG: JobKind = JobKind { name: "leg", pass: "route", route: Router::ro
 
 impl Router {
     /// One job a net that has no plane: wide nets first (they need the room), then the short before
-    /// the long.
+    /// the long; and after all of those the nets that give way (`slow`), in the same order among
+    /// themselves. The order of the jobs is the order of the first pass and of every round, so a
+    /// net that gives way is laid, and laid again, round what the others have just laid. (The two
+    /// nets of a pair that is laid as a pair stand before all of these, with the pairs, named or not.)
     pub(crate) fn make_net_jobs(&mut self) {
         // what never changes about the pours of the nets that have one (`fill`)
         for ni in 1..self.sc.nets.len() {
@@ -93,7 +96,8 @@ impl Router {
             }
             nets.push((ni, n.width, (x1 - x0) + (y1 - y0)));
         }
-        nets.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap().then(a.2.partial_cmp(&b.2).unwrap()));
+        let gives = |ni: usize| self.slow.get(ni).copied().unwrap_or(false);
+        nets.sort_by(|a, b| gives(a.0).cmp(&gives(b.0)).then(b.1.partial_cmp(&a.1).unwrap()).then(a.2.partial_cmp(&b.2).unwrap()));
         // a pair with no room for its two tracks out of its pads is no pair, whatever is routed: said
         // here, so that its two nets stand in the order as the nets they are
         for di in 0..self.duos.len() {
@@ -1448,6 +1452,168 @@ mod tests {
             let (s, w) = (mm(&r, "S"), mm(&r, "W"));
             assert!(s > 20.0, "at {} S is {} mm", rip_mm, s);
             assert!(w < 20.5, "at {} W is {} mm", rip_mm, w);
+        }
+    }
+
+    /// `lane` routed with one net named as a net that gives way (`Cfg::slow`), and what a way through
+    /// another net's copper costs.
+    fn gives(slow: &str, rip_mm: f64) -> crate::route::Router {
+        route(lane(false), &Cfg { slow: vec![slow.to_string()], ..cfg(false, rip_mm) }).unwrap().router
+    }
+
+    /// The copper of every net as the plan states it.
+    fn copper(r: &crate::route::Router) -> String {
+        format!("{:?}", crate::json::parse(&crate::report::plan::plan_json(r, "", 0.0, 0.0)).unwrap().get("nets"))
+    }
+
+    /// A net that gives way goes round where another would go through. At the route's own price S's
+    /// straight way through W's track costs less than the ring, and S is laid straight
+    /// (`a_short_link_keeps_its_straight_way_and_the_net_laid_on_it_moves_over`). Named as a net that
+    /// gives way, S pays four times the price for W's copper: the ring costs less, S takes it, and W
+    /// stays as it was laid.
+    #[test]
+    fn a_net_that_gives_way_takes_the_ring_where_another_keeps_its_straight_way() {
+        let r = gives("S", Cfg::default().rip_mm);
+        assert!(r.open_nets().is_empty());
+        let (s, w) = (mm(&r, "S"), mm(&r, "W"));
+        assert!(s > 20.0, "S is {} mm", s);
+        assert!(w < 20.5, "W is {} mm", w);
+    }
+
+    /// A net that gives way is laid after the others, and round them. At 12 mm of track for each
+    /// 0.5 mm S takes the ring round W where neither is named
+    /// (`a_link_goes_round_where_the_way_through_costs_more`): W is the wider and is laid first. With W
+    /// named its job stands after S's: S is laid first, straight, and W after it, round S's pad.
+    #[test]
+    fn a_net_that_gives_way_is_laid_after_the_others_and_round_them() {
+        let r = gives("W", 12.0);
+        assert!(r.open_nets().is_empty());
+        assert!(job_of(&r, "W") > job_of(&r, "S"));
+        assert!(r.notes.iter().any(|n| n.kind == "gives way" && n.detail.starts_with("named to give way: W; 1 in all.")), "{:?}", r.notes.iter().map(|n| n.kind).collect::<Vec<_>>());
+        let (s, w) = (mm(&r, "S"), mm(&r, "W"));
+        assert!(s < 2.5, "S is {} mm", s);
+        assert!(w > 20.0 && w < 23.0, "W is {} mm", w);
+        // (with neither named the wider is first, and the run says nothing of nets that give way)
+        let r = across(false, 12.0, false);
+        assert!(job_of(&r, "W") < job_of(&r, "S"));
+        assert!(r.notes.iter().all(|n| n.kind != "gives way"));
+    }
+
+    /// A way through the copper of a net that gives way costs a net that does not a quarter of the
+    /// price. The two jobs lifted and laid again by hand, W first, as the first laying lays a job: W's
+    /// track stands on S's straight way when S's turn comes. At 12 mm the ring costs less than the way
+    /// through a net that does not give way, and with no net named S takes it; through W, named, the
+    /// way costs a quarter, and S is laid straight, in W's copper, for the rounds to settle.
+    #[test]
+    fn a_way_through_a_net_that_gives_way_costs_the_other_a_quarter() {
+        for named in [true, false] {
+            let mut r = if named { gives("W", 12.0) } else { across(false, 12.0, false) };
+            assert!(r.whole);
+            r.strict = false;
+            r.pressure = 1.0;
+            let (js, jw) = (job_of(&r, "S"), job_of(&r, "W"));
+            r.lift(js);
+            r.lift(jw);
+            r.route_job(jw);
+            let w = mm(&r, "W");
+            assert!(w > 19.0 && w < 20.5, "W is {} mm", w);
+            r.route_job(js);
+            assert!(r.jobs[js].done && r.jobs[js].open.is_empty());
+            let s = mm(&r, "S");
+            if named {
+                assert!(s < 2.5 && r.clashing(js), "W named: S is {} mm", s);
+            } else {
+                assert!(s > 20.0 && !r.clashing(js), "no net named: S is {} mm", s);
+            }
+        }
+    }
+
+    /// Two layers, 20 by 10 mm, closed to vias but in two places 0.7 mm square: A about (10, 5) and B
+    /// about (13, 5). S runs from S1 on the front at (10, 2) to S2 on the back at (10, 8): 6 mm by A,
+    /// 2.5 mm more by B. W's straight track on the front, from (4, 5.5) to (11.5, 5.5), passes 0.1 mm
+    /// from the copper of a via at A and stands clear of one at B.
+    fn two_sites() -> Scene {
+        let pad = |r: &str, net: &str, side: &str, x: f64, y: f64| {
+            let h = 0.3;
+            format!(
+                r#"{{"ref": "{r}", "num": "1", "net": "{net}", "side": "{side}", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+                x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h
+            )
+        };
+        let pads = [pad("W1", "W", "F", 4.0, 5.5), pad("W2", "W", "F", 11.5, 5.5), pad("S1", "S", "F", 10.0, 2.0), pad("S2", "S", "B", 10.0, 8.0)];
+        let shut = |x0: f64, y0: f64, x1: f64, y1: f64| format!(r#"{{"layers": ["F.Cu", "B.Cu"], "poly": [[{x0}, {y0}], [{x1}, {y0}], [{x1}, {y1}], [{x0}, {y1}]], "forbid": ["vias"]}}"#);
+        let shuts = [shut(0.0, 0.0, 9.65, 10.0), shut(9.65, 0.0, 10.35, 4.65), shut(9.65, 5.35, 10.35, 10.0), shut(10.35, 0.0, 12.65, 10.0), shut(12.65, 0.0, 13.35, 4.65), shut(12.65, 5.35, 13.35, 10.0), shut(13.35, 0.0, 20.0, 10.0)];
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 20, 0]}}, {{"line": [20, 0, 20, 10]}}, {{"line": [20, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "W"}}, {{"name": "S"}}],
+ "pads": [{}],
+ "keepouts": [{}],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+            pads.join(", "),
+            shuts.join(", ")
+        );
+        Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap()
+    }
+
+    /// A via in the copper of a net that gives way costs a net that does not a quarter of the price,
+    /// as a track through it does. The two jobs lifted and laid again by hand, W first, straight: a
+    /// via of S at A stands in its copper. With no net named S goes by B, 2.5 mm more and clear of W;
+    /// with W named S's via stands at A, in W's copper, for the rounds to settle.
+    #[test]
+    fn a_via_in_the_copper_of_a_net_that_gives_way_costs_the_other_a_quarter() {
+        for named in [true, false] {
+            let cfg = Cfg { slow: if named { vec!["W".to_string()] } else { Vec::new() }, radius_mm: 0.0, ..Cfg::default() };
+            let mut r = route(two_sites(), &cfg).unwrap().router;
+            assert!(r.open_nets().is_empty());
+            r.strict = false;
+            r.pressure = 1.0;
+            let (js, jw) = (job_of(&r, "S"), job_of(&r, "W"));
+            r.lift(js);
+            r.lift(jw);
+            r.route_job(jw);
+            assert!((mm(&r, "W") - 7.5).abs() < 0.4, "W is {} mm", mm(&r, "W"));
+            r.route_job(js);
+            assert!(r.jobs[js].done && r.jobs[js].open.is_empty());
+            let at: Vec<(f64, f64)> = r.jobs[js].vias.iter().map(|&(x, y)| (r.f.wx(x as usize), r.f.wy(y as usize))).collect();
+            assert_eq!(at.len(), 1, "W named {}: S's vias {:?}", named, at);
+            let by_a = (at[0].0 - 10.0).abs() < 0.06;
+            assert_eq!((by_a, r.clashing(js)), (named, named), "W named {}: S's via stands at {:?}", named, at);
+        }
+    }
+
+    /// Where every net gives way none does: the price between two nets that give way is the price
+    /// between two that do not, and their order among themselves is the same. And where no net is
+    /// named the factor is nothing.
+    #[test]
+    fn where_every_net_gives_way_the_route_is_as_with_none_named() {
+        for rip_mm in [Cfg::default().rip_mm, 12.0] {
+            let plain = copper(&across(false, rip_mm, false));
+            let all = route(lane(false), &Cfg { slow: vec!["*".to_string()], ..cfg(false, rip_mm) }).unwrap().router;
+            assert_eq!(plain, copper(&all), "every net named, at {}", rip_mm);
+            let none = route(lane(false), &Cfg { yield_mul: 16.0, ..cfg(false, rip_mm) }).unwrap().router;
+            assert_eq!(plain, copper(&none), "no net named and a factor of 16, at {}", rip_mm);
+        }
+    }
+
+    /// A name no net of the board has is refused, as `--nets` refuses one.
+    #[test]
+    fn a_name_no_net_has_is_refused_for_a_net_that_gives_way() {
+        let said = route(lane(false), &Cfg { slow: vec!["NOPE".to_string()], ..cfg(false, 8.0) }).err().map(|e| e.to_string()).unwrap_or_default();
+        assert_eq!(said, "--slow NOPE: the board has no net of that name");
+    }
+
+    /// A factor under 1 would make the nets named the ones given way to, and one past 100 is no price:
+    /// refused, with the number said. At 1 the route is taken.
+    #[test]
+    fn a_factor_outside_one_to_a_hundred_is_refused() {
+        for v in [0.5, 0.0, -4.0, 100.5, f64::NAN] {
+            let said = route(lane(false), &Cfg { slow: vec!["W".to_string()], yield_mul: v, ..cfg(false, 8.0) }).err().map(|e| e.to_string()).unwrap_or_default();
+            assert_eq!(said, format!("--yield is {}: it must be 1 to 100", v));
+        }
+        for v in [1.0, 100.0] {
+            assert!(route(lane(false), &Cfg { slow: vec!["W".to_string()], yield_mul: v, ..cfg(false, 8.0) }).is_ok());
         }
     }
 

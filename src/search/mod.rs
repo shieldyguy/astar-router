@@ -124,6 +124,14 @@ pub struct Query<'a> {
     pub priced: bool,
     /// what standing in another net's copper costs, per node
     pub rip_cell: u32,
+    /// per net, the nets that give way (`Router::slow`; empty where none does), whether this net is one
+    /// of them, and what standing in the copper of a net of the other kind costs it, per node: the
+    /// factor times `rip_cell` for a net that gives way, in the copper of one that does not, and
+    /// `rip_cell` over the factor for a net that does not, in the copper of one that does. Between
+    /// two nets of one kind the price is `rip_cell`
+    pub slow: &'a [bool],
+    pub gives: bool,
+    pub rip_other: u32,
     pub via_cost: u32,
     /// what a plane drop pays to end on a via or a pad its net already has, in place of a via of its own
     pub share_cost: u32,
@@ -750,8 +758,10 @@ impl Search {
                         if !q.shut.is_empty() && q.shut[ci] < if narrow || !wide || !q.held { q.t_min } else { q.t_nom } {
                             continue;
                         }
-                        // through another net's copper: the price, more where nets have clashed before
-                        ng = ng.saturating_add(q.rip_cell.saturating_mul(1 + wear[ci] as u32));
+                        // through another net's copper: the price, more where nets have clashed before;
+                        // and of two nets of which one gives way, more for it and less for the other
+                        let rip = if q.slow.get(cell.dn1 as usize).is_some_and(|&s| s != q.gives) { q.rip_other } else { q.rip_cell };
+                        ng = ng.saturating_add(rip.saturating_mul(1 + wear[ci] as u32));
                         if !soft {
                             if q.then_soft {
                                 self.aside.push(Aside { g: ng, x: nx as u16, y: ny as u16, l: l as u8, par: nd as u8, since: since.saturating_add(1), how: nhow });
@@ -855,7 +865,8 @@ impl Search {
                             ok = false;
                         }
                         crosses = true;
-                        pen = pen.saturating_add(q.rip_cell.saturating_mul(3).saturating_mul(1 + wear[ci] as u32));
+                        let rip = if q.slow.get(f.cells[ci].dn1 as usize).is_some_and(|&s| s != q.gives) { q.rip_other } else { q.rip_cell };
+                        pen = pen.saturating_add(rip.saturating_mul(3).saturating_mul(1 + wear[ci] as u32));
                     }
                 }
                 // nor may its hole stand too near another net's via's (one of its own net is `via_gap2`'s):
