@@ -85,7 +85,9 @@ impl Router {
     /// standing copper, only where no way is clear of it. Then, round after round, route again every
     /// net that stands in another's copper, with such clashes dearer each round and dearer still where
     /// nets have clashed before, until none is left. Which of two nets gives way is settled by price:
-    /// the one with the cheaper way round.
+    /// the one with the cheaper way round. A net named as one that gives way (`slow`) pays more for the
+    /// copper of one that is not, which pays less for its copper, and its own job stands after the
+    /// other nets' (`make_net_jobs`): it is joined, and joined again, round what they have just laid.
     ///
     /// The stated near pairs are laid before any net is joined (`near_first`): a net joined first may
     /// be joined across the lane between a pair's two pads, and the pair's only clear way is then a ring.

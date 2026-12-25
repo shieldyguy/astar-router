@@ -228,6 +228,12 @@ pub struct Router {
     pub(crate) keeps: HashMap<u16, crate::search::Keep>,
     pub(crate) tried: Vec<u16>,
     pub(crate) shun: Vec<u16>,
+    /// per net: it gives way (`Cfg::slow`): a line that is set and stays, which may be any length. It
+    /// pays `Cfg::yield_mul` times more to stand in the copper of a net that does not give way, such a
+    /// net pays as many times less to stand in its copper, and its own job stands after the other
+    /// nets' (`make_net_jobs`). A pair's centre line (`duo`) gives way where its two nets do. Empty
+    /// where no net is named
+    pub(crate) slow: Vec<bool>,
     /// while a try of `mend` is on: every job routed in it (`route_job`; both nets of a pair,
     /// `route_duo`) and every job lifted in it (`lift`), whoever routes or lifts it (`touch`): what
     /// the try touched, to put back
@@ -451,11 +457,20 @@ pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
             }
         }
     }
-    for (flag, names) in [("--nets", &cfg.nets), ("--except", &cfg.except)] {
+    for (flag, names) in [("--nets", &cfg.nets), ("--except", &cfg.except), ("--slow", &cfg.slow)] {
         for name in names {
             if !sc.nets.iter().skip(1).any(|n| like(name, &n.name)) {
                 return Err(format!("{} {}: the board has no net of that name", flag, name));
             }
+        }
+    }
+    // (a pair is one thing: its two nets give way together or not at all, on every board and in every
+    // run, whether or not this run lays them as a pair)
+    let gives = |i: u16| cfg.slow.iter().any(|p| like(p, &sc.nets[i as usize].name));
+    for pair in &sc.pairs {
+        if gives(pair.p) != gives(pair.n) {
+            let (one, other) = if gives(pair.p) { (pair.p, pair.n) } else { (pair.n, pair.p) };
+            return Err(format!("--slow names {}, one net of the pair {}, and not {}: name the two, or neither", sc.nets[one as usize].name, pair.name, sc.nets[other as usize].name));
         }
     }
     for (pad, to) in &cfg.near {
@@ -957,6 +972,18 @@ impl Router {
                 ViaKind { size: v.0, drill: v.1, r: via_r(v.0, v.1), t: Self::thr(pitch, via_r(v.0, v.1), clr, false), ok: Vec::new(), hole_near: Vec::new(), gap2: (gap * gap).ceil() as i64, small: smaller(v) }
             })
             .collect();
+        // (net 0 is no net: it is never one of them. A pair's centre line is no net of the board's: it
+        // gives way where the pair's two nets do, whatever a name with a star says of it, and `check`
+        // has seen that the two are named together)
+        let slow: Vec<bool> = if cfg.slow.is_empty() {
+            Vec::new()
+        } else {
+            let mut v: Vec<bool> = sc.nets.iter().enumerate().map(|(i, n)| i != 0 && cfg.slow.iter().any(|p| like(p, &n.name))).collect();
+            for d in &duos {
+                v[d.centre as usize] = v[d.p as usize] && v[d.n as usize];
+            }
+            v
+        };
         let mut r = Router {
             sc,
             f,
@@ -1024,6 +1051,7 @@ impl Router {
             keeps: HashMap::new(),
             tried: Vec::new(),
             shun: Vec::new(),
+            slow,
             routed: None,
             shut: Vec::new(),
             shut_cells: Vec::new(),

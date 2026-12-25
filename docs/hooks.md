@@ -203,6 +203,7 @@ Kinds today, all written at the end of a run by `route::route` (`Router::close_r
 | `touching` | pads that lie on another pad of their net, with no track between: how many, in how many places; they are joined as they are | nobody yet |
 | `route on` | a net whose tracks are kept to layers (`--route-on`, the net's `route_on`): how much of it runs there, and how much on other layers from its pads to their vias | the plan's `route_on`, which `astar check` holds the copper to |
 | `not asked` | the nets the run was not asked to route (`--nets`, `--except`, the scene's `scope`): how many, the first eight by name | the plan's `not_asked`; the summary line |
+| `gives way` | the nets named as ones that give way (`--slow`), of those the run was asked to route: the first eight by name in the board's order, how many in all, and the factor (`--yield`) | nobody yet |
 | `loose` | a piece of old copper no pad stands on that could not be joined to the rest of its net, with where | the net counts as open: exit 1 |
 | `ground` | a ground of three pads or more joined by track, as `--tracks` says: the board has no pour for it | nobody yet |
 | `drops` | a net joined off this board (`--drops`): how many pads go down by how many vias, which nothing joins here | nobody yet |

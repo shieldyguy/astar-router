@@ -35,6 +35,16 @@ pub(crate) struct Ask {
     pub(crate) what: String,
 }
 
+/// What a node in another net's copper costs a search (`Query::rip_cell`, `Query::rip_other`): `rip`
+/// between two nets of one kind; between two of which one gives way (`Router::slow`), `factor` times
+/// `rip` for the one that gives way and `rip` over `factor` for the other. Neither is over 4.0e6 (a
+/// way's cost is kept in 32 bits; what a node has worn, `Router::wear`, multiplies the price after
+/// this): in the rounds, where `rip` grows, the dearer of the two stops there first, and from there
+/// on the two draw together.
+pub(crate) fn yield_prices(rip: f64, factor: f64, gives: bool) -> (u32, u32) {
+    (rip.min(4.0e6) as u32, (if gives { rip * factor } else { rip / factor }).min(4.0e6) as u32)
+}
+
 impl Router {
     /// Find one connection: without touching other nets' copper if that can be found soon, else through
     /// it at a price (the clash is settled in the rounds that follow). A net that finds no way at the
@@ -169,6 +179,12 @@ impl Router {
         let price = if insist { 1.0 } else { self.pressure };
         let tight = super::exact::Tight { statics: &self.statics, clr: &self.clr_tab, more: &self.more_tab, pairs: self.pair_tab.as_deref() };
         let foes = self.pair_tab.as_ref().map_or(&[][..], |t| t.foes(net));
+        // what standing in another net's copper costs this net, per node; and who gives way (`slow`): a
+        // net that does pays the factor more in the copper of one that does not, and one that does not
+        // pays the factor less in the copper of one that does
+        let rip = ask.rip_mm * price * 1000.0 * self.cfg.pitch / 0.5;
+        let gives = self.slow.get(net as usize).copied().unwrap_or(false);
+        let (rip_cell, rip_other) = yield_prices(rip, self.cfg.yield_mul, gives);
         let q = Query {
             net,
             keep: self.keeps.get(&net),
@@ -196,7 +212,10 @@ impl Router {
             then_soft: !self.strict,
             priced: ask.priced,
             hard_pops: ask.hard,
-            rip_cell: (ask.rip_mm * price * 1000.0 * self.cfg.pitch / 0.5).min(4.0e6) as u32,
+            rip_cell,
+            slow: &self.slow,
+            gives,
+            rip_other,
             via_cost: (ask.via_mm * 1000.0) as u32,
             share_cost: (self.cfg.share_mm * 1000.0) as u32,
             fill_cost: if ask.down { ((self.cfg.plane_via_mm * 1000.0) as u32).max(1) } else { 0 },
