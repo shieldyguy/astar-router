@@ -231,7 +231,7 @@ A track adds its own kinds (a finding, a rule it could not keep). Three rules:
 | 2 | the input could not be taken (the file, the JSON, the scene, a flag, the grid): no plan, the reason on stderr | `BAD_INPUT` |
 | 3 | every net joined, a net is narrower than it asks in a stub at a pad, and `--strict` was given | `NARROWED` |
 | 4 | a plan was written and astar's own check (`astar check`) finds fault with it: copper that breaks a rule, or a net the plan calls joined that is not. A fault in astar; the findings are on stderr | `FAULT` |
-| 5 | every net joined and the board written, and KiCad will find fault astar could not help: a custom rule it did not read that may ask more than it kept (`astar: NOT HELD TO:`), a short the board came with (`astar: SHORT:`), copper the board came with in an area that keeps its net out (`astar: IN AN AREA:`) | `UNSURE` |
+| 5 | every net joined and the board written, and KiCad will find fault astar could not help: a custom rule it did not read that may ask more than it kept (`astar: NOT HELD TO:`), or, what KiCad will not find either, a part or an area that a rule closes to a class and the board does not have (the same line: the rule keeps nothing out there), a short the board came with (`astar: SHORT:`), copper the board came with in an area that keeps its net out (`astar: IN AN AREA:`) | `UNSURE` |
 | 101 | a panic: a bug in astar, with a backtrace. Never the input's fault | |
 
 `astar route SCENE PLAN` exits with these. The old form `astar SCENE PLAN` is the same run but exits 0

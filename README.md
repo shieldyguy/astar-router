@@ -261,14 +261,17 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
   kept: inside a named part's courtyard a run lays no track of the class's nets on the rule's layer
   and no via of theirs, but for the nets the rule lets in, and a move does not stand a net's copper
   there again: the net comes up and is laid outside. The area is the courtyard as drawn, and copper
-  stays wholly out of it. It is where its part stands, after a move as before.
+  stays wholly out of it. It is where its part stands, after a move as before. A named part that is
+  not on the board, or draws no courtyard on its own side, has nothing copper can be in, in KiCad as
+  here: the run says so by the rule's name and the part (`astar: NOT HELD TO:`) and exits 5.
   A named area (`A.intersectsArea('NAME')`) is every zone of that name as it is drawn, on the copper
   layers it is drawn on: the board's zones and those a footprint carries, a rule area (one that by
   itself keeps nothing out, too) or a pour. A run lays no track of the class's nets in it on those
   layers and no via of theirs, since a via passes every layer. It is the board's: it stays where it
   is drawn when a part moves, and a zone a footprint carries goes with its part. A name is a zone's
-  with regard to case, as KiCad matches it, and a name that no zone on a copper layer has is said in
-  a note by the rule's name. A rule area that keeps out neither tracks, vias nor pours is not in the
+  with regard to case, as KiCad matches it. A name that no zone on a copper layer has keeps nothing
+  out, in KiCad as here: the run says so by the rule's name and the name (`astar: NOT HELD TO:`) and
+  exits 5. A rule area that keeps out neither tracks, vias nor pours is not in the
   scene unless such a rule names it; the run says how many there are that none names.
   The rule is read once, into the scene, and
   `astar check` judges the plan's copper against the scene's areas by its own geometry, as against a

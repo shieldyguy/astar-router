@@ -23,7 +23,8 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
 - Exit 0 every net joined, 1 nets open (`astar: open: NET: why` lines say which), 2 the input could not
   be read, 3 a stub at a pad narrower than its net asks, under `--strict`, 4 astar's own check found fault with its plan, 5 every net
   joined but KiCad will find fault astar could not help: a custom rule it did not read that may ask more
-  than it kept (`astar: NOT HELD TO: ...`), a short the board came with (`astar: SHORT: ...`), copper
+  than it kept (`astar: NOT HELD TO: ...`; the same line and exit for a part or an area that a rule
+  closes to a class and the board does not have, where the rule keeps nothing out, in KiCad either), a short the board came with (`astar: SHORT: ...`), copper
   the board came with in an area that keeps its net out (`astar: IN AN AREA: ...`).
 - A net is one width along its run, narrower only in a stub at a pad (README, how it works, 6). A net that
   cannot pass at its width is open, never narrowed: `astar: pinch: NET: ...` says where, on which layer,
