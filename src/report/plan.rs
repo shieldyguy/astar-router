@@ -123,6 +123,7 @@ pub fn plan_json(r: &Router, note: &str, read_s: f64, total_s: f64) -> String {
         })
         .collect();
     let skipped: Vec<String> = r.cfg.skip.iter().map(|s| quote(s)).collect();
+    let asked: Vec<String> = asked(r).iter().map(|s| quote(s)).collect();
     let opt = |v: Option<f64>| v.map_or("null".to_string(), |v| format!("{:.3}", v));
     let bypass: Vec<String> = pairs(r)
         .iter()
@@ -153,7 +154,7 @@ pub fn plan_json(r: &Router, note: &str, read_s: f64, total_s: f64) -> String {
         .collect();
     let _ = write!(
         o,
-        "],\n \"bypass\": [{}],\n \"in_the_way\": [{}],\n \"moves\": [],\n \"notes\": [{}],\n \"timing_s\": {{\"read\": {:.4}, \"build\": {:.4}, \"route\": {:.4}, \"round\": {:.4}, \"total\": {:.4},\n   \"passes\": {{{}}}}},\n \"summary\": {{\"router\": \"astar\", \"note\": {}, \"pitch\": {}, \"grid\": [{}, {}], \"track_mm\": {:.1}, \"vias\": {}, \"fences\": {}, \"corners\": {}, \"rounded\": {}, \"routings\": {}, \"rounds\": {}, \"rerouted\": {}, \"searches\": {}, \"expanded\": {}, \"skipped\": [{}]}}\n}}\n",
+        "],\n \"bypass\": [{}],\n \"in_the_way\": [{}],\n \"moves\": [],\n \"notes\": [{}],\n \"timing_s\": {{\"read\": {:.4}, \"build\": {:.4}, \"route\": {:.4}, \"round\": {:.4}, \"total\": {:.4},\n   \"passes\": {{{}}}}},\n \"summary\": {{\"router\": \"astar\", \"note\": {}, \"pitch\": {}, \"grid\": [{}, {}], \"track_mm\": {:.1}, \"vias\": {}, \"fences\": {}, \"corners\": {}, \"rounded\": {}, \"routings\": {}, \"rounds\": {}, \"rerouted\": {}, \"searches\": {}, \"expanded\": {}, \"skipped\": [{}], \"asked\": [{}]}}\n}}\n",
         bypass.join(","),
         in_way.join(","),
         notes.join(","),
@@ -177,9 +178,16 @@ pub fn plan_json(r: &Router, note: &str, read_s: f64, total_s: f64) -> String {
         r.stats.rips,
         searches,
         pops,
-        skipped.join(", ")
+        skipped.join(", "),
+        asked.join(", ")
     );
     o
+}
+
+/// The passes this board was routed with because the run asked for them (`passes::ASKED`, `Cfg::with`):
+/// not one the board's routing left out.
+fn asked(r: &Router) -> Vec<&str> {
+    r.cfg.with.iter().map(|s| s.as_str()).filter(|s| !r.cfg.skip.iter().any(|k| k == s)).collect()
 }
 
 /// A stated bypass pair as the run left it.
@@ -292,6 +300,9 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
     )];
     if !r.cfg.skip.is_empty() {
         out.push(format!("astar: passes left out: {}", r.cfg.skip.join(", ")));
+    }
+    if !asked(r).is_empty() {
+        out.push(format!("astar: passes asked for: {}", asked(r).join(", ")));
     }
     for n in r.notes.iter().filter(|n| n.kind == "unused") {
         out.push(format!("astar: note: {}", n.detail));

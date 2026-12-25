@@ -2,7 +2,7 @@
 //! other: astar draws none.
 
 use super::{Cfg, Router};
-use crate::passes::{Step, FIELD, PASSES};
+use crate::passes::{on, Step, FIELD, PASSES};
 use crate::scene::Scene;
 use crate::Error;
 use std::time::Instant;
@@ -19,27 +19,30 @@ pub struct Routed {
     pub read_s: f64,
 }
 
-fn on(cfg: &Cfg, i: usize) -> bool {
-    !cfg.skip.iter().any(|s| s == PASSES[i].name)
+/// The style passes a run with these settings goes through (`passes::on`), each with what it asks in
+/// the words of the run's note.
+fn style(cfg: &Cfg) -> Vec<(&'static str, &'static str)> {
+    const STYLE: [(&str, &str); 3] = [("exits", "a pad left by its end"), ("cross", "a pour not crossed for nothing"), ("pairs", "a pair side by side")];
+    STYLE.iter().copied().filter(|p| crate::passes::index(p.0).map_or(false, |i| on(cfg, i))).collect()
 }
 
 /// One board through the plan passes and the route.
 ///
-/// How a pad is left, which layer a pour is crossed on and whether a pair runs side by side are matters
-/// of style, and style does not cost a net: a board that stays open with the style rules on
-/// (`passes::exits`, `passes::cross`, `passes::pairs`) is routed
-/// once more with every long pad left by its end (its side dear to cross, `Cfg::exit_firm_mm`), and then once more
-/// without the style rules, in what is left of the time; each is kept when fewer of its nets are open
-/// (`Router::sides` then says how many the rules had left open).
+/// Which layer a pour is crossed on, whether a pair runs side by side and, where the run asks for
+/// `passes::exits`, how a pad is left are matters of style, and style does not cost a net: a board that
+/// stays open with the style rules on (`passes::cross`, `passes::pairs`, `passes::exits`) is routed
+/// once more without them, in what is left of the time; where `passes::exits` is on, first once more
+/// with every long pad left by its end (its side dear to cross, `Cfg::exit_firm_mm`). Each is kept when
+/// fewer of its nets are open (`Router::sides` then says how many the rules had left open).
 /// Only when a net is open for want of room among the others: a net the board itself walls in
 /// (`Job::walled`) is open either way, and a board with none but such nets is routed once. Nor is a
 /// board whose time ran out routed again.
 fn board(sc: Scene, cfg: &Cfg) -> Result<Router, String> {
-    const STYLE: [&str; 3] = ["exits", "cross", "pairs"];
+    let style = style(cfg);
     let t = Instant::now();
     let r = board_once(sc.clone(), cfg)?;
     let open = r.open_nets().len();
-    if open == 0 || cfg.once || r.out_of_time() || !r.open_for_room() || STYLE.iter().all(|p| cfg.skip.iter().any(|s| s == p)) {
+    if open == 0 || cfg.once || r.out_of_time() || !r.open_for_room() || style.is_empty() {
         return Ok(r);
     }
     if cfg.verbose {
@@ -72,7 +75,7 @@ fn board(sc: Scene, cfg: &Cfg) -> Result<Router, String> {
         }
     }
     let mut free = cfg.clone();
-    free.skip.extend(STYLE.iter().map(|p| p.to_string()));
+    free.skip.extend(style.iter().map(|p| p.0.to_string()));
     left(&mut free);
     let mut other = board_once(sc, &free)?;
     if other.open_nets().len() < open {
@@ -180,7 +183,7 @@ pub fn route(mut sc: Scene, cfg: &Cfg) -> Result<Routed, Error> {
     unpoured(&sc, cfg).map_err(Error::BadInput)?;
     let mut out = routed(sc, cfg)?;
     if let Some(open) = out.router.sides {
-        let how = format!("the style rules are left out (a pad left by its end, a pour not crossed for nothing, a pair side by side): with them {} nets stayed open", open);
+        let how = format!("the style rules are left out ({}): with them {} nets stayed open", style(cfg).iter().map(|p| p.1).collect::<Vec<_>>().join(", "), open);
         out.note = if out.note.is_empty() { how } else { format!("{}; {}", out.note, how) };
     }
     if let Some(open) = out.router.by_ends {
@@ -208,4 +211,24 @@ pub fn route(mut sc: Scene, cfg: &Cfg) -> Result<Routed, Error> {
     r.close_report();
     out.seconds = t0.elapsed().as_secs_f64();
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_style_passes_of_a_run_are_those_it_goes_through() {
+        let names = |cfg: &Cfg| style(cfg).iter().map(|p| p.0).collect::<Vec<_>>();
+        let (exits, cross, pairs) = ("exits".to_string(), "cross".to_string(), "pairs".to_string());
+        // the pass that leaves a long pad by an end is not one of them unless the run asks for it
+        assert_eq!(names(&Cfg::default()), ["cross", "pairs"]);
+        assert_eq!(names(&Cfg { with: vec![exits.clone()], ..Cfg::default() }), ["exits", "cross", "pairs"]);
+        // one left out is not, asked for or not
+        assert_eq!(names(&Cfg { with: vec![exits.clone()], skip: vec![exits, cross.clone()], ..Cfg::default() }), ["pairs"]);
+        // with none on there is nothing to leave out: a board that stays open is routed the once
+        assert!(names(&Cfg { skip: vec![cross, pairs], ..Cfg::default() }).is_empty());
+        // and the words of the note are the passes' own
+        assert_eq!(style(&Cfg::default()).iter().map(|p| p.1).collect::<Vec<_>>().join(", "), "a pour not crossed for nothing, a pair side by side");
+    }
 }

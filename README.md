@@ -7,7 +7,8 @@ A library and one binary over it, Rust, no dependencies. A scene goes in, a plan
     target/release/astar route SCENE.json PLAN.json [-v] [--strict]
     target/release/astar scene IN.kicad_pcb [-o SCENE.json]      the board as a scene
     target/release/astar lay BOARD.kicad_pcb PLAN.json -o OUT.kicad_pcb      a plan laid on its board
-    target/release/astar --passes          the passes of a run, in order; --skip NAME leaves one out
+    target/release/astar --passes          the passes of a run, in order; --skip NAME leaves one out,
+                                           --with NAME asks for one that runs only where it is asked for
 
 It exits 0 when every net is joined, 1 when nets are open, 2 when the input could not be taken (and says
 why), 3 when a net is narrower than it asks in a stub at a pad and `--strict` was given. A net is never
@@ -91,7 +92,10 @@ every run.
    holds a via ends where its round end lies wholly inside that pad's copper, and a piece wholly
    inside one is not drawn. **On a pin** narrower than its net's track, the track is no wider than
    the pin for as long as it stands on the pin.
-3. **Exits** (`src/passes/exits.rs`). A long pad is left, and reached, along its length and down its
+3. **Exits** (`src/passes/exits.rs`), only where the run asks for it (`--with exits`). A run that does
+   not ask leaves and reaches a pad as the search finds its way from where the pad is stood on: the
+   nodes round its centre, or the ends of its fences (2). Asked for, a long pad is left, and reached,
+   along its length and down its
    middle: toward the inside of its part or away from it. It is stood on in three places, its centre and
    the last node at each end of its middle line, and a track that starts or ends at an end runs on to the
    centre in the pad's own copper; a search is aimed at whichever of the three is nearest where it starts.
@@ -101,9 +105,10 @@ every run.
    the side goes straight to it, between the part's pins too, not out of the pad's end and back. Inside
    the pad's copper a track runs down the middle or straight across, never slantwise or along an edge. Square pads,
    tabs that lie across their part and the two pads of a wide capacitor have no front to prefer. Style
-   does not cost a net: a board that stays open with the style rules on (this one, and the price of
-   crossing a pour in 10) is routed once more with a pad's side dear to cross (2 mm), then once more
-   without them, and each board is kept when fewer of its nets are open (the plan's note says so). Only where that can help: when a net is open for want of
+   does not cost a net: a board that stays open with the style rules on (the price of crossing a pour
+   in 10, a pair side by side, and this pass where it is asked for) is routed once more without them,
+   and where this pass is on, first once more with a pad's side dear to cross (2 mm); each board is kept
+   when fewer of its nets are open (the plan's note says so). Only where that can help: when a net is open for want of
    room among the others, and the run has time left. A board whose open pads are all shut in by the
    board itself (8, below) is routed once.
 4. **Plane drops.** Every surface pad of a plane net gets a short track and a via of its own beside it.

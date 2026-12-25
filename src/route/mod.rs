@@ -153,7 +153,7 @@ pub struct Router {
     /// came with, and the pad each is on (`passes::drops`, `Router::down_nodes`)
     pub(crate) down: HashMap<u16, std::rc::Rc<HashMap<Node, usize>>>,
     /// pad -> its plane drop job
-    /// the board is routed with the exit rule left out, because with it this many nets stayed open (`drive`)
+    /// the board is routed with the style rules left out, because with them this many nets stayed open (`drive`)
     pub(crate) sides: Option<usize>,
     /// Some(n): this board was routed with a pad's side dear to cross (`Cfg::exit_firm_mm`), after n
     /// nets stayed open with it cheap (`drive::board`)

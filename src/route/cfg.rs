@@ -94,6 +94,9 @@ pub struct Cfg {
     pub radius_mm: f64,
     /// passes left out, by name (`passes::PASSES`)
     pub skip: Vec<String>,
+    /// passes that run only where they are asked for (`passes::ASKED`) and that this run asks for, by
+    /// name; one that is also left out is left out
+    pub with: Vec<String>,
     /// a board that stays open is routed the once, not again with the style rules eased (`drive::board`):
     /// for a caller that has its own next move for an open net (`io::free` lifts more)
     pub once: bool,
@@ -157,6 +160,7 @@ impl Default for Cfg {
             budget_s: 0.0,
             radius_mm: 1.0,
             skip: Vec::new(),
+            with: Vec::new(),
             once: false,
             pairs_at: None,
             max_cells: 120_000_000,
@@ -214,6 +218,9 @@ impl Cfg {
         }
         if let Some(s) = self.skip.iter().find(|s| crate::passes::index(s).is_none()) {
             return Err(format!("no pass is called {}: the passes are {}", s, crate::passes::PASSES.iter().map(|p| p.name).collect::<Vec<_>>().join(", ")));
+        }
+        if let Some(s) = self.with.iter().find(|s| !crate::passes::ASKED.contains(&s.as_str())) {
+            return Err(format!("{} is not a pass that runs only where it is asked for: those are {}", s, crate::passes::ASKED.join(", ")));
         }
         Ok(())
     }

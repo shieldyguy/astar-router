@@ -47,7 +47,9 @@ above, and within a stage in the order of `PASSES`.
   path to lay, same ends, same vias. A path through another net's copper is laid as found. `tight`.
 - **Finish**: the copper stands; redraw it (`Job::tracks`). Runs once, on the board that is kept. `arcs`.
 
-`astar --passes` lists them. `--skip NAME` (`Cfg::skip`) leaves one out; the plan's `summary.skipped`
+`astar --passes` lists them. A pass of `passes::ASKED` (`exits`) runs only where the run asks for it:
+`--with NAME` (`Cfg::with`), and the plan's `summary.asked` and a line on stderr say so; `passes::on`
+is the one place that says whether a run goes through a pass. `--skip NAME` (`Cfg::skip`) leaves one out; the plan's `summary.skipped`
 and a line on stderr say so, and a pad whose pass was left out counts as not joined.
 
 **Seconds.** `Router::clock` holds seconds per pass (`Clock::enter(i)`, `leave()`; `passes::index(name)`

@@ -1,10 +1,15 @@
 //! How copper is drawn: a net keeps its width (narrower only in a stub at a pad; where it cannot pass it is
-//! left open and the pinch is said), and a long pad is left by an end.
+//! left open and the pinch is said), and a long pad is left by an end where the run asks for that.
 
 use astar::{route, Cfg, Scene};
 
 fn fixture(name: &str) -> String {
     format!("{}/tests/scenes/{}", env!("CARGO_MANIFEST_DIR"), name)
+}
+
+/// The settings of a run that asks for the pass that leaves a long pad by an end (`--with exits`).
+fn by_ends() -> Cfg {
+    Cfg { with: vec!["exits".to_string()], ..Cfg::default() }
 }
 
 /// The plan's tracks: (net, width, the points of its path in order).
@@ -183,16 +188,13 @@ fn every_narrow_track_of_a_routed_board_is_a_stub_at_a_pad() {
     assert!(r.findings.iter().all(|f| f.kind != "width"), "{:?}", r.findings);
 }
 
-#[test]
-fn a_long_pad_is_left_by_an_end() {
-    let routed = route(Scene::load(&fixture("exit_end.json")).unwrap(), &Cfg::default()).unwrap();
-    assert!(routed.open_nets().is_empty());
-    // J's three pads stand in a row, each 0.6 by 2 mm, long in y, centres at y = 4; every net's other pad
-    // lies off to the side and far enough that the way by an end is as short. The end is taken: where a
-    // track is beside a pad of J (within its length, but for the last 0.3 mm at each end, where a track may come in over the corner), it is on that pad's middle line.
-    // The one other way in is straight across the side, in line with the pad's centre (y = 4): an outer
-    // pad whose ends are shut by the tracks laid before is reached so
-    for (net, _, pts) in tracks(&routed.plan()) {
+/// On the board of exit_end.json: where a track is beside a pad of J (within its length, but for the
+/// last 0.3 mm at each end, where a track may come in over the corner) and neither on that pad's middle
+/// line nor in line with its centre. J's three pads stand in a row, each 0.6 by 2 mm, long in y, centres
+/// at y = 4.
+fn off_its_pads_lines(plan: &str) -> Vec<String> {
+    let mut off = Vec::new();
+    for (net, _, pts) in tracks(plan) {
         let x = match net.as_str() {
             "A" => 3.0,
             "SIG" => 4.0,
@@ -201,12 +203,46 @@ fn a_long_pad_is_left_by_an_end() {
         for w in pts.windows(2) {
             for k in 0..=20 {
                 let p = (w[0].0 + (w[1].0 - w[0].0) * k as f64 / 20.0, w[0].1 + (w[1].1 - w[0].1) * k as f64 / 20.0);
-                if (p.0 - x).abs() < 0.3 + 0.2 && (p.1 - 4.0).abs() < 0.7 {
-                    assert!((p.0 - x).abs() < 0.051 || (p.1 - 4.0).abs() < 0.051, "net {} is at ({:.2}, {:.2}), beside its pad at x = {}", net, p.0, p.1, x);
+                if (p.0 - x).abs() < 0.3 + 0.2 && (p.1 - 4.0).abs() < 0.7 && !((p.0 - x).abs() < 0.051 || (p.1 - 4.0).abs() < 0.051) {
+                    off.push(format!("net {} is at ({:.2}, {:.2}), beside its pad at x = {}", net, p.0, p.1, x));
                 }
             }
         }
     }
+    off
+}
+
+#[test]
+fn a_long_pad_is_left_by_an_end() {
+    let routed = route(Scene::load(&fixture("exit_end.json")).unwrap(), &by_ends()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    // every net's other pad lies off to the side and far enough that the way by an end is as short. The
+    // end is taken: where a track is beside a pad of J, it is on that pad's middle line. The one other
+    // way in is straight across the side, in line with the pad's centre (y = 4): an outer pad whose ends
+    // are shut by the tracks laid before is reached so
+    let off = off_its_pads_lines(&routed.plan());
+    assert!(off.is_empty(), "{:?}", off);
+}
+
+#[test]
+fn a_long_pad_is_left_by_an_end_only_where_the_run_asks() {
+    // the same board. A run that does not ask for the pass goes to each pad's centre the way the search
+    // finds: a track comes in over its pad's side off the line of the pad's centre, where the pass has
+    // it go round to an end or get in line first. The plan and the run's lines say which run it was
+    let sc = || Scene::load(&fixture("exit_end.json")).unwrap();
+    let (plain, asked) = (route(sc(), &Cfg::default()).unwrap(), route(sc(), &by_ends()).unwrap());
+    assert!(plain.open_nets().is_empty());
+    assert!(!off_its_pads_lines(&plain.plan()).is_empty(), "every track is on its pad's lines, as with the pass");
+    assert!(plain.plan().contains("\"asked\": []") && asked.plan().contains("\"asked\": [\"exits\"]"));
+    assert!(!plain.lines(false).iter().any(|l| l.contains("asked for")), "{:?}", plain.lines(false));
+    assert!(asked.lines(false).iter().any(|l| l == "astar: passes asked for: exits"), "{:?}", asked.lines(false));
+    // a pass that is both asked for and left out is left out
+    let both = route(sc(), &Cfg { skip: vec!["exits".to_string()], ..by_ends() }).unwrap();
+    assert_eq!(tracks(&both.plan()), tracks(&plain.plan()));
+    assert!(both.plan().contains("\"asked\": []") && !both.lines(false).iter().any(|l| l.contains("asked for")));
+    // and only a pass that is made so can be asked for
+    let err = route(sc(), &Cfg { with: vec!["fences".to_string()], ..Cfg::default() }).err().map(|e| e.to_string()).unwrap_or_default();
+    assert_eq!(err, "fences is not a pass that runs only where it is asked for: those are exits");
 }
 
 #[test]
@@ -215,7 +251,7 @@ fn a_long_pad_is_reached_by_its_near_end_down_its_middle() {
     // lies far off to one side and below the row, and the search starts there. Each track comes in by
     // its pad's lower end, the near one, and down the pad's middle: it does not go on up beside the pad
     // and in over the far end, and nowhere beside its pad is it off the pad's middle line
-    let routed = route(Scene::load(&fixture("exit_row.json")).unwrap(), &Cfg::default()).unwrap();
+    let routed = route(Scene::load(&fixture("exit_row.json")).unwrap(), &by_ends()).unwrap();
     assert!(routed.open_nets().is_empty());
     let t = tracks(&routed.plan());
     assert_eq!(t.len(), 4, "{:?}", t);
@@ -243,7 +279,7 @@ fn a_pad_is_left_by_its_side_straight_toward_what_lies_off_it() {
     // upper part's last pin on the right and the lower part's first, 1.2 mm straight below it: the track
     // is that one straight piece, not a hook out of both pins' ends
     let sc = || Scene::load(&fixture("exit_side.json")).unwrap();
-    let routed = route(sc(), &Cfg::default()).unwrap();
+    let routed = route(sc(), &by_ends()).unwrap();
     assert!(routed.open_nets().is_empty());
     let t = tracks(&routed.plan());
     let link: Vec<_> = t.iter().filter(|t| t.0 == "LINK").collect();
@@ -268,7 +304,7 @@ fn a_pad_is_left_by_its_side_straight_toward_what_lies_off_it() {
     }
     // with a pad's side dear to cross (what a board that stays open is routed with once more), the same
     // net goes round by the ends
-    let ends = route(sc(), &Cfg { exit_mm: Cfg::default().exit_firm_mm, ..Cfg::default() }).unwrap();
+    let ends = route(sc(), &Cfg { exit_mm: Cfg::default().exit_firm_mm, ..by_ends() }).unwrap();
     let len = |plan: &str| tracks(plan).iter().filter(|t| t.0 == "LINK").map(|t| t.2.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f64>()).sum::<f64>();
     assert!(len(&ends.plan()) > 1.5 * len(&routed.plan()), "{} against {}", len(&ends.plan()), len(&routed.plan()));
 }
