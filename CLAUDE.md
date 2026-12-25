@@ -68,11 +68,12 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   open net. The plan's notes say how much runs where, and astar's check holds the plan to the rule.
   KiCad's DRC knows nothing of this rule.
 - A board with a net left open for want of room is routed again whole, and the better board kept:
-  first, where a net named to give way (`--slow`) is among those left open, with those nets giving way
-  no longer; where `--with exits` is given, with every long pad left by its end; then without the
-  style rules the run goes through. The run line's seconds "on boards not kept". `--once` routes it
-  the once, and so does a run that leaves every style pass out (`--skip cross --skip pairs`) and has
-  no such net open; `astar free --pin ...` then frees what is open.
+  first, where a net named to give way (`--slow`) is among those left open and not every net gives
+  way, with those nets giving way no longer; where `--with exits` is given, with every long pad left
+  by its end; then without the style rules the run goes through. The run line's seconds "on boards
+  not kept". `--once` routes it the once, and so does a run that leaves every style pass out
+  (`--skip cross --skip pairs`) and has no such net open; `astar free --pin ...` then frees what is
+  open.
   On a 345-net board that was the same copper in 6 s of astar where the tries took 29; on a small
   tight board (dock) the tries join a net that free does not. The tries stay the default.
 - A layer no track may run on: `--closed In2.Cu` (several: `--closed In1.Cu,In2.Cu`). Nothing is laid

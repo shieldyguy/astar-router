@@ -138,9 +138,10 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       way through its copper costs the other that many times less (X: 4; from 1, where
                       their place in the order is all that is left, to 100); between two that give way
                       the price is --rip's own. astar reads no net's name: the nets are the ones named
-                      here. One of them that the routing leaves open for want of room gives way no
-                      longer: the board is routed once more with it standing, and kept when fewer nets
-                      are open (the run says which)
+                      here. Where the routing leaves one of them open for want of room and not every
+                      net gives way, the board is routed once more with it, and the other net of a
+                      pair it is in, giving way no longer; that board is kept when fewer nets are
+                      open, and the run then says which nets (not with --once)
          --taps PIN=PAD: PIN's only copper is one run from PAD, a pad of its net (a sense pin at its
                       capacitor), each REF.NUM. No tie is laid on PIN, and where the run stands on the board
                       PIN gets no via of its own and nothing else of its net starts or ends on PIN or the run

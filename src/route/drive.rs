@@ -37,9 +37,9 @@ enum Again {
 }
 
 /// The routings a board that stays open gets after its first, in order. `owed`: a net that gives way
-/// (`Cfg::slow`) is among those left open for want of room. Then first one with those nets giving way
-/// no longer: a net that gives way is joined after the others, and a net left open for that is no
-/// matter of style. Where `passes::exits` is on and a pad's side is not yet as dear to cross as
+/// (`Cfg::slow`) is owed its way (`owed`). Then first one with those nets giving way no longer: a
+/// net that gives way is joined after the others, and a net left open for that is no matter of
+/// style. Where `passes::exits` is on and a pad's side is not yet as dear to cross as
 /// `Cfg::exit_firm_mm`, one with it that dear; then one without the style passes the run goes through
 /// (`style`). None under `Cfg::once`, and none where no net is owed its way and the run goes through
 /// no style pass.
@@ -73,11 +73,16 @@ fn settings(which: Again, base: &Cfg, owed: &[String]) -> Cfg {
     c
 }
 
-/// The nets this board leaves open for want of room that give way (`Router::slow`), by name. A pair
-/// gives way as one or not at all (`route::check`): the other net of a pair comes with its mate. (A
-/// pair is routed by the jobs of its two nets: its centre line is no job's net.)
+/// The nets owed their way, by name: the nets this board leaves open for want of room that give way
+/// (`Router::slow`). A pair gives way as one or not at all (`route::check`): the other net of a pair
+/// comes with its mate (`with_mates`). None where every net the run routes gives way: there no net
+/// stands behind another, and the route is as with none named. (A pair is routed by the jobs of its
+/// two nets: its centre line is no job's net.)
 pub(crate) fn owed(r: &Router) -> Vec<String> {
     let gives = |n: u16| r.slow.get(n as usize).copied().unwrap_or(false);
+    if r.jobs.iter().all(|j| gives(j.net)) {
+        return Vec::new();
+    }
     let mut nets: Vec<u16> = Vec::new();
     for j in (0..r.jobs.len()).filter(|&j| r.for_room(j)) {
         let n = r.jobs[j].net;
@@ -85,14 +90,26 @@ pub(crate) fn owed(r: &Router) -> Vec<String> {
             nets.push(n);
         }
     }
-    for p in &r.sc.pairs {
-        match (nets.contains(&p.p), nets.contains(&p.n)) {
-            (true, false) => nets.push(p.n),
-            (false, true) => nets.push(p.p),
-            _ => {}
+    with_mates(&mut nets, &r.sc.pairs.iter().map(|p| (p.p, p.n)).collect::<Vec<_>>());
+    nets.iter().map(|&n| r.sc.nets[n as usize].name.clone()).collect()
+}
+
+/// To `nets`, the other net of each pair one of them is in, and so on until no pair has one net among
+/// them and one not: a net may be in two pairs.
+fn with_mates(nets: &mut Vec<u16>, pairs: &[(u16, u16)]) {
+    loop {
+        let before = nets.len();
+        for &(p, n) in pairs {
+            match (nets.contains(&p), nets.contains(&n)) {
+                (true, false) => nets.push(n),
+                (false, true) => nets.push(p),
+                _ => {}
+            }
+        }
+        if nets.len() == before {
+            return;
         }
     }
-    nets.iter().map(|&n| r.sc.nets[n as usize].name.clone()).collect()
 }
 
 /// One board through the plan passes and the route.
@@ -280,6 +297,26 @@ fn stood_note(stand: &[String], own: &[String], open: usize) -> String {
     format!("{} {} way no longer: with {} giving way {} nets stayed open", names.join(", "), if one { "gives" } else { "give" }, if one { "it" } else { "them" }, open)
 }
 
+/// What the run says it changed to join more nets, from the marks the kept board carries (`marks`,
+/// as (`Router::stood`, `Router::by_ends`, `Router::sides`)): the nets that give way no longer
+/// (`stood_note`), then the style rules left out, then every long pad left by an end. Nothing for a
+/// board kept from its first routing. `stand`: the kept board's nets that give way no longer; `cfg`:
+/// the run's own settings.
+fn said(marks: (Option<usize>, Option<usize>, Option<usize>), stand: &[String], cfg: &Cfg) -> String {
+    let (stood, by_ends, sides) = marks;
+    let mut all: Vec<String> = Vec::new();
+    if let Some(open) = stood {
+        all.push(stood_note(stand, &cfg.stand, open));
+    }
+    if let Some(open) = sides {
+        all.push(format!("the style rules are left out ({}): with them {} nets stayed open", style(cfg).iter().map(|p| p.1).collect::<Vec<_>>().join(", "), open));
+    }
+    if let Some(open) = by_ends {
+        all.push(format!("every long pad is left by an end, its side dear to cross: with the side cheap {} nets stayed open", open));
+    }
+    all.join("; ")
+}
+
 fn routed(sc: Scene, cfg: &Cfg) -> Result<Routed, Error> {
     Ok(Routed::of(board(sc, cfg).map_err(Error::BadInput)?, String::new()))
 }
@@ -292,17 +329,7 @@ pub fn route(mut sc: Scene, cfg: &Cfg) -> Result<Routed, Error> {
     super::ask(&mut sc, cfg);
     unpoured(&sc, cfg).map_err(Error::BadInput)?;
     let mut out = routed(sc, cfg)?;
-    if let Some(open) = out.router.stood {
-        out.note = stood_note(&out.router.cfg.stand, &cfg.stand, open);
-    }
-    if let Some(open) = out.router.sides {
-        let how = format!("the style rules are left out ({}): with them {} nets stayed open", style(cfg).iter().map(|p| p.1).collect::<Vec<_>>().join(", "), open);
-        out.note = if out.note.is_empty() { how } else { format!("{}; {}", out.note, how) };
-    }
-    if let Some(open) = out.router.by_ends {
-        let how = format!("every long pad is left by an end, its side dear to cross: with the side cheap {} nets stayed open", open);
-        out.note = if out.note.is_empty() { how } else { format!("{}; {}", out.note, how) };
-    }
+    out.note = said((out.router.stood, out.router.by_ends, out.router.sides), &out.router.cfg.stand, cfg);
     let r = &mut out.router;
     for (i, p) in PASSES.iter().enumerate() {
         // (a routing ended for the move that asked for it, `Router::halt`: nothing of it is kept)
@@ -444,6 +471,86 @@ mod tests {
         assert_eq!(run(2, &s, &|_, _| 2), (2, vec![], vec![(s.clone(), vec![]), (vec![], style.clone())]));
         // no net owed its way: the one routing, without the style passes
         assert_eq!(run(1, &[], &|_, free| if free { 0 } else { 1 }), (0, vec![(Again::Free, 1)], vec![(vec![], style.clone())]));
+    }
+
+    /// What a further routing starts from (`tries`): the run's own settings, and of a board kept before
+    /// it only the nets standing. And each gets what is left of the run's time.
+    #[test]
+    fn a_further_routing_starts_from_the_runs_settings_and_the_nets_that_stand() {
+        let s = vec!["S".to_string()];
+        let cfg = Cfg { with: vec!["exits".to_string()], budget_s: 50.0, ..Cfg::default() };
+        assert!(cfg.exit_mm < cfg.exit_firm_mm);
+        let seen = |b: &usize| (*b, *b > 0);
+        // each routing leaves one net fewer open than the board before it, so each board is kept
+        let mut asked: Vec<(Vec<String>, f64, usize, f64)> = Vec::new();
+        let mut left = 3usize;
+        // (the run began 10 s ago)
+        let ago = |s: u64| Instant::now().checked_sub(std::time::Duration::from_secs(s)).unwrap();
+        let (b, kept) = tries(&cfg, ago(10), 3usize, &s, seen, |c: &Cfg| {
+            asked.push((c.stand.clone(), c.exit_mm, c.skip.len(), c.budget_s));
+            left -= 1;
+            Ok(left)
+        })
+        .unwrap();
+        assert_eq!((b, kept), (0, vec![(Again::Stand, 3), (Again::Ends, 2), (Again::Free, 1)]));
+        // with S standing; then every long pad left by its end, S standing; then without the three
+        // style passes, S standing, and a pad's side as cheap to cross as the run has it: the board
+        // kept with the pads left by their ends hands nothing on
+        let what: Vec<(Vec<String>, f64, usize)> = asked.iter().map(|a| (a.0.clone(), a.1, a.2)).collect();
+        assert_eq!(what, [(s.clone(), cfg.exit_mm, 0), (s.clone(), cfg.exit_firm_mm, 0), (s.clone(), cfg.exit_mm, 3)]);
+        // each in what is left of the run's 50 s
+        assert!(asked.iter().all(|a| a.3 > 39.0 && a.3 <= 40.0), "{:?}", asked);
+        // a run whose time is spent hands on the least there is, not 0, which would be no limit; and
+        // a run with no limit sets none
+        let mut limits: Vec<f64> = Vec::new();
+        tries(&Cfg { budget_s: 5.0, ..Cfg::default() }, ago(10), 1usize, &[], seen, |c: &Cfg| {
+            limits.push(c.budget_s);
+            Ok(1usize)
+        })
+        .unwrap();
+        tries(&Cfg::default(), ago(10), 1usize, &[], seen, |c: &Cfg| {
+            limits.push(c.budget_s);
+            Ok(1usize)
+        })
+        .unwrap();
+        assert_eq!(limits, [0.01, 0.0]);
+    }
+
+    #[test]
+    fn a_net_owed_its_way_brings_the_other_net_of_each_pair_it_is_in() {
+        let mates = |nets: &[u16], pairs: &[(u16, u16)]| {
+            let mut v = nets.to_vec();
+            with_mates(&mut v, pairs);
+            v
+        };
+        assert_eq!(mates(&[1], &[(1, 2)]), [1, 2]);
+        assert_eq!(mates(&[2], &[(1, 2)]), [2, 1]);
+        assert_eq!(mates(&[5], &[(1, 2)]), [5]);
+        assert_eq!(mates(&[1, 2], &[(1, 2)]), [1, 2]);
+        // a net in two pairs brings its mate's mate, whatever the order the pairs are in
+        assert_eq!(mates(&[1], &[(2, 3), (1, 2)]), [1, 2, 3]);
+        assert_eq!(mates(&[1], &[(1, 2), (2, 3)]), [1, 2, 3]);
+        assert_eq!(mates(&[3], &[(1, 2), (2, 3), (4, 5)]), [3, 2, 1]);
+    }
+
+    #[test]
+    fn the_run_says_what_it_changed_to_join_more_nets() {
+        let a = vec!["A".to_string()];
+        let plain = Cfg::default();
+        let style = "the style rules are left out (a pour not crossed for nothing, a pair side by side)";
+        let stood = "A gives way no longer: with it giving way 3 nets stayed open";
+        let ends = "every long pad is left by an end, its side dear to cross: with the side cheap 2 nets stayed open";
+        // (the marks: nets standing, long pads left by their ends, the style passes left out)
+        assert_eq!(said((None, None, None), &[], &plain), "");
+        assert_eq!(said((Some(3), None, None), &a, &plain), stood);
+        assert_eq!(said((None, None, Some(2)), &[], &plain), format!("{}: with them 2 nets stayed open", style));
+        assert_eq!(said((None, Some(2), None), &[], &plain), ends);
+        // the nets first, then what was done to the style
+        assert_eq!(said((Some(3), None, Some(1)), &a, &plain), format!("{}; {}: with them 1 nets stayed open", stood, style));
+        assert_eq!(said((Some(3), Some(2), None), &a, &plain), format!("{}; {}", stood, ends));
+        // (a net the run's own settings let stand is not one the run let stand)
+        let own = Cfg { stand: vec!["X".to_string()], ..Cfg::default() };
+        assert_eq!(said((Some(3), None, None), &["X".to_string(), "A".to_string()], &own), stood);
     }
 
     #[test]

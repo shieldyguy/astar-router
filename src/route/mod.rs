@@ -473,7 +473,12 @@ pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
     for pair in &sc.pairs {
         if gives(pair.p) != gives(pair.n) {
             let (one, other) = if gives(pair.p) { (pair.p, pair.n) } else { (pair.n, pair.p) };
-            return Err(format!("--slow names {}, one net of the pair {}, and not {}: name the two, or neither", sc.nets[one as usize].name, pair.name, sc.nets[other as usize].name));
+            let (one, other) = (&sc.nets[one as usize].name, &sc.nets[other as usize].name);
+            // (the two are named, and one of them alone gives way no longer: `Cfg::stand`)
+            if cfg.slow.iter().any(|p| like(p, other)) {
+                return Err(format!("{} gives way no longer and {}, the other net of the pair {}, still gives way: the two together, or neither", other, one, pair.name));
+            }
+            return Err(format!("--slow names {}, one net of the pair {}, and not {}: name the two, or neither", one, pair.name, other));
         }
     }
     for (pad, to) in &cfg.near {

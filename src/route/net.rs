@@ -1515,6 +1515,10 @@ mod tests {
         r.jobs[js].open.push(p);
         assert_eq!(seen(&r), (1, true));
         assert!(owed(&r).is_empty());
+        // (nor could a board whose routing was ended gain by another: `Router::halt`)
+        r.halt = true;
+        assert_eq!(seen(&r), (1, false));
+        r.halt = false;
         // (a pad the board itself walls in is open whatever the routing)
         r.jobs[js].walled.push(p);
         assert_eq!(seen(&r), (1, false));
@@ -1526,8 +1530,27 @@ mod tests {
         assert_eq!(owed(&r), ["W"]);
         r.jobs[jw].walled.push(p);
         assert!(owed(&r).is_empty());
-        // a pair gives way as one. Laid as two nets, one of them open brings its mate
+        // where every net gives way none stands behind another: no net is owed its way
+        let mut r = route(lane(false), &Cfg { slow: vec!["*".to_string()], ..cfg(false, 12.0) }).unwrap().router;
+        let jw = job_of(&r, "W");
+        let p = pad(&r, "W2");
+        r.jobs[jw].open.push(p);
+        assert_eq!(seen(&r), (1, true));
+        assert!(owed(&r).is_empty());
+        // a pair gives way as one. Laid as two nets, one of them open brings its mate. (The scene of a
+        // pair, and with it a third net, X, that does not give way.)
         let text = std::fs::read_to_string(format!("{}/tests/scenes/pair.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let x = |n: u32, at: f64| {
+            format!(
+                r#"{{"ref": "X{n}", "num": "1", "net": "X", "at": [{at}, 10.5], "fp": [{at}, 10.5], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, 10.2], [{}, 10.2], [{}, 10.8], [{}, 10.8]], "r": 0}}}}"#,
+                at - 0.3,
+                at + 0.3,
+                at + 0.3,
+                at - 0.3
+            )
+        };
+        let text = text.replacen("\"nets\": [", "\"nets\": [{\"name\": \"X\"}, ", 1).replacen("\"pads\": [", &format!("\"pads\": [{}, {}, ", x(1, 10.0), x(2, 14.0)), 1);
+        assert!(text.contains("{\"name\": \"X\"}") && text.contains("\"ref\": \"X2\""));
         let scene = || Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
         let both = vec!["DP".to_string(), "DM".to_string()];
         let mut r = route(scene(), &Cfg { slow: both.clone(), skip: vec!["pairs".into()], ..Cfg::default() }).unwrap().router;
@@ -1786,7 +1809,7 @@ mod tests {
         // (nor does one of the two give way no longer where its mate still does, `Cfg::stand`)
         let sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
         let said = route(sc, &Cfg { slow: vec!["DP".to_string(), "DM".to_string()], stand: vec!["DP".to_string()], ..Cfg::default() }).err().map(|e| e.to_string()).unwrap_or_default();
-        assert_eq!(said, "--slow names DM, one net of the pair USB, and not DP: name the two, or neither");
+        assert_eq!(said, "DP gives way no longer and DM, the other net of the pair USB, still gives way: the two together, or neither");
     }
 
     /// Ten nets, each two pads 4 mm apart in a row of its own, one layer.
