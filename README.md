@@ -260,6 +260,27 @@ every run.
    tree stay where they are. After the mending that is done for every net: a track that stepped aside
    for a neighbour which was then routed another way is drawn straight again. The new drawing is kept only when it is clear
    of what has been laid since; else the net keeps the drawing it had.
+
+   **The last lay** (`src/route/last.rs`, the pass `last`). A net laid in a round was laid round copper
+   that has since moved, and once the clashes are settled nothing searches for it again. So when every
+   net has its way and is drawn, each net's job is lifted and routed once more on the board as it
+   stands, by the search at weight 1 (whatever `--weight` is), touching nothing; the job whose
+   copper costs most over its net's straight way is asked first (the shortest tree over its pads, each
+   stretch as long as a track on 45-degree lines runs it). The new way is kept where it costs less,
+   its track and each via at `--via`, and leaves the board as whole as it was; a way that takes up
+   copper the board came with is not kept. Else the job goes back as it was. When the jobs have
+   been asked, the pours are: where the ways kept have parted a pour that was whole when the pass
+   began, they all go back and the jobs are asked a second time, each way now asked of the pours
+   as it is laid, so the way that parts one is not kept and the others are (`-v` says the jobs
+   were asked twice). Where a job took a better way, every net is then pulled tight and drawn once
+   more; that drawing is not asked of the pours, and a net it leaves leaning on fill that is gone
+   is laid again in the step after. Asked are the nets' own jobs with copper this run laid and
+   every pad joined: not a pad's drop, a stated bypass pair, a relief, copper the board came with,
+   a locked job, a net of a pair or a net with a guide. A board with a net open for want of room
+   is left as it is. Every job the pass routes, the job asked and what leans on it, is one more
+   routing in the plan's `summary.routings` and in the line a move prints. A move runs the pass
+   too, on the nets it laid again whole: copper that stands is not asked, and `--skip last`
+   gives the move without it.
 10. **Pours** (`src/route/fill.rs`). A net the board pours copper for leans on that copper: astar works out
    where KiCad will fill the pour round the copper that stands, which pads the fill joins (solid, or
    through the spokes of a thermal relief as KiCad builds them), and lays track only for what is left; a

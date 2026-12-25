@@ -18,21 +18,22 @@ track's command is a function in the library and one arm in `main.rs`.
 
 How a run goes (`route::drive`): the field, the exact index and the pads' access
 nodes (`Router::new`); the plan passes; where a via may stand (`Router::find_via_sites`); the route
-passes, which call the path passes for every path; the finish passes on the board that is kept.
+passes, which call the path passes for every path and, when every net has its way and is drawn, the late
+passes; the finish passes on the board that is kept.
 
 ## 1. Pass
 
     pub struct Pass { pub name: &'static str, pub about: &'static str, pub step: Step }
 
     pub enum Step {
-        Board(fn(&mut Scene, &Cfg) -> Vec<(u16, usize)>),
         Plan(fn(&mut Router)),
         Route(fn(&mut Router)),
         Path(fn(&Router, u16, &[Node]) -> Vec<Node>),
+        Late(fn(&mut Router)),
         Finish(fn(&mut Router)),
     }
 
-    pub const PASSES: &[Pass] = &[fences::PASS, exits::PASS, cross::PASS, drops::PASS, pairs::PASS, route::PASS, tight::PASS, arcs::PASS];
+    pub const PASSES: &[Pass] = &[ties::PASS, fences::PASS, exits::PASS, cross::PASS, drops::PASS, pairs::PASS, route::PASS, last::PASS, tight::PASS, arcs::PASS];
 
 A pass is one file with a `pub const PASS: Pass` and one entry in `PASSES` (`src/passes/mod.rs`, kept by
 T0: ask for your line). The stage is the kind of `Step`; a run goes through the stages in the order
@@ -41,10 +42,13 @@ above, and within a stage in the order of `PASSES`.
 - No pass draws on the board: it is routed with the pours it has. (A net joined off the board,
   `--drops`, is in the plan's `planes`, with `"host": true`: the writer draws no zone for it.)
 - **Plan**: the field stands, nothing is routed. Add fixed copper (`Router::statics.add` and
-  `Field::stamp_static`, both), cost terms, jobs (`Router::add_job`). `fences`, `exits`, `cross`, `drops`.
+  `Field::stamp_static`, both), cost terms, jobs (`Router::add_job`). `ties`, `fences`, `exits`, `cross`,
+  `drops`, `pairs`.
 - **Route**: lays and lifts copper. `route` makes one job a net and runs the negotiation.
 - **Path**: called with every path the route found, before it is laid: `(router, net, path)` gives the
   path to lay, same ends, same vias. A path through another net's copper is laid as found. `tight`.
+- **Late**: called by the route when every net has its way and is drawn, before the pours' reliefs are
+  laid: lays and lifts copper, and leaves the board whole. `last`.
 - **Finish**: the copper stands; redraw it (`Job::tracks`). Runs once, on the board that is kept. `arcs`.
 
 `astar --passes` lists them. A pass of `passes::ASKED` (`exits`) runs only where the run asks for it:

@@ -219,8 +219,10 @@ fn board_once(sc: Scene, cfg: &Cfg) -> Result<Router, String> {
     r.find_via_sites();
     r.clock.leave();
     for (i, p) in PASSES.iter().enumerate() {
-        if let (Step::Path(f), true) = (p.step, on(cfg, i)) {
-            r.shapers.push((i, f));
+        match (p.step, on(cfg, i)) {
+            (Step::Path(f), true) => r.shapers.push((i, f)),
+            (Step::Late(f), true) => r.late.push((i, f)),
+            _ => {}
         }
     }
     r.stats.build_s = t.elapsed().as_secs_f64();

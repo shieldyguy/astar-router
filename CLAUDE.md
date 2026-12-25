@@ -391,6 +391,23 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   other nets' copper has since cut that fill is laid again after the rounds, touching nothing, so no
   other net moves (`negotiate::run`), and a via that would cut a pour is priced in the search
   (pours, below).
+  When every net is joined and drawn, each net's job is lifted and routed once more on the board as it
+  stands, touching nothing, by the search at weight 1 (whatever `--weight` is), the job whose
+  copper costs most over its net's straight way first (the straight way as a track on 45-degree lines
+  runs it); the new way is kept where it costs less, its track and each via at `--via`, and where one
+  is kept every net is pulled tight and drawn once more (the pass `last`, `src/route/last.rs`;
+  `--skip last` leaves it out; `-v` says how many took a better way). A way that takes up copper the
+  board came with is not kept. The pours are asked once, after the jobs, each net's pours filled
+  once for all its jobs (`lean_on_gone`; `stale_on` in `route/fill.rs`): where the ways kept have
+  parted a pour that was whole when the pass began, they all go back and the jobs are asked a second
+  time, each way asked of the pours as it is laid (`Stats::last_twice`; `-v` says "asked twice").
+  The drawing after the pass is not asked of the pours: the step after lays a net again that leans
+  on fill which is gone. It asks a net's own job with copper this run laid and every pad joined: no
+  pad's drop, bypass pair or relief, no copper the board came with, no locked job, no net of a pair
+  and no net with a guide; and it leaves a board with a net open for want of room as it is. Every
+  job it routes, the job asked and what leans on it, is one more routing (`summary.routings` in the
+  plan, the line a move prints). A move runs it too, on the nets it laid again whole (`--skip last`:
+  the move without it); a move's `-v` does not print the pass's line.
   A route begun from standing copper (`Router::whole` is false: a move, nets laid again) keeps the
   first phase's end as the way, and its rounds' price: what stands is gone through only where no way
   is clear of it, and the change stays where it is. Bypass pairs, guides, differential pairs and
@@ -451,7 +468,7 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   (`laid_first`: in the first round of a route begun from standing copper, a pair's line or a net
   the start is for, `--laid-first`) goes through it as through other copper, at no price. A search
   that touches nothing never takes one (`Router::strict`: after the rounds, the clashes settled, the
-  redraws, the nets laid again for their pour's sake); a try of `mend` is not strict and may. The
+  redraws, the last lay, the nets laid again for their pour's sake); a try of `mend` is not strict and may. The
   pour's net is laid again where it leans on fill that is gone, after the rounds, touching nothing
   (`pour_stale`). The marks last one connection. `-v` names each (`a via at (x, y) would leave P's
   pour on LAYER in two: N via sites there cost a clash, and the way is looked for again`; for an

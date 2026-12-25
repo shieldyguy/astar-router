@@ -169,25 +169,8 @@ pub fn rows(r: &Router) -> Vec<Row> {
         }
         let wider = |of: u16| r.keeps(ni as u16, of) - r.net_clr(ni as u16).max(r.net_clr(of));
         // the shortest tree over the pad centres
-        let k = n.pads.len();
         let at = |i: usize| (sc.pads[n.pads[i]].x, sc.pads[n.pads[i]].y);
-        let (mut inn, mut d, mut par) = (vec![false; k], vec![f64::MAX; k], vec![usize::MAX; k]);
-        d[0] = 0.0;
-        let mut legs: Vec<(usize, usize)> = Vec::new();
-        for _ in 0..k {
-            let i = (0..k).filter(|&i| !inn[i]).min_by(|&a, &b| d[a].partial_cmp(&d[b]).unwrap()).unwrap();
-            inn[i] = true;
-            if par[i] != usize::MAX {
-                legs.push((par[i], i));
-            }
-            for j in (0..k).filter(|&j| !inn[j]) {
-                let w = hypot(at(i).0 - at(j).0, at(i).1 - at(j).1);
-                if w < d[j] {
-                    d[j] = w;
-                    par[j] = i;
-                }
-            }
-        }
+        let legs = crate::geom::tree(&(0..n.pads.len()).map(|i| at(i)).collect::<Vec<_>>());
         let straight: f64 = legs.iter().map(|&(a, b)| hypot(at(a).0 - at(b).0, at(a).1 - at(b).1)).sum();
         let run: f64 = legs.iter().map(|&(a, b)| crate::geom::run(at(a).0 - at(b).0, at(a).1 - at(b).1)).sum();
         let mut way: Vec<(usize, (f64, f64), f64)> = Vec::new();

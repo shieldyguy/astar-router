@@ -253,6 +253,13 @@ impl Router {
         // every net has its way now: each is pulled tight and drawn again against the board as it stands
         // (what was narrowed, laid off its true line or stepped aside for copper that has since moved)
         self.redraw(true);
+        // the late passes: every net is joined and drawn, and the pours' reliefs are still to come
+        for k in 0..self.late.len() {
+            let (id, f) = self.late[k];
+            self.clock.enter(id);
+            f(self);
+            self.clock.leave();
+        }
         // a net that leans on its pour stands on the fill as it is now: where other nets' copper has since
         // cut that fill, the net is routed again (touching nothing, so no other net moves); then the
         // reliefs that copper has starved get a track of their own

@@ -34,7 +34,7 @@ struct Kept {
 }
 
 /// The board's copper as it stands: every job's, and what the router keeps about it.
-struct Board {
+pub(super) struct Board {
     jobs: Vec<Kept>,
     deps: Vec<Vec<usize>>,
     net_vias: Vec<Vec<(u16, u16)>>,
@@ -58,8 +58,21 @@ struct PairsKept {
     near_not: Vec<(usize, usize, String)>,
 }
 
+impl Board {
+    /// Job k as the board kept it: its track (mm), its vias, whether it was done, its open pads.
+    pub(super) fn of(&self, k: usize) -> (f64, usize, bool, usize) {
+        let j = &self.jobs[k];
+        (j.tracks.iter().map(|t| t.length()).sum(), j.vias.len(), j.done, j.open.len())
+    }
+
+    /// Did job k stand, whole or in part, on copper the board came with?
+    pub(super) fn stands(&self, k: usize) -> bool {
+        self.jobs[k].stood || self.jobs[k].rest.is_some()
+    }
+}
+
 impl Router {
-    fn keep(&self) -> Board {
+    pub(super) fn keep(&self) -> Board {
         let jobs = self
             .jobs
             .iter()
@@ -101,7 +114,7 @@ impl Router {
     }
 
     /// Every job in `touched` back as the board kept it.
-    fn put_back(&mut self, was: Board, touched: &[usize]) {
+    pub(super) fn put_back(&mut self, was: Board, touched: &[usize]) {
         for &k in touched {
             let objs = std::mem::take(&mut self.jobs[k].objs);
             // (a pair's track laid in the try is locked, `route_pair`: it comes up like the rest)
@@ -163,7 +176,7 @@ impl Router {
     /// and a net laid first lifts what its way ran through (`press`). A job that was locked when the
     /// try began is not one of them: nothing lifts it (`lift` refuses a locked job) and its route lays
     /// nothing.
-    fn note_routed(&mut self, was: &Board, touched: &mut Vec<usize>) {
+    pub(super) fn note_routed(&mut self, was: &Board, touched: &mut Vec<usize>) {
         for k in self.routed.take().unwrap_or_default() {
             if !was.jobs[k].locked && !touched.contains(&k) {
                 touched.push(k);
@@ -171,12 +184,12 @@ impl Router {
         }
     }
 
-    fn open_pads(&self) -> usize {
+    pub(super) fn open_pads(&self) -> usize {
         self.jobs.iter().map(|j| j.open.len()).sum()
     }
 
     /// Lift job j and what leans on it; every job lifted is added to `touched` and returned.
-    fn lift_noting(&mut self, j: usize, touched: &mut Vec<usize>) -> Vec<usize> {
+    pub(super) fn lift_noting(&mut self, j: usize, touched: &mut Vec<usize>) -> Vec<usize> {
         let up = self.lift(j);
         for &v in &up {
             if !touched.contains(&v) {

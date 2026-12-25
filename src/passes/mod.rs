@@ -30,6 +30,9 @@ pub enum Step {
     /// Called by the route with every path it finds, before the path is laid: (router, net, path) to
     /// the path to lay. A path that runs through another net's copper is laid as found and not shown.
     Path(fn(&Router, u16, &[Node]) -> Vec<Node>),
+    /// Called by the route when every net has its way and is drawn, before the pours' reliefs are
+    /// laid (`Router::run`): lays and lifts copper, and leaves the board whole.
+    Late(fn(&mut Router)),
     /// The copper stands on the board that is kept: redraws it.
     Finish(fn(&mut Router)),
 }
@@ -40,13 +43,14 @@ impl Step {
             Step::Plan(_) => "plan",
             Step::Route(_) => "route",
             Step::Path(_) => "path",
+            Step::Late(_) => "late",
             Step::Finish(_) => "finish",
         }
     }
 }
 
 /// Every pass, in the order they run.
-pub const PASSES: &[Pass] = &[ties::PASS, fences::PASS, exits::PASS, cross::PASS, drops::PASS, pairs::PASS, crate::route::PASS, crate::finish::tight::PASS, crate::finish::arcs::PASS];
+pub const PASSES: &[Pass] = &[ties::PASS, fences::PASS, exits::PASS, cross::PASS, drops::PASS, pairs::PASS, crate::route::PASS, crate::route::last::PASS, crate::finish::tight::PASS, crate::finish::arcs::PASS];
 
 /// The clock entry for what no pass owns: the field, the exact index, the pads' access nodes.
 pub const FIELD: usize = PASSES.len();
