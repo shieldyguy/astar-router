@@ -118,11 +118,13 @@ impl Router {
     /// (`parts_a_pour`). Where the ways kept have parted a pour that was whole, all of them go back
     /// (`was`: the board as the pass found it) and the jobs are asked a second time, each way now asked
     /// of the pours as it is laid: the way that parts one is not kept, and the others are. The search
-    /// is at weight 1, and it takes no way through other copper: the clashes are settled when this
-    /// is called (`Router::strict`).
+    /// is at weight 1, with the free sides of the fine-pitch pads open to it (`open_sides`), and it
+    /// takes no way through other copper: the clashes are settled when this is called
+    /// (`Router::strict`).
     fn lay_each_again(&mut self) {
         debug_assert!(self.strict, "the last lay is called once the clashes are settled, and touches nothing");
         let weight = std::mem::replace(&mut self.cfg.weight, 1.0);
+        self.open_sides(true);
         // (the jobs that lean on fill which is gone already: the step after the late passes lays them again)
         let stale: Vec<usize> = self.lean_on_gone();
         let (was, said) = (self.keep(), (self.stats.last_asked, self.stats.last_kept, self.stats.last_mm, self.stats.last_vias));
@@ -133,7 +135,31 @@ impl Router {
             self.stats.last_twice = true;
             self.ask_each(Some(&stale));
         }
+        self.open_sides(false);
         self.cfg.weight = weight;
+    }
+
+    /// The free sides of the pads with fences (`passes::fences`, the sides) are opened or shut. Open,
+    /// each is one more node its pad's track may start from or end on, left and met straight across
+    /// the side (`Costs::sides`, which the first opening fills: before it nothing knows of a side, and
+    /// after it the drawing keeps a track laid across one square, `finish::tight`). They are open while
+    /// this pass searches and at no other time: a way out by a pin's side runs where its neighbour's
+    /// way out may have to, and only here is a way kept on no board but one as whole as it was.
+    fn open_sides(&mut self, open: bool) {
+        self.costs.sides_open = open;
+        if open && self.costs.in_side.is_empty() {
+            self.costs.in_side = vec![0; self.f.cells.len() / 64 + 1];
+        }
+        for i in 0..self.side_acc.len() {
+            let (p, a, ci, out) = self.side_acc[i];
+            if open {
+                self.acc[p].push(a);
+                self.costs.sides.insert(ci, out);
+                self.costs.in_side[ci as usize >> 6] |= 1 << (ci & 63);
+            } else {
+                self.acc[p].retain(|n| (n.x, n.y) != (a.x, a.y));
+            }
+        }
     }
 
     /// The jobs the last lay asks (`asked_last`), each laid again on the board as it stands

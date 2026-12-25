@@ -309,12 +309,163 @@ fn a_pad_is_left_by_its_side_straight_toward_what_lies_off_it() {
     assert!(len(&ends.plan()) > 1.5 * len(&routed.plan()), "{} against {}", len(&ends.plan()), len(&routed.plan()));
 }
 
+/// The copper of net SIDE on a routed board: its tracks' points, and their length in all.
+fn of_side(plan: &str) -> (Vec<Vec<(f64, f64)>>, f64) {
+    let t: Vec<Vec<(f64, f64)>> = tracks(plan).into_iter().filter(|t| t.0 == "SIDE").map(|t| t.2).collect();
+    let len = t.iter().map(|p| p.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f64>()).sum();
+    (t, len)
+}
+
+#[test]
+fn a_fine_pitch_pin_is_left_by_its_open_side_when_its_net_is_laid_once_more() {
+    // U's four pins stand in a row, each 0.3 by 1.5 mm at 0.5 mm, long in y, centres at y = 3: too narrow
+    // for the grid, so each is left by an exact stub along its middle line. SIDE is the last pin (x = 7.5)
+    // and a pad 2.5 mm straight off its outer side, where no pin stands. No search of the rounds is given
+    // that side: with the last lay left out the track leaves the pin by an end and comes back round its
+    // corner
+    let rounds = route(Scene::load(&fixture("fence_side.json")).unwrap(), &Cfg { skip: vec!["last".to_string()], ..Cfg::default() }).unwrap();
+    assert!(rounds.open_nets().is_empty());
+    let (hook, long) = of_side(&rounds.plan());
+    assert!(long > 3.0 && hook.iter().flatten().any(|p| (p.1 - 3.0).abs() > 0.75), "{:?}", hook);
+    // the last lay searches with the side open (`route::last`), and lays the one straight piece from the
+    // pin's centre across it
+    let routed = route(Scene::load(&fixture("fence_side.json")).unwrap(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let (side, len) = of_side(&routed.plan());
+    assert_eq!(side.len(), 1, "{:?}", side);
+    assert!((len - 2.5).abs() < 1e-6 && side[0].iter().all(|p| (p.1 - 3.0).abs() < 1e-6 && p.0 > 7.5 - 1e-6 && p.0 < 10.0 + 1e-6), "{:?}", side);
+}
+
+#[test]
+fn a_side_that_another_nets_pad_stands_beside_is_not_offered() {
+    // the row of fence_side.json, and a pad of another net 0.3 mm off the last pin's open side, as long
+    // as the pin: a track across that side would end 0.05 mm from it, so the side is not offered. Nothing
+    // is laid for a side, shut or clear (the two boards have the same stubs), and SIDE leaves its pin
+    // down the middle line, by the end, and goes round the pad: nowhere is it in the gap between the two
+    let fences = |plan: &str| astar::json::parse(plan).unwrap().get("summary").get("fences").f().unwrap();
+    let clear = route(Scene::load(&fixture("fence_side.json")).unwrap(), &Cfg::default()).unwrap();
+    let routed = route(Scene::load(&fixture("fence_shut.json")).unwrap(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let plan = routed.plan();
+    assert_eq!(fences(&plan), fences(&clear.plan()), "{}", plan);
+    let t = tracks(&plan);
+    let side: Vec<_> = t.iter().filter(|t| t.0 == "SIDE").collect();
+    assert!(!side.is_empty(), "{:?}", t);
+    let mut at_pin = 0;
+    for (_, _, pts) in &side {
+        for w in pts.windows(2) {
+            for k in 0..=20 {
+                let p = (w[0].0 + (w[1].0 - w[0].0) * k as f64 / 20.0, w[0].1 + (w[1].1 - w[0].1) * k as f64 / 20.0);
+                assert!(p.1 < 2.25 - 0.1 || p.0 > 8.55 || (p.0 - 7.5).abs() < 1e-6, "SIDE is at ({:.3}, {:.3}), beside its pin", p.0, p.1);
+            }
+        }
+        at_pin += pts.iter().filter(|p| (p.0 - 7.5).abs() < 1e-6 && (p.1 - 3.0).abs() < 1e-6).count();
+    }
+    assert_eq!(at_pin, 1, "{:?}", side);
+}
+
+#[test]
+fn a_pin_at_the_corner_of_two_rows_is_left_by_its_open_side() {
+    // the row of fence_side.json, and two pins of the part's next row round the corner from the last
+    // pin: they lie off its open side but past its length, so no pin stands beside it. The side is as
+    // open as with no row there, and SIDE is the one straight piece from the pin's centre across it
+    let routed = route(Scene::load(&fixture("fence_corner.json")).unwrap(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let (side, len) = of_side(&routed.plan());
+    assert_eq!(side.len(), 1, "{:?}", side);
+    assert!((len - 2.5).abs() < 1e-6 && side[0].iter().all(|p| (p.1 - 3.0).abs() < 1e-6 && p.0 > 7.5 - 1e-6 && p.0 < 10.0 + 1e-6), "{:?}", side);
+}
+
+#[test]
+fn a_corner_pin_goes_straight_to_the_via_beside_it() {
+    // the same corner, and SIDE's other pad is a through pad 1 mm straight off the pin's open side: what
+    // a via beside the pin is to a track. The rounds leave the pin by an end and come back down to it,
+    // over twice the copper
+    let rounds = route(Scene::load(&fixture("fence_corner_via.json")).unwrap(), &Cfg { skip: vec!["last".to_string()], ..Cfg::default() }).unwrap();
+    assert!(rounds.open_nets().is_empty());
+    let (hook, long) = of_side(&rounds.plan());
+    assert!(long > 2.0 && hook.iter().flatten().any(|p| (p.1 - 3.0).abs() > 0.75), "{:?}", hook);
+    // laid once more with the side open, it is the one straight millimetre from the pin's centre
+    let routed = route(Scene::load(&fixture("fence_corner_via.json")).unwrap(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let (side, len) = of_side(&routed.plan());
+    assert_eq!(side.len(), 1, "{:?}", side);
+    assert!((len - 1.0).abs() < 1e-6 && side[0].iter().all(|p| (p.1 - 3.0).abs() < 1e-6 && p.0 > 7.5 - 1e-6 && p.0 < 8.5 + 1e-6), "{:?}", side);
+}
+
+#[test]
+fn nothing_is_laid_or_kept_at_a_fine_pitch_pins_open_side() {
+    // the row of fence_side.json. X is a pad of another net 0.7 mm off the last pin's open side, as long
+    // as the pin, and THRU's two pads stand above and below the gap between the two. The side is open,
+    // and nothing is laid or kept there for the pin: THRU is the one straight piece down the gap, 0.25 mm
+    // clear of the pin and of X. SIDE's pad lies below its pin's end, and SIDE comes up the pin's middle
+    // line
+    let routed = route(Scene::load(&fixture("fence_passage.json")).unwrap(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let t = tracks(&routed.plan());
+    let thru: Vec<_> = t.iter().filter(|t| t.0 == "THRU").collect();
+    assert_eq!(thru.len(), 1, "{:?}", t);
+    assert!(thru[0].2.iter().all(|p| (p.0 - 8.0).abs() < 1e-6 && p.1 > 0.6 - 1e-6 && p.1 < 5.6 + 1e-6), "{:?}", thru);
+    let side: Vec<_> = t.iter().filter(|t| t.0 == "SIDE").collect();
+    assert!(!side.is_empty(), "{:?}", t);
+    for (_, _, pts) in &side {
+        for w in pts.windows(2) {
+            for k in 0..=20 {
+                let p = (w[0].0 + (w[1].0 - w[0].0) * k as f64 / 20.0, w[0].1 + (w[1].1 - w[0].1) * k as f64 / 20.0);
+                assert!(p.1 < 2.25 - 0.1 || (p.0 - 7.5).abs() < 1e-6, "SIDE is at ({:.3}, {:.3}), beside its pin", p.0, p.1);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_fine_pitch_pin_with_no_room_off_its_end_is_left_by_its_open_side() {
+    // a row as fence_side.json's with its pins' centres off the grid (x = 6.03 and on, y = 3.02), and a
+    // pad of another net 0.2 mm off the last pin's outer end: no track fits out of that end. SIDE is the
+    // last pin and a pad 2.5 mm straight off its open side: the one straight piece on the pin's own line
+    // across, from its true centre, and not a way round by the pin's other end. The same with the whole
+    // board turned 45 degrees
+    for (scene, pad, pin) in [("fence_side_only.json", (10.03, 3.02), (7.53, 3.02)), ("fence_side_only_45.json", (9.835, 7.864), (8.068, 6.096))] {
+        let routed = route(Scene::load(&fixture(scene)).unwrap(), &Cfg::default()).unwrap();
+        assert!(routed.open_nets().is_empty(), "{}", scene);
+        let t = tracks(&routed.plan());
+        let side: Vec<_> = t.iter().filter(|t| t.0 == "SIDE").collect();
+        assert_eq!(side.len(), 1, "{}: {:?}", scene, t);
+        let pts = &side[0].2;
+        let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) < 2e-3;
+        assert!(pts.len() == 2 && ((near(pts[0], pad) && near(pts[1], pin)) || (near(pts[0], pin) && near(pts[1], pad))), "{}: {:?}", scene, pts);
+    }
+}
+
+#[test]
+fn a_pin_turned_off_the_grids_headings_is_offered_no_side() {
+    // the same board turned 30 degrees: a pin's side is offered where the pin lies along one of the
+    // grid's eight headings, and this one does not. Every net is joined all the same, and SIDE comes to
+    // its pin's centre along the pin's middle line
+    let routed = route(Scene::load(&fixture("fence_side_only_30.json")).unwrap(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let t = tracks(&routed.plan());
+    let side: Vec<_> = t.iter().filter(|t| t.0 == "SIDE").collect();
+    assert_eq!(side.len(), 1, "{:?}", t);
+    let pin = (8.315, 5.782);
+    let mut pts = side[0].2.clone();
+    if (pts[0].0 - pin.0).hypot(pts[0].1 - pin.1) < 2e-3 {
+        pts.reverse();
+    }
+    let (b, c) = (pts[pts.len() - 2], pts[pts.len() - 1]);
+    assert!((c.0 - pin.0).hypot(c.1 - pin.1) < 2e-3, "{:?}", pts);
+    // (the pin's long axis, turned with it: (-sin 30, cos 30))
+    let (dx, dy, len) = (c.0 - b.0, c.1 - b.1, (c.0 - b.0).hypot(c.1 - b.1));
+    assert!(len > 0.3 && ((dx * 0.866_025 + dy * 0.5) / len).abs() < 0.01, "{:?}", pts);
+}
+
 #[test]
 fn a_track_ends_on_its_pads_line_whatever_the_grid() {
     // two rows of pins, 0.3 by 1.5 mm, long in y; the upper row's lie 0.03 mm off multiples of 0.1 in x,
-    // the lower row's 0.07: the grid cannot stand on both. Every pin's track runs out along the pin's own
-    // middle line all the same, and where it leaves that line it turns: it does not step over to a grid
-    // line beside it
+    // the lower row's 0.07: the grid cannot stand on both. Every pin's track runs out on one of the pin's
+    // own two lines all the same: along its middle line, or, from a row's first or last pin, straight
+    // across its open side through its centre. Where the track leaves that line it is clear of the pin
+    // and it turns: it does not step over to a grid line beside it
     let routed = route(Scene::load(&fixture("true_ends.json")).unwrap(), &Cfg { radius_mm: 0.0, ..Cfg::default() }).unwrap();
     assert!(routed.open_nets().is_empty());
     let plan = routed.plan();
@@ -328,11 +479,18 @@ fn a_track_ends_on_its_pads_line_whatever_the_grid() {
         // the track's points from the pin on, each once
         let mut from: Vec<(f64, f64)> = if at_pin(&pts[0]) { pts.clone() } else { pts.iter().rev().copied().collect() };
         from.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9);
-        let k = from.iter().position(|p| (p.0 - x).abs() > 1e-9).unwrap_or_else(|| panic!("net {} never leaves its pin's line: {:?}", net, from));
+        // the line it leaves its pin on: the pin's middle line, or the one across the pin where the last
+        // lay took that way. A pin with a pin on each side of it has no side to cross
+        let across = (from[1].1 - y).abs() < 1e-9;
+        assert!(!across || !matches!(net, "B" | "E"), "net {} crosses its pin's side, where a pin stands: {:?}", net, from);
+        let off = |p: &(f64, f64)| if across { (p.1 - y).abs() } else { (p.0 - x).abs() };
+        let k = from.iter().position(|p| off(p) > 1e-9).unwrap_or_else(|| panic!("net {} never leaves its pin's line: {:?}", net, from));
         let (corner, next) = (from[k - 1], from[k]);
-        assert!((corner.1 - y).abs() > 0.75, "net {} leaves its pin's line at y = {}, beside the pin", net, corner.1);
+        // (the pin's copper ends 0.75 mm along from its centre and 0.15 mm across)
+        let clear = if across { (corner.0 - x).abs() > 0.15 } else { (corner.1 - y).abs() > 0.75 };
+        assert!(clear, "net {} leaves its pin's line at ({}, {}), on the pin", net, corner.0, corner.1);
         let (dx, dy) = ((next.0 - corner.0).abs(), (next.1 - corner.1).abs());
-        assert!(dx > 0.5 * dx.hypot(dy), "net {} steps from ({}, {}) to ({}, {}): a jog, not a turn", net, corner.0, corner.1, next.0, next.1);
+        assert!(if across { dy } else { dx } > 0.5 * dx.hypot(dy), "net {} steps from ({}, {}) to ({}, {}): a jog, not a turn", net, corner.0, corner.1, next.0, next.1);
     }
 }
 
@@ -451,8 +609,17 @@ fn a_tapped_pin_a_near_pad_a_lone_pin_and_a_wide_net_on_thin_pins() {
     assert!(piece("NEG", 0.28, (23.4, 10.0), (22.74 - 0.14 - 1e-4, 10.0)), "{:?}", of("NEG"));
     assert!(piece("NEG", 0.5, (21.85, 14.0), (21.85, 11.2 - 0.25)), "{:?}", of("NEG"));
     assert!(of("NEG").len() == 2 && vias("NEG").is_empty(), "{:?}", of("NEG"));
-    // the pin beside Q.2 is left along its own middle line, away from the part
-    assert!(of("S9").iter().any(|t| same(t.2[0], (23.4, 10.95)) && (t.2[1].1 - 10.95).abs() < 1e-9 && t.2[1].0 > 24.0), "{:?}", of("S9"));
+    // the pins beside Q.2 (0.28 mm wide, 0.95 mm apart) have their sides clear, and their nets lie off
+    // their outer sides: each is left straight across that side from its centre, Q.3 down and Q.1 up,
+    // and not out of its end, away from the part, and back round it
+    let leaves = |net: &str, pin: (f64, f64), way: f64| {
+        of(net).iter().any(|t| {
+            let n = t.2.len();
+            [(t.2[0], t.2[1]), (t.2[n - 1], t.2[n - 2])].iter().any(|&(a, b)| same(a, pin) && (b.0 - pin.0).abs() < 1e-9 && (b.1 - pin.1) * way > 0.14)
+        })
+    };
+    assert!(leaves("S9", (23.4, 10.95), 1.0), "{:?}", of("S9"));
+    assert!(leaves("S4", (23.4, 9.05), -1.0), "{:?}", of("S4"));
     // VCC's two pins tied at the pin's width; no piece of the net that stands on a pin is wider than
     // the pin, and the run to C2 is at the net's width
     assert!(piece("VCC", 0.28, (15.4275, 10.75), (15.4275, 10.25)), "{:?}", of("VCC"));

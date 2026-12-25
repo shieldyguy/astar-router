@@ -85,9 +85,13 @@ impl Router {
                 out.extend_from_slice(run);
             } else {
                 // a pad with a front and a back is left and reached where the search did it
-                // (`passes::exits`): the stretch in such a pad and the stretches between are redrawn each
-                // by itself, and none turns 90 degrees where it meets the pad's edge
-                let pinned = |n: &(u8, u16, u16)| self.costs.exits.contains_key(&(self.f.idx(n.0 as usize, n.1 as usize, n.2 as usize) as u32));
+                // (`passes::exits`), and so is a pad with fences by a free side (`passes::fences`, the
+                // sides): the stretch in such a pad and the stretches between are redrawn each by itself,
+                // and none turns 90 degrees where it meets the pad's edge
+                let pinned = |n: &(u8, u16, u16)| {
+                    let i = self.f.idx(n.0 as usize, n.1 as usize, n.2 as usize);
+                    self.costs.exits.contains_key(&(i as u32)) || self.costs.in_side(i)
+                };
                 let step = |a: (u8, u16, u16), b: (u8, u16, u16)| (b.2 as i32 - a.2 as i32, b.1 as i32 - a.1 as i32);
                 let fence = |n: &(u8, u16, u16)| {
                     let c = &self.f.cells[self.f.idx(n.0 as usize, n.1 as usize, n.2 as usize)];
