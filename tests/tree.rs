@@ -193,3 +193,45 @@ fn a_near_pairs_track_ends_on_the_mates_copper_where_that_is_nearer_than_the_mat
     assert!(vias == 0 && mm > 0.5 && mm < 1.5, "{} mm, {} vias: {:?}", mm, vias, pieces);
     assert!(pieces.iter().all(|s| s[0] > 7.0 && s[2] > 7.0), "{:?}", pieces);
 }
+
+/// The pieces of the net's new copper that lie in the column x = 5, each as (from y, to y), sorted.
+fn column(pieces: &[[f64; 4]]) -> Vec<(f64, f64)> {
+    let mut v: Vec<(f64, f64)> = pieces.iter().filter(|s| (s[0] - 5.0).abs() < 1e-6 && (s[2] - 5.0).abs() < 1e-6).map(|s| (s[1].min(s[3]), s[1].max(s[3]))).collect();
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v
+}
+
+#[test]
+fn a_pairs_way_through_a_pad_joined_to_its_mate_ends_in_that_pad() {
+    // D, Q and T in a column. Q stands by T and D stands by T. Q's track to T is laid first. D's way
+    // to T runs down the column through Q's pad, which that track joins to T already: it ends in Q's
+    // pad, and nothing is laid from Q to T a second time.
+    let pads = [pad("D", "N", 5.0, 2.0), pad("Q", "N", 5.0, 4.5), pad("T", "N", 5.0, 7.0)];
+    let cfg = Cfg { near: near(&[("Q.1", "T.1"), ("D.1", "T.1")]), radius_mm: 0.0, ..Cfg::default() };
+    let r = route(scene(&pads, true), &cfg).unwrap();
+    assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
+    let (pieces, vias) = copper(&r);
+    assert_eq!(vias, 0);
+    let col = column(&pieces);
+    assert!(col.len() == 2 && (col[0].0 - 2.0).abs() < 1e-6 && (col[0].1 - 4.5).abs() < 1e-6 && (col[1].0 - 4.5).abs() < 1e-6 && (col[1].1 - 7.0).abs() < 1e-6, "{:?}", pieces);
+    let mm: f64 = pieces.iter().map(|s| (s[2] - s[0]).hypot(s[3] - s[1])).sum();
+    assert!(mm < 5.2, "{} mm: {:?}", mm, pieces);
+}
+
+#[test]
+fn a_pairs_way_ends_in_the_first_pad_that_is_joined_to_its_mate_through_another() {
+    // D, P, Q and T in a column, and P, Q and D each stand by T. P's track to T runs through Q's pad
+    // and is laid as the two tracks that end in it, so Q is laid none of its own. D's way to T runs
+    // through P's pad, which is joined to T through Q's: it ends in P's pad.
+    let pads = [pad("D", "N", 5.0, 1.5), pad("P", "N", 5.0, 3.5), pad("Q", "N", 5.0, 5.5), pad("T", "N", 5.0, 8.0)];
+    let cfg = Cfg { near: near(&[("P.1", "T.1"), ("Q.1", "T.1"), ("D.1", "T.1")]), radius_mm: 0.0, ..Cfg::default() };
+    let r = route(scene(&pads, true), &cfg).unwrap();
+    assert!(r.open_nets().is_empty(), "{:?}", r.lines(false));
+    let (pieces, vias) = copper(&r);
+    assert_eq!(vias, 0);
+    let col = column(&pieces);
+    let want = [(1.5, 3.5), (3.5, 5.5), (5.5, 8.0)];
+    assert!(col.len() == 3 && col.iter().zip(&want).all(|(a, b)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6), "{:?}", pieces);
+    let mm: f64 = pieces.iter().map(|s| (s[2] - s[0]).hypot(s[3] - s[1])).sum();
+    assert!(mm < 6.7, "{} mm: {:?}", mm, pieces);
+}

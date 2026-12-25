@@ -250,7 +250,9 @@ impl Router {
     /// pair's track); else it is a pad of the net like any, joined by a link in the net's turn, and
     /// the rounds settle which of the two nets moves over.
     /// And only where no copper joins the two yet: copper that stands (`Router::joined`), or on their
-    /// layer the pairs' tracks laid before it in this loop. A net's copper is a tree.
+    /// layer the pairs' tracks laid before it in this loop. A net's copper is a tree: a way ends in the
+    /// first pad it runs through that is joined to a mate on the layer already, by the board's own
+    /// copper (the pad is a mate itself: `Old::near`) or by those tracks.
     ///
     /// What the tracks are in the net's tree: the pad access nodes they draw the stubs of, the links
     /// they make between the net's pads, and for a bypass pair the pin and the capacitor it goes on from.
@@ -332,8 +334,8 @@ impl Router {
             let stated = self.cfg.bypass.iter().any(|x| x.0 == pname(&self.sc, b) && mates.iter().any(|&q| x.1 == pname(&self.sc, q)));
             // (a track laid before any net was joined, `near_first`, is in the tree as it stands)
             let laid = self.near_early.remove(&k).filter(|e| e.0 == j);
-            let (t, l, path, at_pad_t, fresh) = match laid {
-                Some((_, t, l, path, at_pad_t)) => (t, l, path, at_pad_t, false),
+            let (t, l, pieces, at_pad_t, fresh) = match laid {
+                Some((_, t, l, pieces, at_pad_t)) => (t, l, pieces, at_pad_t, false),
                 None => {
                     // (a pad the tracks laid before it join to its mate on the layer already: no second way)
                     if on_layer(&flat, self.pad_layers(b)[0], b, &mates) {
@@ -398,29 +400,38 @@ impl Router {
                     // (a way that ends on a track that stands on the mate, not on the mate's pad: it ends where
                     // that copper is, and joins the two all the same)
                     let at_pad_t = self.access_at(t, last.2, last.1).is_some();
-                    (t, l, path, at_pad_t, true)
+                    // (laid as the tracks it is: where it runs through a pad of the net it ends in it, and each
+                    // joins its two pads on the layer. The way ends in the first such pad that is joined to a
+                    // mate on the layer already: one that is a mate itself (the board's own copper joins it
+                    // to the stated one, `Old::near`) or one the pairs' tracks laid before it join to a mate.
+                    // It has come to the mates' copper there, and what is past the pad would be a second
+                    // way. A way cut so does not end on the pad it aimed at: no stub is drawn there)
+                    let mut pieces = self.near_pieces(net, &path, b, t);
+                    let whole = pieces.len();
+                    if let Some(n) = pieces.iter().position(|p| on_layer(&flat, l, p.1, &mates)) {
+                        pieces.truncate(n + 1);
+                    }
+                    let at_pad_t = at_pad_t && pieces.len() == whole;
+                    (t, l, pieces, at_pad_t, true)
                 }
             };
-            let (first, last) = (path[0], *path.last().unwrap());
+            let (first, last) = (pieces[0].2[0], *pieces[pieces.len() - 1].2.last().unwrap());
             stubbed.push((b, first.2, first.1));
             if at_pad_t {
                 stubbed.push((t, last.2, last.1));
             }
-            // (laid as the tracks it is: where it runs through a pad of the net it ends in it, and each
-            // joins its two pads on the layer)
-            let pieces = self.near_pieces(net, &path, b, t);
             let m = pieces.len();
-            for (q, (from, to, nodes)) in pieces.into_iter().enumerate() {
+            for (q, (from, to, nodes)) in pieces.iter().enumerate() {
                 if fresh {
-                    self.commit(j, &nodes, (q == 0).then_some(from), (q + 1 == m && at_pad_t).then_some(to));
+                    self.commit(j, nodes, (q == 0).then_some(*from), (q + 1 == m && at_pad_t).then_some(*to));
                 }
-                flat.push((l, from, to));
-                if let (Some(a), Some(c)) = (at_pad(from), at_pad(to)) {
-                    links.push((a, c, nodes));
+                flat.push((l, *from, *to));
+                if let (Some(a), Some(c)) = (at_pad(*from), at_pad(*to)) {
+                    links.push((a, c, nodes.clone()));
                 }
             }
             if early {
-                self.near_early.insert(k, (j, t, l, path, at_pad_t));
+                self.near_early.insert(k, (j, t, l, pieces, at_pad_t));
             }
             // a bypass pair (`Cfg::bypass`): the pin, and what stands in its copper, goes on from the capacitor
             if stated {
@@ -1337,6 +1348,125 @@ mod tests {
         assert!(r.jobs[j].done && r.jobs[j].open.is_empty());
         assert!(r.near_not.is_empty(), "{:?}", r.near_not);
         assert!(r.room.is_empty(), "{:?}", r.room);
+    }
+
+    /// One net N on 12 by 10 mm, the bottom kept out (the board of the test above).
+    fn one_net(pads: &[String]) -> Scene {
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 12, 0]}}, {{"line": [12, 0, 12, 10]}}, {{"line": [12, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "N"}}],
+ "pads": [{}],
+ "keepouts": [{{"layers": ["B.Cu"], "poly": [[0, 0], [12, 0], [12, 10], [0, 10]], "forbid": ["tracks", "vias"]}}],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+            pads.join(", ")
+        );
+        Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap()
+    }
+
+    /// The board routed whole with these pairs, then the net's job lifted and its pairs laid as they are
+    /// before any net is joined (`near_first`): the router and the job.
+    fn pairs_first(sc: Scene, near: &[(&str, &str)]) -> (crate::route::Router, usize) {
+        let near: Vec<(String, String)> = near.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let mut r = route(sc, &Cfg { near, radius_mm: 0.0, ..Cfg::default() }).unwrap().router;
+        let j = r.jobs.iter().position(|j| j.kind.name == super::NET.name).unwrap();
+        assert!(r.jobs[j].done && r.jobs[j].open.is_empty());
+        r.lift(j);
+        r.near_first(j);
+        (r, j)
+    }
+
+    /// What a pad's pair was laid as before any net was joined (`Router::near_early`): the pads each of
+    /// its tracks leaves and comes to, and whether the last ends on the pad of the mate the way aimed at.
+    fn laid_as(r: &crate::route::Router, b: &str) -> (Vec<(String, String)>, bool) {
+        let name = |p: usize| r.sc.pads[p].ref_.clone();
+        let k = r.old.near.iter().position(|x| name(x.0) == b).unwrap();
+        let e = r.near_early.get(&k).unwrap_or_else(|| panic!("{b}'s pair is laid no track"));
+        (e.3.iter().map(|p| (name(p.0), name(p.1))).collect(), e.4)
+    }
+
+    fn pair(a: &str, b: &str) -> (String, String) {
+        (a.to_string(), b.to_string())
+    }
+
+    /// A way cut at a pad that is joined to its mate is the pair's own track, and it ends on no pad of
+    /// the mate. D, Q and T in a column; Q stands by T and D stands by T (tests/tree.rs has the copper).
+    /// Laid before any net is joined, Q's pair is one track to T's pad. D's is one track too, from D
+    /// into Q's pad, and it is not said to end on T's pad: said so, T's stub would be drawn from a node
+    /// in Q's pad. The net's own turn takes both as they are and has nothing left to join; and lifted
+    /// and laid again in its own turn, where nothing is stored, it lays the same copper.
+    #[test]
+    fn a_way_cut_at_a_joined_pad_is_the_pairs_own_track_and_ends_on_no_pad_of_the_mate() {
+        let (mut r, j) = pairs_first(one_net(&[pad("D", 5.0, 2.0), pad("Q", 5.0, 4.5), pad("T", 5.0, 7.0)]), &[("Q.1", "T.1"), ("D.1", "T.1")]);
+        assert_eq!(laid_as(&r, "Q"), (vec![pair("Q", "T")], true));
+        assert_eq!(laid_as(&r, "D"), (vec![pair("D", "Q")], false));
+        // (its last node is in Q's pad)
+        let at = |name: &str| r.sc.pads.iter().position(|p| p.ref_ == name).unwrap();
+        let k = r.old.near.iter().position(|x| x.0 == at("D")).unwrap();
+        let last = *r.near_early[&k].3[0].2.last().unwrap();
+        assert!(r.sc.pads[at("Q")].shape.dist(r.f.wx(last.2 as usize), r.f.wy(last.1 as usize)) <= 0.0);
+        r.route_job(j);
+        assert!(r.jobs[j].done && r.jobs[j].open.is_empty());
+        // (nothing is said against either pair, and the copper is the column once)
+        assert!(r.near_not.is_empty(), "{:?}", r.near_not);
+        assert!(mm(&r, "N") < 5.2, "{}", mm(&r, "N"));
+        // (lifted, as a round lifts it, and laid again: nothing is stored now, the ways are found afresh in the
+        // job's own turn, and the copper is the same)
+        r.lift(j);
+        assert!(r.near_early.is_empty());
+        r.route_job(j);
+        assert!(r.jobs[j].done && r.jobs[j].open.is_empty());
+        assert!(r.near_not.is_empty(), "{:?}", r.near_not);
+        assert!(mm(&r, "N") < 5.2, "{}", mm(&r, "N"));
+    }
+
+    /// The same where the pad is joined to the mate through another. D, P, Q and T in a column, and P,
+    /// Q and D each stand by T. P's way to T runs through Q's pad and is the two tracks that end in it,
+    /// whole: Q's pad is joined to nothing before it. Q is laid none. D's own is one track into P's pad.
+    #[test]
+    fn a_way_cut_at_a_pad_joined_to_its_mate_through_another_is_one_track_into_that_pad() {
+        let (r, _) = pairs_first(one_net(&[pad("D", 5.0, 1.5), pad("P", 5.0, 3.5), pad("Q", 5.0, 5.5), pad("T", 5.0, 8.0)]), &[("P.1", "T.1"), ("Q.1", "T.1"), ("D.1", "T.1")]);
+        assert_eq!(laid_as(&r, "P"), (vec![pair("P", "Q"), pair("Q", "T")], true));
+        assert_eq!(laid_as(&r, "D"), (vec![pair("D", "P")], false));
+        assert_eq!(r.near_early.len(), 2);
+    }
+
+    /// The way is cut after the piece that comes to the joined pad, whatever came before it. D, X, Q
+    /// and T in a column; Q stands by T and D stands by T, and X is a pad of the net like any. D's way
+    /// runs through X's pad, which nothing joins to T yet, and on into Q's: the two tracks that end in
+    /// X's pad and in Q's, and nothing past Q's.
+    #[test]
+    fn a_way_keeps_its_pieces_up_to_the_joined_pad() {
+        let (r, _) = pairs_first(one_net(&[pad("D", 5.0, 1.5), pad("X", 5.0, 3.5), pad("Q", 5.0, 5.5), pad("T", 5.0, 8.0)]), &[("Q.1", "T.1"), ("D.1", "T.1")]);
+        assert_eq!(laid_as(&r, "Q"), (vec![pair("Q", "T")], true));
+        assert_eq!(laid_as(&r, "D"), (vec![pair("D", "X"), pair("X", "Q")], false));
+    }
+
+    /// A way that comes to a second mate ends in it. T's own copper on the layer joins M to it, so M is
+    /// a mate of D's pair as T is (`Old::near`). T is the nearer of the two to D, and a bar no track
+    /// may cross stands between them, with one gap that M's pad fills. D's way to T runs through M's
+    /// pad and ends there: from M on the board's own copper is the way to T, and a track of the pair's
+    /// beside it would be a second.
+    #[test]
+    fn a_way_that_comes_to_a_pad_the_boards_own_copper_joins_to_its_mate_ends_in_that_pad() {
+        let mut sc = one_net(&[pad("D", 2.0, 5.0), pad("T", 4.0, 5.0), pad("M", 3.0, 8.3)]);
+        for (y0, y1) in [(0.0, 8.1), (8.5, 10.0)] {
+            let forbid = crate::scene::Forbid { tracks: true, vias: true, zones: false, pads: false, footprints: false };
+            sc.keepouts.push(crate::scene::Keepout { layers: vec![0], poly: vec![(2.8, y0), (3.2, y0), (3.2, y1), (2.8, y1)], forbid, name: String::new(), net: 0, class: None, lets: Vec::new() });
+        }
+        // (M to T round by the right, away from the straight way from M up to T)
+        for (a, b) in [((3.2, 8.5), (5.5, 8.5)), ((5.5, 8.5), (5.5, 5.0)), ((5.5, 5.0), (4.0, 5.0))] {
+            sc.copper.tracks.push(crate::scene::OldTrack { net: 1, layer: 0, width: 0.2, path: vec![crate::scene::PathPiece::Line([a.0, a.1, b.0, b.1])], locked: false, drawn: false });
+        }
+        let (mut r, j) = pairs_first(sc, &[("D.1", "T.1")]);
+        let at = |name: &str| r.sc.pads.iter().position(|p| p.ref_ == name).unwrap();
+        assert_eq!(r.old.near, vec![(at("D"), vec![at("T"), at("M")])]);
+        assert_eq!(laid_as(&r, "D"), (vec![pair("D", "M")], false));
+        r.route_job(j);
+        assert!(r.jobs[j].done && r.jobs[j].open.is_empty());
+        // (the pair's one track and nothing past M: about 4 mm, where D to M and M to T are 8)
+        assert!(mm(&r, "N") < 5.0, "{}", mm(&r, "N"));
     }
 
 
