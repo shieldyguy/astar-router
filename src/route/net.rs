@@ -917,6 +917,13 @@ impl Router {
                     no_link.push(grp);
                     continue;
                 };
+                // (the link is the rail: where it changes layer it lays the rail's own via. The sites are
+                // marked before the clashes are noted, for a clash at a via is that of the via laid there:
+                // `via_is_small`)
+                let rail = |path: &[Node]| -> Vec<(u16, usize, usize)> {
+                    (1..path.len()).filter(|&k| path[k].0 != path[k - 1].0).map(|k| (net, path[k].2 as usize, path[k].1 as usize)).collect()
+                };
+                let marked: Vec<(u16, usize, usize)> = if small_link { Vec::new() } else { rail(&path).into_iter().filter(|s| self.full_at.insert(*s)).collect() };
                 let (before, pairs_before) = (self.jobs[j].clash_cells.len(), self.pairs.len());
                 if may_clash {
                     self.note_clashes(j, &path);
@@ -934,11 +941,12 @@ impl Router {
                         stubbed.push((p, last.2, last.1));
                     }
                 }
-                // (the link is the rail: where it changes layer it lays the rail's own via)
-                for k in 1..path.len() {
-                    if !small_link && path[k].0 != path[k - 1].0 {
-                        self.full_at.insert((net, path[k].2 as usize, path[k].1 as usize));
+                // (the path as it is laid: the marks are those of its own changes of layer)
+                if !small_link {
+                    for s in &marked {
+                        self.full_at.remove(s);
                     }
+                    self.full_at.extend(rail(&path));
                 }
                 self.commit(j, &path, None, to);
                 self.jobs[j].rough |= clashed;
@@ -1535,4 +1543,69 @@ mod tests {
         assert!(took > n && took <= 2 * n + 1, "{} nodes for a budget of {} after {}", took, n + 1, n);
     }
 
+    /// A net's pour in two pieces is joined piece to piece by a link that lays the net's own via, though
+    /// the board has a smaller one. Where that via stands within its clearance of another net's track
+    /// and the smaller via would stand clear, it is a clash as any other, noted for the rounds to
+    /// settle; and the route as a whole ends with nothing nearer than the rule.
+    #[test]
+    fn a_rails_own_via_within_its_clearance_of_a_track_is_a_clash() {
+        let pad = |r: &str, net: &str, x: f64, y: f64, hx: f64, hy: f64| {
+            format!(
+                r#"{{"ref": "{r}", "num": "1", "net": "{net}", "side": "F", "at": [{x}, {y}], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+                x - hx, y - hy, x + hx, y - hy, x + hx, y + hy, x - hx, y + hy
+            )
+        };
+        // The pour is in two pieces on a closed layer, a pad of its net over each. Tracks run on the front
+        // alone, and there only in a band 2 mm high, with vias; two tracks run the board's width in it,
+        // 0.7 mm either side of the pads' line, their edges 0.6 mm from it. Between them the net's own
+        // via (1.0 mm) asks 0.7 mm to a track's edge, the board's (0.45 mm) 0.425.
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]}},
+                "outline": [{{"line": [0, 0, 10, 0]}}, {{"line": [10, 0, 10, 6]}}, {{"line": [10, 6, 0, 6]}}, {{"line": [0, 6, 0, 0]}}],
+                "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.45, "drill": 0.2, "edge": 0.3, "hole_clearance": 0.25}},
+                "nets": [{{"name": "VCC", "via": 1.0, "drill": 0.5}}, {{"name": "S1"}}, {{"name": "S2"}}],
+                "pads": [{}, {}, {}, {}, {}, {}],
+                "keepouts": [{{"layers": ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"], "poly": [[0, 0], [10, 0], [10, 2], [0, 2]], "forbid": ["tracks", "vias"]}},
+                             {{"layers": ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"], "poly": [[0, 4], [10, 4], [10, 6], [0, 6]], "forbid": ["tracks", "vias"]}}],
+                "copper": {{"zones": [{{"net": "VCC", "layer": "In2.Cu", "outline": [[0, 0], [4, 0], [4, 6], [0, 6]], "pads": "solid", "min_width": 0.25}},
+                                      {{"net": "VCC", "layer": "In2.Cu", "outline": [[4.5, 0], [10, 0], [10, 6], [4.5, 6]], "pads": "solid", "min_width": 0.25}}]}}}}"#,
+            pad("C1", "VCC", 3.0, 3.0, 0.3, 0.1),
+            pad("C2", "VCC", 7.0, 3.0, 0.3, 0.1),
+            pad("R1", "S1", 0.6, 3.7, 0.2, 0.2),
+            pad("R2", "S1", 9.4, 3.7, 0.2, 0.2),
+            pad("R3", "S2", 0.6, 2.3, 0.2, 0.2),
+            pad("R4", "S2", 9.4, 2.3, 0.2, 0.2)
+        );
+        let json = crate::json::parse(&text).unwrap();
+        let cfg = Cfg { closed: vec!["In1.Cu".to_string(), "In2.Cu".to_string(), "B.Cu".to_string()], ..Cfg::default() };
+        let mut r = route(Scene::from_json(&json).unwrap(), &cfg).unwrap().router;
+        assert!(r.open_nets().is_empty(), "all three are joined: {:?}", r.open_nets());
+        // the route as a whole: nothing by its own check
+        let plan = crate::check::plan::Plan::from_json(&crate::json::parse(&crate::report::plan::plan_json(&r, "", 0.0, 0.0)).unwrap()).unwrap();
+        let found: Vec<String> = crate::check::check(&r.sc, &plan, &crate::check::scene_planes(&json, &r.sc)).findings.iter().map(|f| f.to_string()).collect();
+        assert!(found.is_empty(), "{:?}", found);
+        // the two tracks laid first and straight, then the pour's net between them
+        let job = |r: &crate::route::Router, name: &str| (0..r.jobs.len()).find(|&j| r.sc.nets[r.jobs[j].net as usize].name == name).unwrap();
+        let (jv, j1, j2) = (job(&r, "VCC"), job(&r, "S1"), job(&r, "S2"));
+        for j in [jv, j1, j2] {
+            r.lift(j);
+        }
+        r.strict = false;
+        r.pressure = 1.0;
+        for j in [j1, j2, jv] {
+            r.route_job(j);
+        }
+        // the piece's link has laid the net's own via between the tracks, within its clearance of them
+        // where the board's smaller one would stand clear (the scene's own premise)
+        let edge = |x: f64, y: f64| -> f64 {
+            [j1, j2]
+                .iter()
+                .flat_map(|&k| r.jobs[k].tracks.iter())
+                .flat_map(|t| t.pts.windows(2).map(move |w| crate::geom::seg_dist2(x, y, w[0].0, w[0].1, w[1].0, w[1].1).sqrt() - t.width / 2.0))
+                .fold(f64::MAX, f64::min)
+        };
+        let own: Vec<f64> = r.jobs[jv].vias.iter().filter(|v| !r.jobs[jv].small.contains(v)).map(|&(x, y)| edge(r.f.wx(x as usize), r.f.wy(y as usize))).collect();
+        assert!(own.iter().any(|&d| d < 0.5 + 0.2 - 1e-6 && d > 0.225 + 0.2 + 1e-6), "the net's own vias are {:?} mm from the tracks", own);
+        assert!(r.clashing(jv), "a via within its clearance of a track is a clash");
+    }
 }
