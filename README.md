@@ -267,12 +267,17 @@ The plan to close these, and the rest of the distance to KRT, is in `plan/` (sta
   left open, and the run names the rule and the part.
   Copper the board came with that lies in such an area and that the run does not move stays, and is
   said: `astar: IN AN AREA: ...` with how many pieces (tracks and vias; a footprint's drawing in
-  copper is neither), of which nets, in which areas, and the first piece's net, place, layer and
-  area, and the run ends 5 with the board written (`astar route`, `astar move`, `astar scoot`,
-  `astar free`). A route moves no copper the board came with. A move lays again a net whose copper
+  copper is neither), of which nets, in which areas (an area by its name: a courtyard drawn as two
+  outlines is one), and the first piece's net, place, layer and area, and the run ends 5 with the
+  board written (`astar route`, `astar move`, `astar scoot`, `astar free`). `astar free` says it of
+  the board it writes whichever way that board came to be so, with nothing lifted too; where a pad
+  stays open the line stands beside its 1, and of a board it does not write it says nothing. A
+  route moves no copper the board came with. A move lays again a net whose copper
   it finds there where it can lay the net again whole and the run states no tap, near pair or bypass
   pair on it; a net with one of those, with a pour, a plane, locked copper or a via that is not
-  through, and a net outside `--nets`, keeps its copper. `astar move --again NET` lays a net again
+  through, and a net outside `--nets`, keeps its copper, but for the copper from one pad down to
+  its net's plane or pour, which stands as that pad's own: lying in an area it is not stood again,
+  and the pad is routed down outside. `astar move --again NET` lays a net again
   outside the areas, or says why it does not. On the 4x4's route input routed with no such rule, a
   route with the rules beside it says 48 pieces of 9 nets, where KiCad's DRC counts 48; a move by
   nothing leaves 5 pieces, of one net with a stated pair; `--again` on that net leaves none.

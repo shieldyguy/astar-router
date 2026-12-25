@@ -729,6 +729,114 @@ fn copper_the_board_came_with_that_lies_in_an_area_is_said_and_stays() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// `astar free` says the copper of the board it writes that lies in an area, whichever way that board
+/// came to be so, and of a board it does not write it says nothing. With nothing lifted the board is
+/// written as it was routed, as it came or as it was moved, and is read for the line: no pad named
+/// and none open, the run ends 5; a pad left open, named or not, the line stands beside the run's 1.
+/// With no rule beside the board nothing is said, and the run ends 0.
+#[test]
+fn free_says_the_copper_in_an_area_of_the_board_it_writes_and_of_no_other() {
+    let (x, y) = ((8.5, 11.5), (4.0, 8.0));
+    let head = "astar: IN AN AREA: 1 piece of copper the board came with lies in an area that keeps it out: of x, in \"under (U1)\"; the first, of x, at (";
+    let tail = "), on F.Cu. It stays as it came, and KiCad's DRC will count it: astar move --again NET lays a net again outside the area, or says why it does not";
+    let found = |said: &str| {
+        let lines: Vec<&str> = said.lines().filter(|l| l.contains("IN AN AREA")).collect();
+        assert!(lines.len() == 1 && lines[0].starts_with(head) && lines[0].ends_with(tail), "{}", said);
+    };
+    // a routed board with x's track through the courtyard, no pad open and none named: nothing is lifted
+    let (dir, drawn) = crossed("freed", 6.0, true);
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    let as_it_came = |n: &str| std::fs::read(&drawn).unwrap() == std::fs::read(file(n)).unwrap();
+    beside(&dir, "drawn", false);
+    let (code, said) = astar(&["free", &drawn, "-o", &file("plain.kicad_pcb")]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(!said.contains("IN AN AREA") && said.contains("astar: free: 0 pad(s) were open, 0 are") && as_it_came("plain.kicad_pcb"), "{}", said);
+    beside(&dir, "drawn", true);
+    let (code, said) = astar(&["free", &drawn, "-o", &file("ruled.kicad_pcb")]);
+    assert_eq!(code, Some(5), "{}", said);
+    found(&said);
+    assert!(said.contains("astar: free: the board as routed leaves 0 pad(s) open") && said.contains("astar: free: 0 pad(s) were open, 0 are") && as_it_came("ruled.kicad_pcb"), "{}", said);
+    // a pad of x's in the courtyard, where no copper of x's may come to it: it stays open however much
+    // is lifted, the board is written as it was routed, and the line stands beside the run's 1
+    add(&drawn, &part("X3", (9.0, 7.2), (0.0, 0.0), "x", None, 300));
+    let (code, said) = astar(&["free", &drawn, "-o", &file("open.kicad_pcb")]);
+    assert_eq!(code, Some(1), "{}", said);
+    found(&said);
+    assert!(said.contains("astar: free: lifting joined no more than the board as routed: it is written as routed, nothing lifted") && said.contains("astar: free: 1 pad(s) were open, 1 are"), "{}", said);
+    beside(&dir, "open", true);
+    assert!(stands(&scene(&file("open.kicad_pcb")), "x", x, y) < -TOL, "x stays as it was drawn");
+    // the pad named: the board is taken as it came, and is written so
+    let (code, said) = astar(&["free", &drawn, "-o", &file("named.kicad_pcb"), "--pin", "X3.1"]);
+    assert_eq!(code, Some(1), "{}", said);
+    found(&said);
+    assert!(said.contains("astar: free: lifting joined no more than the board as it came: it is written as it came, nothing lifted") && as_it_came("named.kicad_pcb"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+    // U1 with its pad on x, moved to where x's track runs through its courtyard: the pad lies in its own
+    // part's courtyard and stays open, nothing is lifted, and the board is written as moved. The line is
+    // of that board: before the move no copper of x's lay in the courtyard
+    let (dir, drawn) = crossed("freed-moved", 9.5, true);
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    let text = std::fs::read_to_string(&drawn).unwrap();
+    assert_eq!(text.matches("(net \"u\")").count(), 1, "U1's pad as `crossed` draws it");
+    std::fs::write(&drawn, text.replace("(net \"u\")", "(net \"x\")")).unwrap();
+    beside(&dir, "drawn", true);
+    let (code, said) = astar(&["route", &drawn, "-o", &file("as-drawn.kicad_pcb")]);
+    assert_eq!(code, Some(1), "{}", said);
+    assert!(!said.contains("IN AN AREA"), "x's track is not in the courtyard where U1 stands: {}", said);
+    let (code, said) = astar(&["free", &drawn, "-o", &file("moved.kicad_pcb"), "--move", "U1", "--by", "0,-3.5"]);
+    assert_eq!(code, Some(1), "{}", said);
+    found(&said);
+    assert!(said.contains("astar: free: lifting joined no more than the board as moved: it is written as moved, nothing lifted"), "{}", said);
+    beside(&dir, "moved", true);
+    assert!(stands(&scene(&file("moved.kicad_pcb")), "x", x, y) < -TOL, "x stays as it was drawn");
+    std::fs::remove_dir_all(&dir).ok();
+    // X2 scooted into the courtyard, where no copper of x's may come to its pad: it cannot move as it is,
+    // lifting joins no more, and the board is not written. Of a board that is not written nothing is
+    // said of an area, though x's track lies in one on the board as moved
+    let (dir, drawn) = crossed("freed-not", 6.0, true);
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    beside(&dir, "drawn", true);
+    let (code, said) = astar(&["scoot", &drawn, "-o", &file("not.kicad_pcb"), "--part", "X2", "--by", "-9,1.8"]);
+    assert_eq!(code, Some(1), "{}", said);
+    assert!(said.contains("astar: free: lifting joined no more than the board as moved") && said.contains("astar: scoot: X2 cannot be moved -9, 1.8 mm") && !std::path::Path::new(&file("not.kicad_pcb")).exists(), "{}", said);
+    assert!(!said.contains("IN AN AREA"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A part that draws its courtyard as two outlines is one area in the line, by the one name the two
+/// have: a track through both is one piece in an area.
+#[test]
+fn a_courtyard_drawn_as_two_outlines_is_one_area_in_the_line() {
+    let (dir, drawn) = crossed("two-outlines", 6.0, true);
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    // (a second outline 0.5 mm to the right of the first, as high: all three tracks run through both)
+    let text = std::fs::read_to_string(&drawn).unwrap();
+    let first = "\t\t\t(layer \"F.CrtYd\")\n\t\t\t(uuid \"00000000-0000-4000-8000-000000000013\")\n\t\t)\n";
+    assert_eq!(text.matches(first).count(), 1, "U1's courtyard as `part` draws it");
+    let second = "\t\t(fp_rect\n\t\t\t(start 2 -2)\n\t\t\t(end 3 2)\n\t\t\t(stroke\n\t\t\t\t(width 0.05)\n\t\t\t\t(type solid)\n\t\t\t)\n\t\t\t(fill no)\n\t\t\t(layer \"F.CrtYd\")\n\t\t\t(uuid \"00000000-0000-4000-8000-000000000014\")\n\t\t)\n";
+    std::fs::write(&drawn, text.replace(first, &format!("{}{}", first, second))).unwrap();
+    beside(&dir, "drawn", true);
+    let sc = scene(&drawn);
+    assert_eq!(sc.keepouts.iter().filter(|k| k.name == "under (U1)").count(), 2, "the two outlines are two keep-outs of one name");
+    let (code, said) = astar(&["route", &drawn, "-o", &file("ruled.kicad_pcb")]);
+    assert_eq!(code, Some(5), "{}", said);
+    let lines: Vec<&str> = said.lines().filter(|l| l.contains("IN AN AREA")).collect();
+    assert!(lines.len() == 1, "{}", said);
+    assert!(lines[0].starts_with("astar: IN AN AREA: 1 piece of copper the board came with lies in an area that keeps it out: of x, in \"under (U1)\"; the first, of x, at (8.50, 5.40), on F.Cu. It stays as it came,"), "{}", said);
+    assert!(lines[0].ends_with("astar move --again NET lays a net again outside the area, or says why it does not"), "{}", said);
+    // with U9 on the board, x's track through its courtyard too: three keep-outs, two areas by name
+    add(&drawn, &part("U9", (15.0, 6.0), (0.0, 1.5), "v", Some((1.0, 2.0)), 400));
+    let (code, said) = astar(&["route", &drawn, "-o", &file("two.kicad_pcb")]);
+    assert_eq!(code, Some(5), "{}", said);
+    let lines: Vec<&str> = said.lines().filter(|l| l.contains("IN AN AREA")).collect();
+    assert!(lines.len() == 1, "{}", said);
+    assert_eq!(
+        lines[0],
+        "astar: IN AN AREA: 1 piece of copper the board came with lies in 2 areas that keep it out: of x, in \"under (U1)\", \"under (U9)\"; the first, of x, at (8.50, 5.40), on F.Cu, in \"under (U1)\". It stays as it came, and KiCad's DRC will count it: astar move --again NET lays a net again outside the areas, or says why it does not"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A footprint's drawing in copper is no track: one of a net an area keeps out, lying in the area, is
 /// not said, as KiCad's rule counts tracks and vias only. A track of the net there is said.
 #[test]

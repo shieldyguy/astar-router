@@ -210,7 +210,7 @@ Kinds today, all written at the end of a run by `route::route` (`Router::close_r
 | `choice` | the style rules the run left out to join more nets (`drive::board`) | the plan's `summary.note` |
 | `unused` | something the scene carries that the router does not use yet | stderr, always |
 | `short` | a pad that lies on copper of another net as the board came: the pad and that net, at the pad. astar moves nothing the board came with | exit 5; stderr, always (`astar: SHORT:`) |
-| `inside` | copper the board came with that lies in an area that keeps its net out (`Router::stands_shut`; tracks and vias, not a footprint's drawing in copper): how many pieces, of which nets, in which areas, and the first piece's net, place, layer and area | exit 5; stderr, always (`astar: IN AN AREA:`) |
+| `inside` | copper the board came with that lies in an area that keeps its net out (`Router::stands_shut`; tracks and vias, not a footprint's drawing in copper): how many pieces, of which nets, in which areas (an area by its name), and the first piece's net, place, layer and area | exit 5; stderr, always (`astar: IN AN AREA:`) |
 
 A track adds its own kinds (a finding, a rule it could not keep). Three rules:
 

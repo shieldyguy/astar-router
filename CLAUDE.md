@@ -357,7 +357,8 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   KiCad fills can join what astar's model of the fill does not) keeps its copper and is named, since
   laid again it would be wired across the board.
   `astar: free: ...` says what was lifted round each pad and what became of it; a pad still open at the
-  full reach wants room, not order: move a part there. Exit 0 all joined, 1 some open. `--nets` and
+  full reach wants room, not order: move a part there. Exit 0 all joined, 1 some open, 5 all joined
+  with copper of the board it wrote in an area that keeps its net out (below). `--nets` and
   `--except` say whose open pads are freed; a net that loses copper to the lift is laid again whichever
   it is. About 35 s on a 345-net board with 16 pads shut in; 6 s with `--pin` or `--move`; `-v` says
   where the time went. Refill and judge as after a route.
@@ -488,10 +489,16 @@ Read its notes on stderr: it says what it ignored, but the exit code does not ch
   own geometry, and a pad of the class that lies in one, of a net the rule does not let in, is left
   open and said. Copper the board came with in one that the run does not move (a route moves none; a
   move leaves a net it does not lay again whole in its rounds: one with a stated tap, near pair or
-  bypass pair, a pour, a plane, locked copper or a via that is not through, and nets outside `--nets`)
+  bypass pair, a pour, a plane, locked copper or a via that is not through, and nets outside `--nets`;
+  of a net with a plane or a pour the copper from one pad down to it, that pad's own job, is not
+  stood again there, and the pad is routed down outside)
   stays and is said, by `astar route`, `astar move`, `astar scoot` and `astar free`:
   `astar: IN AN AREA: N pieces ..., of NETS, in AREAS; the first ... at (X, Y)`, exit 5, the board
-  written; tracks and vias are counted, a footprint's drawing in copper is not. `astar move --again NET`
+  written; tracks and vias are counted, a footprint's drawing in copper is not, and an area goes by
+  its name (a courtyard drawn as two outlines is one). `astar free` says it of the board it writes
+  whichever way that board came to be so (with nothing lifted the board is read for the line,
+  `io/free.rs` `stands_shut`), beside its 1 where a pad stays open, and of a board it does not
+  write it says nothing. `astar move --again NET`
   lays a net again outside the areas, or says why it does not. A net an area keeps out takes no via
   smaller than its own anywhere, and one whose clearance is above the board's keeps the difference
   from the area, as from any keep-out. Without a

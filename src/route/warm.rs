@@ -172,20 +172,23 @@ impl Router {
         let some = |names: Vec<String>, most: usize| if names.len() <= most { names.join(", ") } else { format!("{}, and {} more", names[..most].join(", "), names.len() - most) };
         let mut net_names: Vec<String> = nets.iter().map(|&n| self.sc.nets[n as usize].name.clone()).collect();
         net_names.sort();
+        // (an area goes by its name: a part that draws its courtyard as two outlines gives two keep-outs
+        // of one name, and they are one area in the line as they are one part's in the rule)
         let mut area_names: Vec<String> = areas.iter().map(|&a| format!("\"{}\"", self.sc.keepouts[t.keepout_of(a)].name)).collect();
         area_names.sort();
         area_names.dedup();
+        let one = area_names.len() == 1;
         let on = if layer == usize::MAX { "a via".to_string() } else { format!("on {}", self.sc.layers[layer]) };
         // (of several areas, the one the first piece lies in: the place, the layer and the area together
         // are one thing to look at)
-        let its = if areas.len() == 1 { String::new() } else { format!(", in \"{}\"", self.sc.keepouts[t.keepout_of(in_area)].name) };
+        let its = if one { String::new() } else { format!(", in \"{}\"", self.sc.keepouts[t.keepout_of(in_area)].name) };
         let them = if pieces == 1 { "it" } else { "them" };
         let text = format!(
             "{} of copper the board came with {} in {} that {} {} out: of {}, in {}; the first, of {}, at ({:.2}, {:.2}), {}{}. {}, and KiCad's DRC will count {}: astar move --again NET lays a net again outside {}, or says why it does not",
             if pieces == 1 { "1 piece".to_string() } else { format!("{} pieces", pieces) },
             if pieces == 1 { "lies" } else { "lie" },
-            if areas.len() == 1 { "an area".to_string() } else { format!("{} areas", areas.len()) },
-            if areas.len() == 1 { "keeps" } else { "keep" },
+            if one { "an area".to_string() } else { format!("{} areas", area_names.len()) },
+            if one { "keeps" } else { "keep" },
             them,
             some(net_names, 8),
             some(area_names, 6),
@@ -196,7 +199,7 @@ impl Router {
             its,
             if pieces == 1 { "It stays as it came" } else { "They stay as they came" },
             them,
-            if areas.len() == 1 { "the area" } else { "the areas" }
+            if one { "the area" } else { "the areas" }
         );
         Some((net, at, text))
     }
