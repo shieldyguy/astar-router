@@ -121,12 +121,10 @@ fn laid(rd: &Read, routed: &Routed, seed: u64) -> Result<String, String> {
 
 /// What of a board's copper lies in an area that keeps its net out, in the line a route of the board
 /// says it by (`Router::stands_shut`), with nothing routed: for a board that is written as it stands.
-/// (The router is built as a route builds it, from the scene as the settings ask it; the settings are
-/// ones a route of this run has taken already.)
+/// (What the settings ask of single nets and pads, `route::ask`, is not put to the scene: it changes
+/// nothing of which copper lies in which area.)
 fn stands_shut(sc: &Scene, cfg: &Cfg) -> Result<Option<String>, String> {
-    let mut sc = sc.clone();
-    crate::route::ask(&mut sc, cfg);
-    Ok(crate::route::Router::new(sc, cfg.clone())?.stands_shut().map(|(_, _, text)| format!("astar: IN AN AREA: {}", text)))
+    Ok(crate::route::Router::new(sc.clone(), cfg.clone())?.stands_shut().map(|(_, _, text)| format!("astar: IN AN AREA: {}", text)))
 }
 
 /// The nets a read of a board lays copper on (`once`: a route that lays nothing on a board that is
