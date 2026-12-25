@@ -1,9 +1,11 @@
 //! The egress plan against fixtures small enough to count by hand (tests/fixtures/egress/make.py says how
 //! each number is counted).
 
+use astar::geom::Shape;
 use astar::json::J;
 use astar::passes::egress::{analyse, prepare, Egress};
 use astar::route::Router;
+use astar::scene::{Forbid, Keepout, OldTrack, OldVia, PathPiece};
 use astar::{Cfg, Scene};
 
 fn load(name: &str) -> (Router, Egress, J) {
@@ -64,6 +66,74 @@ fn a_ball_array_has_one_track_a_gap_and_one_via_a_pocket() {
 #[test]
 fn a_channel_in_front_of_a_row_holds_one_track() {
     gaps_match("channel");
+}
+
+/// The plan by names: each pad that wants out, the way it was given, and its ways out with the gaps
+/// each passes, a gap said by the two pieces of copper it lies between.
+fn plan_by_names(r: &Router, eg: &Egress) -> Vec<String> {
+    let gap = |k: u32| {
+        let g = &eg.gaps.gaps[k as usize];
+        format!("{}|{} on {}", eg.gaps.name(r, g.a), eg.gaps.name(r, g.b), g.layer)
+    };
+    let how = |h: astar::passes::egress::exits::How| match h {
+        astar::passes::egress::exits::How::Gap(k) => format!("through {}", gap(k)),
+        h => format!("{:?}", h),
+    };
+    let mut out = Vec::new();
+    for di in 0..eg.demands.len() {
+        out.push(format!("{}: given {:?} of {}", eg.pad_name(r, di), eg.choice[di], eg.cands[di].len()));
+        for c in &eg.cands[di] {
+            out.push(format!("  {} on {}, {:.3} mm, cost {}, via {:?}, passes {:?}", how(c.how), c.layer, c.len, c.cost, c.via, c.gaps.iter().map(|&k| gap(k)).collect::<Vec<_>>()));
+        }
+    }
+    out
+}
+
+/// A board that came with copper has the plan of the same board without it, where that copper is in no
+/// pad's way. The plan knows a pad by its piece of the exact index, and before the pads that index holds
+/// a piece for each stretch of the copper the board came with, none for an area that keeps out vias
+/// only, and a pad's own hole after its pad: the pads are found there, not counted to. The ball array
+/// with, in the empty strip beyond its balls and its keep-out, a track of two stretches, a via, an area
+/// that keeps out vias, and a drilled pad of no net put before every other pad.
+#[test]
+fn copper_the_board_came_with_moves_no_pad_of_the_plan() {
+    let plan = |with: bool| {
+        let dir = format!("{}/tests/fixtures/egress", env!("CARGO_MANIFEST_DIR"));
+        let mut scene = Scene::load(&format!("{}/bga.json", dir)).unwrap();
+        if with {
+            scene.copper.tracks.push(OldTrack { net: 0, layer: 0, width: 0.2, path: vec![PathPiece::Line([20.0, 21.5, 22.0, 21.5]), PathPiece::Line([22.0, 21.5, 24.0, 21.5])], locked: false, drawn: false });
+            scene.copper.vias.push(OldVia { net: 0, x: 26.0, y: 21.5, size: 0.5, drill: 0.3, span: None, locked: false });
+            scene.keepouts.push(Keepout { layers: vec![0, 1], poly: vec![(33.0, 20.5), (36.0, 20.5), (36.0, 22.5), (33.0, 22.5)], forbid: Forbid { tracks: false, vias: true, zones: false, pads: false, footprints: false }, name: String::new(), net: 0, class: None, lets: Vec::new() });
+            let mut hole = scene.pads[0].clone();
+            (hole.ref_, hole.num, hole.net, hole.tht, hole.drill) = ("H1".into(), "1".into(), 0, true, Some(0.9));
+            (hole.x, hole.y, hole.fx, hole.fy) = (30.0, 21.5, 30.0, 21.5);
+            hole.shape = Shape::Circle { x: 30.0, y: 21.5, r: 0.5 };
+            scene.pads.insert(0, hole);
+            for n in scene.nets.iter_mut() {
+                for p in n.pads.iter_mut() {
+                    *p += 1;
+                }
+            }
+        }
+        let mut r = prepare(scene, &Cfg { pitch: 0.1, ..Cfg::default() }).unwrap();
+        let eg = analyse(&mut r);
+        // (the scene's pads by name, each from its own piece of the exact index)
+        let names: Vec<String> = (0..r.sc.pads.len()).map(|p| eg.gaps.name(&r, eg.gaps.pad_objs[p])).collect();
+        let want: Vec<String> = r.sc.pads.iter().map(|p| format!("{}.{}", p.ref_, p.num)).collect();
+        assert_eq!(names, want, "each pad's piece of the exact index is that pad");
+        // (the pieces before and between them: what the count of the edge, the holes and every keep-out
+        // would have missed)
+        let first = eg.gaps.pad_objs[0] as usize;
+        (plan_by_names(&r, &eg), first, eg.gaps.pad_objs.windows(2).filter(|w| w[1] != w[0] + 1).count())
+    };
+    let (bare, first, between) = plan(false);
+    assert!(!bare.is_empty() && bare.iter().any(|l| l.contains("passes [\"")), "the ball array's ways out pass gaps");
+    assert_eq!((first, between), (5, 0), "the bare board: the pads stand right after the four edges and its one keep-out");
+    let (came, first, between) = plan(true);
+    // (four edges, the keep-out, no piece for the area that keeps out vias only, two stretches of track
+    // and a via; the drilled pad's hole stands between it and the next pad)
+    assert_eq!((first, between), (8, 1), "what stands before and between the pads on the board that came with copper");
+    assert_eq!(came, bare, "the plan is the bare board's");
 }
 
 /// One of the bench five, from the corpus's copy of its scene.
