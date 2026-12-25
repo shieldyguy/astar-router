@@ -1617,6 +1617,135 @@ mod tests {
         }
     }
 
+    /// The two prices (`solve::yield_prices`): between two nets of one kind the price; for the net that
+    /// gives way the factor times it, for the other the price over the factor; at 1 the three are one.
+    /// No price is over 4.0e6: the dearer stops there first, then the price, then the cheaper. And
+    /// nothing times anything is nothing (a net laid first in a move pays nothing: `laid_first`).
+    #[test]
+    fn the_price_is_the_factor_more_for_the_net_that_gives_way_and_as_much_less_for_the_other() {
+        use crate::route::solve::yield_prices;
+        assert_eq!(yield_prices(1600.0, 4.0, true), (1600, 6400));
+        assert_eq!(yield_prices(1600.0, 4.0, false), (1600, 400));
+        assert_eq!(yield_prices(1600.0, 100.0, true), (1600, 160_000));
+        assert_eq!(yield_prices(1600.0, 100.0, false), (1600, 16));
+        assert_eq!(yield_prices(1600.0, 1.0, true), (1600, 1600));
+        assert_eq!(yield_prices(1600.0, 1.0, false), (1600, 1600));
+        assert_eq!(yield_prices(1.5e6, 4.0, true), (1_500_000, 4_000_000));
+        assert_eq!(yield_prices(1.5e6, 4.0, false), (1_500_000, 375_000));
+        assert_eq!(yield_prices(5.0e6, 4.0, true), (4_000_000, 4_000_000));
+        assert_eq!(yield_prices(5.0e6, 4.0, false), (4_000_000, 1_250_000));
+        assert_eq!(yield_prices(2.0e7, 4.0, false), (4_000_000, 4_000_000));
+        assert_eq!(yield_prices(0.0, 100.0, true), (0, 0));
+        assert_eq!(yield_prices(0.0, 100.0, false), (0, 0));
+    }
+
+    /// A via in the copper of a net that does not give way costs one that does four times the price,
+    /// as a track through it does. `two_sites` at 3 mm of track for each 0.5 mm, the two jobs lifted
+    /// and laid again by hand, W first, straight. With no net named S's via stands at A, in W's
+    /// copper: that costs less than the 2.5 mm more by B. With S named it costs four times as much,
+    /// and S goes by B, clear of W.
+    #[test]
+    fn a_via_in_the_copper_of_a_net_that_does_not_give_way_costs_one_that_does_four_times() {
+        for named in [true, false] {
+            let cfg = Cfg { slow: if named { vec!["S".to_string()] } else { Vec::new() }, rip_mm: 3.0, radius_mm: 0.0, ..Cfg::default() };
+            let mut r = route(two_sites(), &cfg).unwrap().router;
+            assert!(r.open_nets().is_empty());
+            r.strict = false;
+            r.pressure = 1.0;
+            let (js, jw) = (job_of(&r, "S"), job_of(&r, "W"));
+            r.lift(js);
+            r.lift(jw);
+            r.route_job(jw);
+            assert!((mm(&r, "W") - 7.5).abs() < 0.4, "W is {} mm", mm(&r, "W"));
+            r.route_job(js);
+            assert!(r.jobs[js].done && r.jobs[js].open.is_empty());
+            let at: Vec<(f64, f64)> = r.jobs[js].vias.iter().map(|&(x, y)| (r.f.wx(x as usize), r.f.wy(y as usize))).collect();
+            assert_eq!(at.len(), 1, "S named {}: S's vias {:?}", named, at);
+            let by_a = (at[0].0 - 10.0).abs() < 0.06;
+            assert_eq!((by_a, r.clashing(js)), (!named, !named), "S named {}: S's via stands at {:?}", named, at);
+        }
+    }
+
+    /// A pair's centre line (`duo`) is no net of the board's. No name is read against it, it gives way
+    /// where the pair's two nets do, and the run's note names the board's nets alone. The scene is
+    /// tests/scenes/pair.json: the nets DP and DM, the pair USB.
+    #[test]
+    fn a_pairs_centre_line_gives_way_where_its_two_nets_do() {
+        let text = std::fs::read_to_string(format!("{}/tests/scenes/pair.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let scene = || Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+        for names in [vec!["DP", "DM"], vec!["*"], vec!["D*"]] {
+            let r = route(scene(), &Cfg { slow: names.iter().map(|s| s.to_string()).collect(), ..Cfg::default() }).unwrap().router;
+            assert_eq!(r.duos.len(), 1);
+            let d = &r.duos[0];
+            assert!(r.slow[d.p as usize] && r.slow[d.n as usize] && r.slow[d.centre as usize], "{:?}: {:?}", names, r.slow);
+            assert!(!r.slow[0]);
+            let said: Vec<&str> = r.notes.iter().filter(|n| n.kind == "gives way").map(|n| n.detail.as_str()).collect();
+            assert!(said.len() == 1 && said[0].starts_with("named to give way: DP, DM; 2 in all."), "{:?}: {:?}", names, said);
+        }
+        // none named: no net gives way, the centre line among them
+        let r = route(scene(), &Cfg::default()).unwrap().router;
+        assert!(r.slow.is_empty());
+        // the centre line's own name is no name of the board's
+        let said = route(scene(), &Cfg { slow: vec!["USB (centre line)".to_string()], ..Cfg::default() }).err().map(|e| e.to_string()).unwrap_or_default();
+        assert_eq!(said, "--slow USB (centre line): the board has no net of that name");
+    }
+
+    /// The two nets of a pair are named together or not at all: one of them alone is refused, and
+    /// the refusal names its mate.
+    #[test]
+    fn one_net_of_a_pair_named_alone_is_refused() {
+        let text = std::fs::read_to_string(format!("{}/tests/scenes/pair.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        for (one, other) in [("DP", "DM"), ("DM", "DP")] {
+            let sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+            let said = route(sc, &Cfg { slow: vec![one.to_string()], ..Cfg::default() }).err().map(|e| e.to_string()).unwrap_or_default();
+            assert_eq!(said, format!("--slow {}: it is one net of the pair USB; name {} with it, or neither", one, other));
+        }
+    }
+
+    /// Ten nets, each two pads 4 mm apart in a row of its own, one layer.
+    fn rows() -> Scene {
+        let pad = |r: String, net: String, x: f64, y: f64| {
+            let h = 0.3;
+            format!(
+                r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+                x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h
+            )
+        };
+        let pads: Vec<String> = (0..10).flat_map(|i| [pad(format!("A{}", i), format!("N{}", i), 2.0, 2.0 + 2.0 * i as f64), pad(format!("B{}", i), format!("N{}", i), 6.0, 2.0 + 2.0 * i as f64)]).collect();
+        let nets: Vec<String> = (0..10).map(|i| format!(r#"{{"name": "N{}"}}"#, i)).collect();
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 8, 0]}}, {{"line": [8, 0, 8, 22]}}, {{"line": [8, 22, 0, 22]}}, {{"line": [0, 22, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{}],
+ "pads": [{}],
+ "keepouts": [{{"layers": ["B.Cu"], "poly": [[0, 0], [8, 0], [8, 22], [0, 22]], "forbid": ["tracks", "vias"]}}],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+            nets.join(", "),
+            pads.join(", ")
+        );
+        Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap()
+    }
+
+    /// The run's note names the first eight of the nets named and says how many there are in all; and
+    /// of the nets named it names those the run lays: with all but two left out by `--except`, those two.
+    #[test]
+    fn the_run_names_the_first_eight_of_the_nets_that_give_way_and_only_those_it_lays() {
+        let said = |cfg: &Cfg| {
+            let r = route(rows(), cfg).unwrap().router;
+            assert!(r.open_nets().is_empty());
+            r.notes.iter().filter(|n| n.kind == "gives way").map(|n| n.detail.clone()).collect::<Vec<_>>()
+        };
+        let all = said(&Cfg { slow: vec!["*".to_string()], ..Cfg::default() });
+        assert!(all.len() == 1 && all[0].starts_with("named to give way: N0, N1, N2, N3, N4, N5, N6, N7, and 2 more; 10 in all."), "{:?}", all);
+        let eight = said(&Cfg { slow: (0..8).map(|i| format!("N{}", i)).collect(), ..Cfg::default() });
+        assert!(eight.len() == 1 && eight[0].starts_with("named to give way: N0, N1, N2, N3, N4, N5, N6, N7; 8 in all."), "{:?}", eight);
+        let two = said(&Cfg { slow: vec!["*".to_string()], nets: vec!["N3".to_string(), "N7".to_string()], ..Cfg::default() });
+        assert!(two.len() == 1 && two[0].starts_with("named to give way: N3, N7; 2 in all."), "{:?}", two);
+        let none = said(&Cfg { slow: vec!["N1".to_string()], nets: vec!["N3".to_string()], ..Cfg::default() });
+        assert!(none.is_empty(), "{:?}", none);
+    }
+
     /// A stated near pair is laid before any net is joined: W, laid first of the nets, would stand in
     /// the lane between the pair's two pads. The pair's track is a short one, nothing is said of the
     /// pair, and W is joined round it.

@@ -2,7 +2,8 @@
 //! takes them, the run says which nets they are, and a name no net has or a factor outside 1 to 100
 //! is input not taken. (What giving way does to the copper: `route::net`'s tests on the lane.)
 //!
-//! The scene is tests/scenes/old_copper.json: the nets A, B and G. Only B is routed here.
+//! The scene is tests/scenes/old_copper.json: the nets A, B and G. Only B is routed here, but where
+//! the test says every net.
 
 use astar::json::J;
 
@@ -39,10 +40,15 @@ fn the_command_takes_the_names_and_the_factor_and_the_run_says_which_nets() {
     assert_eq!(named.status.code(), Some(0), "{}", said(&named));
     let detail = gives_way(&plan()).expect("the run names the net that gives way");
     assert!(detail.starts_with("named to give way: B; 1 in all."), "{}", detail);
+    // (of the nets named the run names those it lays: with B alone asked for, B)
     let starred = go(&["--slow", "*", "--yield", "8"]);
     assert_eq!(starred.status.code(), Some(0), "{}", said(&starred));
     let detail = gives_way(&plan()).expect("the run names the nets that give way");
-    assert!(detail.contains("; 3 in all."), "{}", detail);
+    assert!(detail.starts_with("named to give way: B; 1 in all."), "{}", detail);
+    let every = run(&["route", scene.as_str(), out.to_str().unwrap(), "--slow", "*", "--yield", "8"]);
+    assert_eq!(every.status.code(), Some(0), "{}", said(&every));
+    let detail = gives_way(&plan()).expect("the run names the nets that give way");
+    assert!(detail.starts_with("named to give way: A, B, G; 3 in all."), "{}", detail);
 
     // a name no net has, and a number that is no factor: input not taken, said
     let no_net = go(&["--slow", "NOPE"]);

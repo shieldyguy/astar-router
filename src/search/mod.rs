@@ -128,7 +128,10 @@ pub struct Query<'a> {
     /// of them, and what standing in the copper of a net of the other kind costs it, per node: the
     /// factor times `rip_cell` for a net that gives way, in the copper of one that does not, and
     /// `rip_cell` over the factor for a net that does not, in the copper of one that does. Between
-    /// two nets of one kind the price is `rip_cell`
+    /// two nets of one kind the price is `rip_cell`. Whose copper a node is in is the field's word:
+    /// the nearest routed copper there (`Cell::dn1`). Where that is the net's own (the copper it
+    /// stands in is then the next nearest, which the field does not name), and for a via by another
+    /// net's hole or one that cuts another net's pour, the price is `rip_cell`
     pub slow: &'a [bool],
     pub gives: bool,
     pub rip_other: u32,
