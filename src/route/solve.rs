@@ -102,12 +102,14 @@ impl Router {
                 self.no_way = false;
             }
         }
-        if got.is_some() || !self.no_way || !self.search.front_shut {
+        // (a search that ran dry, or a board known to leave no way. The first alone is said of a search
+        // that kept off nets' copper, and it waits on a front all the same: `solve_as_marked`)
+        if got.is_some() || !(self.ran_dry || self.no_way) || !self.search.front_shut {
             return got;
         }
-        // The board leaves no way while the net keeps out of the fronts of the pins it does not start
-        // or end on (`search::Front`): a pin shut in by parts in front of it has only the way past its
-        // neighbours' ends, and takes it in a stub no wider than those pins
+        // There is no way while the net keeps out of the fronts of the pins it does not start or end
+        // on (`search::Front`), and a front has refused it a step: a pin shut in by parts in front of
+        // it has only the way past its neighbours' ends, and takes it in a stub no wider than those pins
         self.front_neck = true;
         let got = self.solve_once(ask);
         self.front_neck = false;
@@ -150,6 +152,7 @@ impl Router {
 
     fn solve_as_marked(&mut self, ask: &Ask) -> Option<(Vec<(u8, u16, u16)>, bool)> {
         self.no_way = false;
+        self.ran_dry = false;
         let mut last = Outcome::Exhausted;
         for insist in [false, true] {
             if insist && self.strict {
@@ -168,8 +171,12 @@ impl Router {
             }
         }
         // free to go through other nets' copper, only what stays can stop a search: one that tried every
-        // node has seen that, one that stopped at its limit has not
-        self.no_way = matches!(last, Outcome::Exhausted) || self.walled_in(ask);
+        // node has seen that, one that stopped at its limit has not. Nor has one that kept off nets'
+        // copper (`shun`, in a later try of the mending): that copper does not stay, and the board is
+        // asked. That the search ran dry is kept apart from what it says of the board: the search past
+        // the neighbours' ends waits on the first (`solve_kept`), whatever was kept off
+        self.ran_dry = matches!(last, Outcome::Exhausted);
+        self.no_way = (self.ran_dry && self.shun.is_empty()) || self.walled_in(ask);
         None
     }
 
@@ -456,6 +463,7 @@ mod tests {
             // a search stopped at its limit (100 nodes: both are) has not seen that; the board is asked
             assert!(r.solve(&q).is_none());
             assert_eq!(r.no_way, walled);
+            assert!(!r.ran_dry, "and it did not run dry");
             r.search.clear_targets();
         }
     }
@@ -546,6 +554,7 @@ mod tests {
         assert!(!ys.is_empty() && ys.iter().all(|&y| y > 4.75 && y < 5.15), "{:?}", ys);
         r.shun.push(net_of(&r, "Q"));
         assert!(r.solve(&a).is_none(), "with Q's copper kept off there is none");
+        assert!(!r.no_way, "which says nothing of the board: it leaves a way, and Q's copper does not stay");
         r.search.clear_targets();
     }
 
@@ -565,6 +574,91 @@ mod tests {
         assert!(clash && path.iter().any(|n| n.0 == 1), "a via inside the rule: the two nets' to settle");
         r.shun.push(net_of(&r, "Q"));
         assert!(r.solve(&a).is_none(), "with Q's copper kept off there is none");
+        assert!(!r.no_way, "which says nothing of the board: it leaves a way, and Q's copper does not stay");
+        r.search.clear_targets();
+    }
+
+    /// A pin shut in by a part in front of it has only the way past its neighbours' ends, in a stub no
+    /// wider than they are (`solve_kept`), and that way is searched wherever the search ran dry and a
+    /// front refused it a step: in a try of the mending that keeps off nets' copper too, where a dry
+    /// search says nothing of the board. A search stopped at its limit has not run dry, and is not
+    /// made again.
+    ///
+    /// W is twice as wide as the board's track. Its pin is the middle one of a row of three, 0.2 mm
+    /// wide and 0.6 mm apart. A pad stands across the front of the row, 0.75 mm from the pins' ends,
+    /// and one behind it: between the ends and the pad in front the board's track passes and W at its
+    /// own width does not, and that way lies in the fronts of the pins beside W's.
+    #[test]
+    fn the_way_past_the_neighbours_ends_is_searched_with_nets_kept_off_too() {
+        let rect = |r: &str, net: &str, at: (f64, f64), fp: (f64, f64), w: f64, h: f64| {
+            let (x0, y0, x1, y1) = (at.0 - w / 2.0, at.1 - h / 2.0, at.0 + w / 2.0, at.1 + h / 2.0);
+            format!(
+                r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{}, {}], "fp": [{}, {}], "size": [{w}, {h}], "tht": false, "shape": {{"poly": [[{x0}, {y0}], [{x1}, {y0}], [{x1}, {y1}], [{x0}, {y1}]], "r": 0}}}}"#,
+                at.0, at.1, fp.0, fp.1
+            )
+        };
+        let part = (6.0, 7.0);
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 12, 0]}}, {{"line": [12, 0, 12, 10]}}, {{"line": [12, 10, 0, 10]}}, {{"line": [0, 10, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.2, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "W", "width": 0.4}}, {{"name": "A"}}, {{"name": "B"}}, {{"name": "K"}}, {{"name": "G"}}],
+ "pads": [{}, {}, {}, {}, {}, {}],
+ "keepouts": [{{"layers": ["B.Cu"], "poly": [[0, 0], [12, 0], [12, 10], [0, 10]], "forbid": ["tracks"]}},
+              {{"layers": ["F.Cu", "B.Cu"], "poly": [[0, 0], [12, 0], [12, 10], [0, 10]], "forbid": ["vias"]}}],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+            rect("A1", "A", (5.4, 5.0), part, 0.2, 0.8),
+            rect("W1", "W", (6.0, 5.0), part, 0.2, 0.8),
+            rect("B1", "B", (6.6, 5.0), part, 0.2, 0.8),
+            rect("W2", "W", (2.0, 5.0), (2.0, 5.0), 0.6, 0.6),
+            rect("K1", "K", (6.0, 3.35), (6.0, 3.35), 2.8, 1.0),
+            rect("G1", "G", (6.0, 6.6), part, 2.0, 1.6)
+        );
+        // (routed whole first: the pin's way out, the fronts and the stubs' pockets are the route's own)
+        let mut r = crate::route::route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg::default()).unwrap().router;
+        let w = net_of(&r, "W");
+        assert!(r.jobs.iter().all(|j| j.open.is_empty()), "W is joined");
+        for j in (0..r.jobs.len()).filter(|&j| r.jobs[j].net == w).collect::<Vec<_>>() {
+            r.lift(j);
+        }
+        r.strict = false;
+        let a = link(&mut r, "W1", "W2");
+        // in front of the end of the pin beside W's, on that pin's line
+        let past = |r: &Router, path: &[(u8, u16, u16)]| path.iter().any(|n| n.0 == 0 && (r.f.wx(n.2 as usize) - 5.4).abs() < 0.051 && r.f.wy(n.1 as usize) < 4.6);
+        r.search.front_shut = false;
+        assert!(r.solve_once(&a).is_none() && r.ran_dry && r.no_way && r.search.front_shut, "while W keeps out of its neighbours' fronts the search runs dry, and a front has refused it");
+        let (path, _) = r.solve(&a).expect("the way past the neighbour's end");
+        assert!(past(&r, &path), "{:?}", path);
+        // a net kept off, as in a later try of the mending (A has no copper to keep off: the way is the same)
+        r.shun.push(net_of(&r, "A"));
+        r.search.front_shut = false;
+        assert!(r.solve_once(&a).is_none() && r.ran_dry && !r.no_way && r.search.front_shut, "with a net kept off the search runs dry the same, which says nothing of the board");
+        let (kept, _) = r.solve(&a).expect("the way past the neighbour's end, with a net kept off too");
+        assert_eq!(kept, path);
+        // A search stopped at its limit has not run dry: it has not seen that there is no way, and it is
+        // not made again past the ends. (The limit is the longest that still stops the search: one node
+        // short of running dry, with the front's refusal behind it)
+        r.shun.clear();
+        r.search.clear_targets();
+        let a = link(&mut r, "W1", "W2");
+        let p0 = r.search.pops;
+        assert!(r.solve_once(&a).is_none() && r.ran_dry);
+        let dry = r.search.pops - p0;
+        r.search.clear_targets();
+        let mut short = link(&mut r, "W1", "W2");
+        let limit = (1..dry).rev().find(|&n| {
+            (short.hard, short.cap) = (n, n);
+            r.solve_once(&short).is_none() && !r.ran_dry
+        });
+        let limit = limit.expect("a limit that stops the search");
+        (short.hard, short.cap) = (limit, limit);
+        r.search.front_shut = false;
+        let s0 = r.search.searches;
+        assert!(r.solve_once(&short).is_none() && !r.ran_dry && !r.no_way && r.search.front_shut, "stopped at its limit the search has not run dry, the board is not said to leave no way, and a front has refused it a step");
+        let once = r.search.searches - s0;
+        let s1 = r.search.searches;
+        assert!(r.solve(&short).is_none());
+        assert_eq!(r.search.searches - s1, once, "and it is not made again past the neighbours' ends");
         r.search.clear_targets();
     }
 
