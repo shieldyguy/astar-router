@@ -158,6 +158,9 @@ pub struct Router {
     /// Some(n): this board was routed with a pad's side dear to cross (`Cfg::exit_firm_mm`), after n
     /// nets stayed open with it cheap (`drive::board`)
     pub(crate) by_ends: Option<usize>,
+    /// Some(n): this board was routed with the nets of `Cfg::stand` giving way no longer, after n nets
+    /// stayed open while they gave way (`drive::board`)
+    pub(crate) stood: Option<usize>,
     /// the tracks and vias the board came with, in islands (`old`)
     pub(crate) old: old::Old,
     /// the pieces laid between neighbouring pins of one part on one net (`passes::ties`): the net, the piece
@@ -466,7 +469,7 @@ pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
     }
     // (a pair is one thing: its two nets give way together or not at all, on every board and in every
     // run, whether or not this run lays them as a pair)
-    let gives = |i: u16| cfg.slow.iter().any(|p| like(p, &sc.nets[i as usize].name));
+    let gives = |i: u16| cfg.gives_way(&sc.nets[i as usize].name);
     for pair in &sc.pairs {
         if gives(pair.p) != gives(pair.n) {
             let (one, other) = if gives(pair.p) { (pair.p, pair.n) } else { (pair.n, pair.p) };
@@ -978,7 +981,7 @@ impl Router {
         let slow: Vec<bool> = if cfg.slow.is_empty() {
             Vec::new()
         } else {
-            let mut v: Vec<bool> = sc.nets.iter().enumerate().map(|(i, n)| i != 0 && cfg.slow.iter().any(|p| like(p, &n.name))).collect();
+            let mut v: Vec<bool> = sc.nets.iter().enumerate().map(|(i, n)| i != 0 && cfg.gives_way(&n.name)).collect();
             for d in &duos {
                 v[d.centre as usize] = v[d.p as usize] && v[d.n as usize];
             }
@@ -1021,6 +1024,7 @@ impl Router {
             drop_of: HashMap::new(),
             sides: None,
             by_ends: None,
+            stood: None,
             old: old::Old::default(),
             ties: Vec::new(),
             bypass_ok: Vec::new(),

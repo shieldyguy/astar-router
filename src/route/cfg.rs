@@ -43,6 +43,10 @@ pub struct Cfg {
     pub except: Vec<String>,
     /// the nets that give way (`--slow`): lines that are set and stay, which may be any length
     pub slow: Vec<String>,
+    /// nets that give way no longer though `slow` names them, each by its whole name: a run sets it
+    /// for the nets its routing left open while they gave way, and routes the board once more
+    /// (`drive::board`)
+    pub stand: Vec<String>,
     /// how many times more a net that gives way pays to stand in the copper of one that does not, and
     /// how many times less the other pays to stand in its copper (`--yield`): 1, where their place in
     /// the order is all that is left, to 100
@@ -138,6 +142,7 @@ impl Default for Cfg {
             nets: Vec::new(),
             except: Vec::new(),
             slow: Vec::new(),
+            stand: Vec::new(),
             yield_mul: 4.0,
             route_on: Vec::new(),
             closed: Vec::new(),
@@ -170,6 +175,12 @@ impl Default for Cfg {
 }
 
 impl Cfg {
+    /// Does the run name this net as one that gives way (`slow`), and not as one that gives way no
+    /// longer (`stand`)?
+    pub(crate) fn gives_way(&self, name: &str) -> bool {
+        self.slow.iter().any(|p| super::like(p, name)) && !self.stand.iter().any(|s| s == name)
+    }
+
     /// Are these settings the router can run with? The first thing wrong is the error.
     pub fn check(&self) -> Result<(), String> {
         if !(0.01..=1.0).contains(&self.pitch) {

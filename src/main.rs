@@ -100,9 +100,10 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       other copper. After the rounds the clashes are settled with none taken; a net still
                       open then is laid through what stands in its way and may take one
          --tracks NET: the net is wired as a net though the board draws no pour of it (a ground)
-         --once: a board that stays open is not routed again whole without the style rules (the seconds
-                      on boards not kept; with --with exits, first with the pad-exit rules firmer): what is
-                      open is astar free's
+         --once: a board that stays open is not routed again whole (with the nets --slow names that it
+                      left open giving way no longer; with --with exits, with the pad-exit rules firmer;
+                      then without the style rules: the seconds on boards not kept): what is open is
+                      astar free's
          --with PASS: a pass that runs only where it is asked for (astar --passes lists each as with --with).
                       exits: a long pad is left and reached along its length, by an end, or straight across
                       its side in line with its centre
@@ -137,7 +138,9 @@ const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PL
                       way through its copper costs the other that many times less (X: 4; from 1, where
                       their place in the order is all that is left, to 100); between two that give way
                       the price is --rip's own. astar reads no net's name: the nets are the ones named
-                      here
+                      here. One of them that the routing leaves open for want of room gives way no
+                      longer: the board is routed once more with it standing, and kept when fewer nets
+                      are open (the run says which)
          --taps PIN=PAD: PIN's only copper is one run from PAD, a pad of its net (a sense pin at its
                       capacitor), each REF.NUM. No tie is laid on PIN, and where the run stands on the board
                       PIN gets no via of its own and nothing else of its net starts or ends on PIN or the run

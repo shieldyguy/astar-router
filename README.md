@@ -166,7 +166,10 @@ every run.
    checked whether or not a net is named), and a way through its copper costs the other that many
    times less. Between two nets that give way the price is as between two that do not, and where
    every net is named the route is as with none. The router reads no net's name: which nets they
-   are is the design's to say.
+   are is the design's to say. A net that gives way is owed its way all the same: where the routing
+   leaves one open for want of room, the board is routed once more with the nets so left giving way
+   no longer (`Cfg::stand`, `route::drive`), before any style rule is left out, and that board is
+   kept when fewer of its nets are open; the run's note names the nets.
    What that is, exactly. The order is of the nets' own jobs (`make_net_jobs`), the ones that join
    a net's pads. What the first pass lays before those it lays as before, a named net's with the
    rest (`negotiate::run`): the stated bypass pairs (`--bypass`), then the pairs, then the stated
