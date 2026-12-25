@@ -27,6 +27,34 @@ pub fn run(a: f64, b: f64) -> f64 {
     a.max(b) + (std::f64::consts::SQRT_2 - 1.0) * a.min(b)
 }
 
+/// The shortest tree over these points, as its legs (from, to), each an index into them: it starts at
+/// the first point and takes, each time, the point nearest the tree, joined to the point of the tree
+/// it is nearest.
+pub fn tree(pts: &[(f64, f64)]) -> Vec<(usize, usize)> {
+    let k = pts.len();
+    let (mut inn, mut d, mut par) = (vec![false; k], vec![f64::MAX; k], vec![usize::MAX; k]);
+    let mut legs: Vec<(usize, usize)> = Vec::new();
+    if k == 0 {
+        return legs;
+    }
+    d[0] = 0.0;
+    for _ in 0..k {
+        let i = (0..k).filter(|&i| !inn[i]).min_by(|&a, &b| d[a].partial_cmp(&d[b]).unwrap()).unwrap();
+        inn[i] = true;
+        if par[i] != usize::MAX {
+            legs.push((par[i], i));
+        }
+        for j in (0..k).filter(|&j| !inn[j]) {
+            let w = hypot(pts[i].0 - pts[j].0, pts[i].1 - pts[j].1);
+            if w < d[j] {
+                d[j] = w;
+                par[j] = i;
+            }
+        }
+    }
+    legs
+}
+
 fn orient(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
     (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
 }
@@ -269,6 +297,15 @@ pub fn arc_points(s: (f64, f64), m: (f64, f64), e: (f64, f64), err: f64) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::Shape;
+
+    /// A row of three points and one above the middle: each is joined to the point of the tree it is
+    /// nearest, the nearest first.
+    #[test]
+    fn the_shortest_tree_takes_the_nearest_point_each_time() {
+        let pts = [(0.0, 0.0), (4.0, 0.0), (2.0, 0.0), (2.0, 1.0)];
+        assert_eq!(super::tree(&pts), vec![(0, 2), (2, 3), (2, 1)]);
+        assert!(super::tree(&[]).is_empty() && super::tree(&[(1.0, 1.0)]).is_empty());
+    }
 
     #[test]
     fn a_segment_is_measured_against_a_shape_exactly() {

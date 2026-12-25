@@ -12,6 +12,7 @@ pub(crate) mod fill;
 pub mod guide;
 pub(crate) mod job;
 mod warm;
+pub(crate) mod last;
 mod lay;
 mod mend;
 mod negotiate;
@@ -217,6 +218,8 @@ pub struct Router {
     pub(crate) via_steps: u8,
     /// the path passes that are on: (clock entry, the pass's function)
     pub(crate) shapers: Vec<(usize, fn(&Router, u16, &[Node]) -> Vec<Node>)>,
+    /// the late passes that are on: (clock entry, the pass's function)
+    pub(crate) late: Vec<(usize, fn(&mut Router))>,
     /// seconds per pass
     pub clock: Clock,
     /// the report's entries (`Router::note`)
@@ -1060,6 +1063,7 @@ impl Router {
             routable,
             via_steps: (via_gap.ceil() as u8).saturating_add(2),
             shapers: Vec::new(),
+            late: Vec::new(),
             clock: Clock::new(),
             notes: Vec::new(),
             clr_tab: Vec::new(),
@@ -1085,7 +1089,7 @@ impl Router {
             front_path: std::cell::RefCell::new(None),
             stubs: Vec::new(),
             pinches: Vec::new(),
-            stats: Stats { build_s: 0.0, route_s: 0.0, routings: 0, rips: 0, rounds: 0, fences: 0, corners: 0, rounded: 0, search_s: 0.0, lay_s: 0.0, lift_s: 0.0, cut_s: 0.0, cuts: 0 },
+            stats: Stats { build_s: 0.0, route_s: 0.0, routings: 0, rips: 0, rounds: 0, fences: 0, corners: 0, rounded: 0, search_s: 0.0, lay_s: 0.0, lift_s: 0.0, cut_s: 0.0, cuts: 0, last_asked: 0, last_kept: 0, last_mm: 0.0, last_vias: 0, last_twice: false },
             t0,
         };
         if copper_pads > 0 {

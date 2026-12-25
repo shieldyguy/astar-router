@@ -524,7 +524,16 @@ impl Router {
         if (job.pour_pads.is_empty() && job.pour_ends.is_empty()) || !job.done {
             return false;
         }
-        let Some(pm) = self.pour(job.net) else { return false };
+        self.pour(job.net).map_or(false, |pm| self.stale_on(j, &pm))
+    }
+
+    /// `pour_stale`, for a job of the net whose pours, as they would be filled now, are `pm`: one fill
+    /// answers for every job of the net.
+    pub(crate) fn stale_on(&self, j: usize, pm: &Pour) -> bool {
+        let job = &self.jobs[j];
+        if (job.pour_pads.is_empty() && job.pour_ends.is_empty()) || !job.done {
+            return false;
+        }
         let mut now: HashMap<u32, u32> = HashMap::new();
         for (i, &old) in job.pour_pads.iter().enumerate() {
             if *now.entry(old).or_insert(pm.pad_group[i]) != pm.pad_group[i] {

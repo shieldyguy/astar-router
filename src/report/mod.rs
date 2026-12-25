@@ -26,6 +26,14 @@ pub struct Stats {
     /// (`Router::mark_cuts`), and the ways looked for again because one would
     pub cut_s: f64,
     pub cuts: u32,
+    /// the last lay (`route::last`): the jobs it asked, those it laid a better way, and the track (mm)
+    /// and the vias that took off the board (below zero where it put some on); and whether it asked
+    /// its jobs a second time, because the ways kept the first time parted a pour
+    pub last_asked: usize,
+    pub last_kept: usize,
+    pub last_mm: f64,
+    pub last_vias: i64,
+    pub last_twice: bool,
 }
 
 /// A report entry (docs/hooks.md, "Report entry"): something the run has to say about a net or a place.

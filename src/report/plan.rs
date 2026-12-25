@@ -304,6 +304,20 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
     if !asked(r).is_empty() {
         out.push(format!("astar: passes asked for: {}", asked(r).join(", ")));
     }
+    if verbose && r.stats.last_asked > 0 {
+        // (a better way may trade track for vias, or vias for track)
+        let by = |less: bool| if less { "less" } else { "more" };
+        out.push(format!(
+            "astar: last: {} of {} jobs laid once more on the finished board took a better way: {:.1} mm of track {} and {} vias {}{}",
+            r.stats.last_kept,
+            r.stats.last_asked,
+            r.stats.last_mm.abs(),
+            by(r.stats.last_mm >= 0.0),
+            r.stats.last_vias.abs(),
+            by(r.stats.last_vias >= 0),
+            if r.stats.last_twice { " (asked twice: the ways kept first parted a pour)" } else { "" }
+        ));
+    }
     for n in r.notes.iter().filter(|n| n.kind == "unused") {
         out.push(format!("astar: note: {}", n.detail));
     }
