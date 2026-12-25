@@ -32,6 +32,17 @@ pub struct Custom {
     pub track: Option<f64>,
 }
 
+/// One custom rule that closes the courtyards of parts to the tracks and vias of a class
+/// (`Project::closed_by`): the class kept out, the copper layer the rule names, the parts by reference,
+/// and the nets it lets in.
+pub struct Closed {
+    pub name: String,
+    pub class: String,
+    pub layer: String,
+    pub parts: Vec<String>,
+    pub lets: Vec<String>,
+}
+
 /// What of a custom rule was not read: the constraints, each with its `min` when that is all it gives
 /// (a least value can be held against what the router keeps anyway: `Unread::may_ask_more`).
 #[derive(Clone)]
@@ -98,6 +109,8 @@ pub struct Project {
     /// it; the pour model must fill no nearer)
     pub dru_zone: f64,
     pub custom: Vec<Custom>,
+    /// the custom rules that close parts' courtyards to a class
+    pub closed: Vec<Closed>,
     /// the custom rules, or the parts of them, that were not read
     pub unread: Vec<Unread>,
     pub found_pro: bool,
@@ -165,6 +178,7 @@ impl Project {
             dru_hole_to_hole: 0.0,
             dru_zone: 0.0,
             custom: Vec::new(),
+            closed: Vec::new(),
             unread: Vec::new(),
             found_pro: false,
             found_dru: false,
@@ -317,6 +331,11 @@ impl Project {
                             asks.push((kind, least));
                         }
                     }
+                    // tracks and vias of a class kept out of parts' courtyards, in the one form read
+                    "disallow" => match cond.as_deref().filter(|_| layer.is_none() && Self::disallows(&d, c) == ["track", "via"]).and_then(|t| Self::closed_by(&name, t)) {
+                        Some(r) => self.closed.push(r),
+                        None => asks.push((kind, least)),
+                    },
                     _ => asks.push((kind, least)),
                 }
             }
@@ -325,6 +344,63 @@ impl Project {
             }
         }
         Ok(())
+    }
+
+    /// What a `disallow` constraint names, sorted: `(constraint disallow track via)` is track, via.
+    fn disallows(d: &Doc, c: super::sexpr::Id) -> Vec<String> {
+        let mut out: Vec<String> = (1..).map_while(|k| d.arg_str(c, k)).map(|w| w.into_owned()).collect();
+        out.sort();
+        out
+    }
+
+    /// The condition of a rule that keeps a class out of parts' courtyards, in the one form read:
+    ///
+    ///   A.NetClass == 'X' && A.existsOnLayer('L') && (A.intersectsFrontCourtyard('REF') || ...) && A.NetName != 'N' ...
+    ///
+    /// one class, one layer, one part or several joined by `||` in one bracket, and any number of nets
+    /// let in; the terms in any order. A reference is a plain one: KiCad's selector also takes a
+    /// wildcard, a library id and `${Class:NAME}`, and a rule that uses one is not read.
+    /// `intersectsFrontCourtyard` is the courtyard on the part's own side, whichever side that is
+    /// (KiCad, pcbexpr_functions.cpp: the front in the part's own frame).
+    pub fn closed_by(name: &str, cond: &str) -> Option<Closed> {
+        // (white space counts inside a quoted name only)
+        let mut text = String::new();
+        let mut quoted = false;
+        for ch in cond.chars() {
+            if ch == '\'' {
+                quoted = !quoted;
+            }
+            if quoted || !ch.is_whitespace() {
+                text.push(ch);
+            }
+        }
+        // a name between quotes, the whole of what follows `head`
+        let named = |t: &str, head: &str, tail: &str| -> Option<String> { t.strip_prefix(head)?.strip_suffix(tail).filter(|v| !v.is_empty() && !v.contains('\'')).map(|v| v.to_string()) };
+        let part = |t: &str| named(t, "A.intersectsFrontCourtyard('", "')").filter(|r| !r.contains(['*', '?', ':', '$', '{']));
+        let (mut class, mut layer, mut parts, mut lets): (Option<String>, Option<String>, Vec<String>, Vec<String>) = (None, None, Vec::new(), Vec::new());
+        for t in text.split("&&") {
+            if let Some(c) = named(t, "A.NetClass=='", "'").filter(|_| class.is_none()) {
+                class = Some(c);
+            } else if let Some(l) = named(t, "A.existsOnLayer('", "')").filter(|_| layer.is_none()) {
+                layer = Some(l);
+            } else if let Some(n) = named(t, "A.NetName!='", "'") {
+                lets.push(n);
+            } else if parts.is_empty() {
+                // (several parts are read in one bracket alone: with none, KiCad's `||` binds less than
+                // its `&&`, and the rule keeps every net out of the parts after the first)
+                let inner = match t.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
+                    Some(inner) => inner,
+                    None if !t.contains("||") => t,
+                    None => return None,
+                };
+                for alt in inner.split("||") {
+                    parts.push(part(alt)?);
+                }
+            } else {
+                return None;
+            }
+        }
+        Some(Closed { name: name.to_string(), class: class?, layer: layer?, parts: Some(parts).filter(|p| !p.is_empty())?, lets })
     }
 
     /// The class a net is in. A net in several classes (KiCad 9 on) is in a class made of them: each
@@ -420,6 +496,60 @@ mod tests {
         assert_eq!(asks, vec![("u1", false), ("hv", true), ("len", true), ("ww", true)]);
         assert_eq!((p.min_track, p.min_via), (0.25, 0.7), "a least value that holds everywhere is the board's minimum");
         let _ = both;
+    }
+
+    /// A `disallow` rule that closes parts' courtyards to the tracks and vias of a class is read, the
+    /// terms of its condition in any order. In any other form it is not read, and stays a doubt: it may
+    /// ask more than astar keeps.
+    #[test]
+    fn a_rule_that_closes_courtyards_to_a_class_is_read_and_no_other_disallow() {
+        let kept = Kept { clearance: 0.15, track: 0.2, via: 0.5, drill: 0.3, annular: 0.1 };
+        let read = |rule: &str| -> (Vec<(String, String, String, Vec<String>, Vec<String>)>, Vec<(String, bool)>) {
+            let mut p = Project::defaults();
+            p.read_dru(format!("(version 1)\n{}\n", rule)).unwrap();
+            (p.closed.iter().map(|c| (c.name.clone(), c.class.clone(), c.layer.clone(), c.parts.clone(), c.lets.clone())).collect(), p.unread.iter().map(|u| (u.name.clone(), u.may_ask_more(&kept))).collect())
+        };
+        let rule = |cond: &str, cons: &str| format!("(rule \"under\" (condition \"{}\") (constraint {}))", cond, cons);
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let one = |class: &str, layer: &str, parts: &[&str], lets: &[&str]| vec![("under".to_string(), class.to_string(), layer.to_string(), v(parts), v(lets))];
+        // parts in one bracket; one part with nets let in; the terms in another order, with no spaces
+        // but those of a name
+        let ok = "A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U1')";
+        assert_eq!(read(&rule("A.NetClass == 'LOUD' && A.existsOnLayer('B.Cu') && (A.intersectsFrontCourtyard('C97') || A.intersectsFrontCourtyard('R12'))", "disallow track via")), (one("LOUD", "B.Cu", &["C97", "R12"], &[]), vec![]));
+        assert_eq!(read(&rule(&format!("{} && A.NetName != 'LRCK' && A.NetName != 'SCLK'", ok), "disallow via track")), (one("LOUD", "F.Cu", &["U1"], &["LRCK", "SCLK"]), vec![]));
+        assert_eq!(read(&rule("A.NetName!='N 1'&&(A.intersectsFrontCourtyard('U1'))&&A.existsOnLayer('In1.Cu')  &&  A.NetClass=='X Y'", "disallow track via")), (one("X Y", "In1.Cu", &["U1"], &["N 1"]), vec![]));
+        // what is not this form is not read
+        let not = [
+            (ok, "disallow track"),
+            (ok, "disallow via"),
+            (ok, "disallow track via pad"),
+            (ok, "disallow track via zone"),
+            ("A.NetClass == 'LOUD' && A.intersectsFrontCourtyard('U1')", "disallow track via"),
+            ("A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U1')", "disallow track via"),
+            ("A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu')", "disallow track via"),
+            ("A.NetClass == 'LOUD' && A.NetClass == 'X' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U1')", "disallow track via"),
+            ("A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.existsOnLayer('B.Cu') && A.intersectsFrontCourtyard('U1')", "disallow track via"),
+            ("A.NetClass != 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U1')", "disallow track via"),
+            ("A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsBackCourtyard('U1')", "disallow track via"),
+            ("A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsCourtyard('U1')", "disallow track via"),
+            ("A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U*')", "disallow track via"),
+            ("A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('${Class:X}')", "disallow track via"),
+            ("A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('lib:part')", "disallow track via"),
+            ("A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U1') && B.NetClass == 'Q'", "disallow track via"),
+            ("A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U1') && A.intersectsFrontCourtyard('U2')", "disallow track via"),
+            ("A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && (A.intersectsFrontCourtyard('U1') || A.NetName != 'N')", "disallow track via"),
+            // (with no bracket this is KiCad's "the class in U1, or anything in U2")
+            ("A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U1') || A.intersectsFrontCourtyard('U2')", "disallow track via"),
+            ("A.NetClass == 'LOUD' || A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U1')", "disallow track via"),
+        ];
+        for (cond, cons) in not {
+            assert_eq!(read(&rule(cond, cons)), (vec![], vec![("under".to_string(), true)]), "{} / {}", cond, cons);
+        }
+        // nor one with a layer of its own, or with no condition
+        assert_eq!(read(&format!("(rule \"under\" (layer \"F.Cu\") (condition \"{}\") (constraint disallow track via))", ok)), (vec![], vec![("under".to_string(), true)]));
+        assert_eq!(read("(rule \"under\" (constraint disallow track via))"), (vec![], vec![("under".to_string(), true)]));
+        // a rule that is read beside one that is not: each as it is
+        assert_eq!(read(&format!("{}\n(rule \"other\" (condition \"A.Type == 'Via'\") (constraint disallow via))", rule(ok, "disallow track via"))), (one("LOUD", "F.Cu", &["U1"], &[]), vec![("other".to_string(), true)]));
     }
 
     /// A condition that names one of the two things twice is KiCad's rule for a net that is in both

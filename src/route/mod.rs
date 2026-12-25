@@ -639,7 +639,7 @@ impl Router {
     }
     /// The layers a net reads beside the field, each with what it is asked more of the copper there, in
     /// ticks (`pairs`): none on a board with no rule between net classes, and for most nets of one.
-    pub(crate) fn foes(&self, net: u16) -> &[(u16, Dist)] {
+    pub(crate) fn foes(&self, net: u16) -> &[(u16, Dist, u16)] {
         self.pair_tab.as_ref().map_or(&[], |t| t.foes(net))
     }
     /// What the rule that holds between two nets' classes asks between them, mm; 0 where none does
@@ -669,11 +669,11 @@ impl Router {
     }
     /// The clearance fixed copper leaves a net at a node, in ticks: the field's, and its layers'.
     pub(crate) fn sroom(&self, ci: usize, net: u16) -> Dist {
-        self.f.pair_s(ci, net, self.foes(net), crate::field::sdist(&self.f.cells[ci], net))
+        self.f.pair_s(ci, self.foes(net), crate::field::sdist(&self.f.cells[ci], net))
     }
     /// The clearance routed copper leaves a net at a node, in ticks: the field's, and its layers'.
     pub(crate) fn droom(&self, ci: usize, net: u16) -> Dist {
-        self.f.pair_d(ci, net, self.foes(net), crate::field::ddist(&self.f.cells[ci], net))
+        self.f.pair_d(ci, self.foes(net), crate::field::ddist(&self.f.cells[ci], net))
     }
     /// The live routed copper of other nets too near a node on layer l for a net: within `reach` mm as
     /// the field holds it, or further by what a rule between the two nets' classes asks more: (job, net).
@@ -777,7 +777,8 @@ impl Router {
         if let Some(t) = &pair_tab {
             if f.cells.len().saturating_mul(1 + t.layers()) > cfg.max_cells {
                 return Err(format!(
-                    "the rules between net classes ask for {} more layers of the field over a grid of {} by {} nodes on {} copper layers: more than the {} million nodes the router takes (a coarser --pitch makes it smaller)",
+                    "{} for {} more layers of the field over a grid of {} by {} nodes on {} copper layers: more than the {} million nodes the router takes (a coarser --pitch makes it smaller)",
+                    if t.of_areas.contains(&true) { "the rules between net classes and the areas that keep out some nets only ask" } else { "the rules between net classes ask" },
                     t.layers(),
                     f.w,
                     f.h,
@@ -785,7 +786,7 @@ impl Router {
                     cfg.max_cells / 1_000_000
                 ));
             }
-            f.set_pairs(t.layer_of.clone(), t.reach.clone(), sc.nets.iter().map(|n| (n.clearance - clr).max(0.0)).collect());
+            f.set_pairs(t.layer_of.clone(), t.reach.clone(), sc.nets.iter().map(|n| (n.clearance - clr).max(0.0)).collect(), t.of_areas.clone());
         }
         // the narrowest track any net of the board is drawn at, by half (`exact::stamped`)
         let low_half = sc.nets.iter().map(|n| n.width).fold(sc.rules.track, f64::min).min(sc.rules.floors.track.filter(|f| *f > 0.0).unwrap_or(f64::MAX)) / 2.0;
@@ -800,7 +801,7 @@ impl Router {
         for &(x, y, d) in &sc.holes {
             statics.add(StaticObj::fixed(Kind::Hole, Shape::Circle { x, y, r: d / 2.0 }, all, 0, sc.rules.hole_clearance - clr));
         }
-        for k in &sc.keepouts {
+        for (ki, k) in sc.keepouts.iter().enumerate() {
             // only an area that forbids tracks is in a track's way; one that forbids vias alone closes
             // via sites, one that forbids pours alone bounds the planes (`find_via_sites`)
             if !k.forbid.tracks {
@@ -810,11 +811,15 @@ impl Router {
             for &l in &k.layers {
                 m |= 1 << l;
             }
-            // (an area that lets one net through is that net's own to the field.) A track keeps no
-            // clearance from it, but its copper stays wholly outside: KiCad allows a keep-out no slack,
+            // (an area that lets one net through is that net's own to the field; one that keeps out some
+            // nets only is no net's, and is held in the layers those nets read: `PairTab`.) A track keeps
+            // no clearance from it, but its copper stays wholly outside: KiCad allows a keep-out no slack,
             // so the track's edge stands a micron off, which is the slack everything else is measured to
             // and as much again
-            statics.add(StaticObj::fixed(Kind::Keepout, Shape::Poly { pts: k.poly.clone(), r: 0.0 }, m, k.net, -clr + 0.001));
+            let area = pair_tab.as_ref().and_then(|t| t.area_of(ki));
+            let mut o = StaticObj::fixed(Kind::Keepout, Shape::Poly { pts: k.poly.clone(), r: 0.0 }, m, if area.is_some() { 0 } else { k.net }, -clr + 0.001);
+            o.area = area.map_or(0, |a| a as u16 + 1);
+            statics.add(o);
         }
         // copper the board came with and nobody may move: what the board and its footprints draw in
         // copper (an antenna, a tab, a logo, text), and tracks and vias already there. It is in the way
@@ -898,7 +903,15 @@ impl Router {
         }
         drop(seen);
         for o in &statics.objs[n_edge..] {
-            f.stamp_static(&o.shape, o.lmask, o.net, exact::stamped(o.extra, cfg.pitch, low_half), o.kind);
+            let extra = exact::stamped(o.extra, cfg.pitch, low_half);
+            match (o.area, &pair_tab) {
+                (a, Some(t)) if a != 0 => {
+                    for &(k, owner) in t.area_layers(a as usize - 1) {
+                        f.stamp_area(&o.shape, o.lmask, k as usize, owner, extra);
+                    }
+                }
+                _ => f.stamp_static(&o.shape, o.lmask, o.net, extra, o.kind),
+            }
         }
 
         // the smaller via: the board's least, never under what a fab drills (0.3 mm on a 0.15 mm hole)

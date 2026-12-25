@@ -70,6 +70,25 @@ const _: () = assert!(std::mem::size_of::<PairCell>() == 12);
 
 const PEMPTY: PairCell = PairCell { sd1: FAR, sd2: FAR, dd1: FAR, dd2: FAR, sn1: 0, dn1: 0 };
 
+impl PairCell {
+    /// Something fixed of `id` is `q` from the node: the nearest and whose it is, and the nearest of
+    /// another id.
+    #[inline(always)]
+    fn put_s(&mut self, id: u16, q: Dist) {
+        if id == self.sn1 {
+            if q < self.sd1 {
+                self.sd1 = q;
+            }
+        } else if q < self.sd1 {
+            self.sd2 = self.sd1;
+            self.sd1 = q;
+            self.sn1 = id;
+        } else if q < self.sd2 {
+            self.sd2 = q;
+        }
+    }
+}
+
 /// The layer of a net whose copper is in none (`Field::set_pairs`).
 pub const NO_LAYER: u16 = u16::MAX;
 
@@ -153,6 +172,8 @@ pub struct Field {
     p_reach: Vec<f64>,
     /// Per net: how much wider than its copper a routed piece of it stands (`DynObj::r`), mm.
     p_more: Vec<f64>,
+    /// Per layer: is it one of areas (`stamp_area`), whose ids are not nets.
+    p_areas: Vec<bool>,
 }
 
 #[inline]
@@ -204,19 +225,22 @@ impl Field {
             p_of: Vec::new(),
             p_reach: Vec::new(),
             p_more: Vec::new(),
+            p_areas: Vec::new(),
         }
     }
 
     /// Give the field its layers, before anything is recorded. `of`: per net, the layer its copper is
     /// in, or NO_LAYER. `reach`: per layer, how far from copper its distance is recorded, mm. `more`: per
     /// net, how much wider than its copper a routed piece of it stands in the field (`DynObj::r`).
-    pub fn set_pairs(&mut self, of: Vec<u16>, reach: Vec<f64>, more: Vec<f64>) {
-        debug_assert!(self.objs.is_empty());
+    /// `areas`: per layer, is it one of areas and not of a net's copper (`stamp_area`).
+    pub fn set_pairs(&mut self, of: Vec<u16>, reach: Vec<f64>, more: Vec<f64>, areas: Vec<bool>) {
+        debug_assert!(self.objs.is_empty() && areas.len() == reach.len());
         self.pk = reach.len();
         self.pcells = vec![PEMPTY; self.cells.len() * self.pk];
         self.p_of = of;
         self.p_reach = reach;
         self.p_more = more;
+        self.p_areas = areas;
     }
 
     /// The layer a net's copper of this kind is in, with how far its distance is recorded there.
@@ -299,17 +323,33 @@ impl Field {
                     if lmask & (1 << l) == 0 {
                         continue;
                     }
-                    let c = &mut self.pcells[((l * self.h + y) * self.w + x) * self.pk + k];
-                    if net == c.sn1 {
-                        if q < c.sd1 {
-                            c.sd1 = q;
-                        }
-                    } else if q < c.sd1 {
-                        c.sd2 = c.sd1;
-                        c.sd1 = q;
-                        c.sn1 = net;
-                    } else if q < c.sd2 {
-                        c.sd2 = q;
+                    self.pcells[((l * self.h + y) * self.w + x) * self.pk + k].put_s(net, q);
+                }
+            }
+        }
+    }
+
+    /// Record an area that keeps out some nets only: in layer `k`, a layer of areas, and nowhere else,
+    /// so that it is in the way of the nets that read the layer and of no other. It is recorded as
+    /// `stamp_static` records a keep-out in the field (`extra`), under `owner`: the id of the nets it
+    /// lets through, who read past it there as a net reads past its own copper.
+    pub fn stamp_area(&mut self, shape: &Shape, lmask: u32, k: usize, owner: u16, extra: f64) {
+        debug_assert!(self.p_areas[k]);
+        let reach = self.p_reach[k];
+        let (bx0, by0, bx1, by1) = shape.bbox();
+        let m = reach + extra.max(0.0);
+        let Some((x0, y0, x1, y1)) = self.range(bx0 - m, by0 - m, bx1 + m, by1 + m) else { return };
+        for y in y0..=y1 {
+            let py = self.wy(y);
+            for x in x0..=x1 {
+                let d = shape.dist(self.wx(x), py) - extra;
+                if d >= reach {
+                    continue;
+                }
+                let q = quant(d);
+                for l in 0..self.nl {
+                    if lmask & (1 << l) != 0 {
+                        self.pcells[((l * self.h + y) * self.w + x) * self.pk + k].put_s(owner, q);
                     }
                 }
             }
@@ -592,12 +632,13 @@ impl Field {
 
     /// The static clearance left for a net that reads layers: `d`, what the cell leaves it, or less
     /// where copper in a layer is nearer once what the net is asked more of it is taken off. `foes`: the
-    /// layers the net reads, each with what it is asked more there, in ticks.
+    /// layers the net reads, each with what it is asked more there, in ticks, and whose the net is
+    /// there: the net itself in a layer of copper, the areas that let it through in one of areas.
     #[inline]
-    pub fn pair_s(&self, ci: usize, net: u16, foes: &[(u16, Dist)], mut d: Dist) -> Dist {
-        for &(k, more) in foes {
+    pub fn pair_s(&self, ci: usize, foes: &[(u16, Dist, u16)], mut d: Dist) -> Dist {
+        for &(k, more, me) in foes {
             let c = &self.pcells[ci * self.pk + k as usize];
-            let v = if c.sn1 == net { c.sd2 } else { c.sd1 };
+            let v = if c.sn1 == me { c.sd2 } else { c.sd1 };
             if v != FAR {
                 d = d.min(v.saturating_sub(more));
             }
@@ -607,10 +648,10 @@ impl Field {
 
     /// The dynamic clearance left for a net that reads layers (`pair_s`).
     #[inline]
-    pub fn pair_d(&self, ci: usize, net: u16, foes: &[(u16, Dist)], mut d: Dist) -> Dist {
-        for &(k, more) in foes {
+    pub fn pair_d(&self, ci: usize, foes: &[(u16, Dist, u16)], mut d: Dist) -> Dist {
+        for &(k, more, me) in foes {
             let c = &self.pcells[ci * self.pk + k as usize];
-            let v = if c.dn1 == net { c.dd2 } else { c.dd1 };
+            let v = if c.dn1 == me { c.dd2 } else { c.dd1 };
             if v != FAR {
                 d = d.min(v.saturating_sub(more));
             }
@@ -618,21 +659,22 @@ impl Field {
         d
     }
 
-    /// The net whose fixed copper leaves a net less than `t` in one of its layers, where one does.
-    pub fn pair_by(&self, ci: usize, net: u16, foes: &[(u16, Dist)], t: Dist) -> Option<u16> {
-        foes.iter().find_map(|&(k, more)| {
+    /// The net whose fixed copper leaves a net less than `t` in one of its layers, where one does; 0,
+    /// what has no net, where it is an area.
+    pub fn pair_by(&self, ci: usize, foes: &[(u16, Dist, u16)], t: Dist) -> Option<u16> {
+        foes.iter().find_map(|&(k, more, me)| {
             let c = &self.pcells[ci * self.pk + k as usize];
-            (c.sn1 != net && c.sd1 != FAR && c.sd1.saturating_sub(more) < t).then_some(c.sn1)
+            (c.sn1 != me && c.sd1 != FAR && c.sd1.saturating_sub(more) < t).then_some(if self.p_areas[k as usize] { 0 } else { c.sn1 })
         })
     }
 
     /// Is the routed copper that leaves the net less than `t` in one of its layers that of a net of
     /// `shun`? (As a cell tells it: by the nearest copper there, where that is not the net's own.)
     #[inline]
-    pub fn pair_shun(&self, ci: usize, net: u16, foes: &[(u16, Dist)], t: Dist, shun: &[u16]) -> bool {
-        foes.iter().any(|&(k, more)| {
+    pub fn pair_shun(&self, ci: usize, foes: &[(u16, Dist, u16)], t: Dist, shun: &[u16]) -> bool {
+        foes.iter().any(|&(k, more, me)| {
             let c = &self.pcells[ci * self.pk + k as usize];
-            c.dn1 != net && c.dd1 != FAR && c.dd1.saturating_sub(more) < t && shun.contains(&c.dn1)
+            c.dn1 != me && c.dd1 != FAR && c.dd1.saturating_sub(more) < t && shun.contains(&c.dn1)
         })
     }
 }
@@ -705,12 +747,54 @@ mod tests {
         (got as i32 - want as i32).abs() <= 1
     }
 
+    /// An area is in its layer and nowhere else. Two areas on the front, 1 mm apart, each recorded as a
+    /// keep-out is (0.2 mm less than its distance is left, less a micron): the first as nobody's, the
+    /// second as the nets of id 1's. A net of no area reads the nearer of the two; a net of id 1 reads
+    /// past the second to the first; a net that does not read the layer has neither.
+    #[test]
+    fn an_area_is_in_its_layer_alone_and_the_nets_it_lets_through_read_past_it() {
+        let mut f = Field::new(0.0, 0.0, 6.0, 6.0, 0.1, 2, 0.5, (0.0, 0.0));
+        f.set_pairs(vec![NO_LAYER; 4], vec![0.5], vec![0.0; 4], vec![true]);
+        let at = |f: &Field, l: usize, x: f64, y: f64| f.idx(l, f.node_near(x, y).1, f.node_near(x, y).0);
+        let sq = |x0: f64, x1: f64| Shape::Poly { pts: vec![(x0, 2.0), (x1, 2.0), (x1, 4.0), (x0, 4.0)], r: 0.0 };
+        f.stamp_area(&sq(1.0, 2.0), 1, 0, 0, -0.2 + 0.001);
+        f.stamp_area(&sq(3.0, 4.0), 1, 0, 1, -0.2 + 0.001);
+        assert!(f.cells.iter().all(|c| c.sd1 == FAR && c.sn1 == 0), "the field itself has neither");
+        const NONE: u16 = u16::MAX;
+        let read = |f: &Field, ci: usize, me: u16| f.pair_s(ci, &[(0, 0, me)], FAR);
+        // in the first every net is left what a keep-out leaves in it, the clearance it does not ask
+        // less a micron, under what any track needs; in the second, a net it does not let through
+        let (in1, in2) = (at(&f, 0, 1.5, 3.0), at(&f, 0, 3.5, 3.0));
+        assert_eq!((read(&f, in1, NONE), read(&f, in1, 1), read(&f, in2, NONE)), (19, 19, 19));
+        assert_eq!(read(&f, in2, 1), FAR, "the first is 1.5 mm off, past what the layer holds");
+        // 0.1 mm outside the second, toward the first (0.9 mm off)
+        let by2 = at(&f, 0, 2.9, 3.0);
+        assert!(near(read(&f, by2, NONE), 30) && read(&f, by2, 1) == FAR, "{}", read(&f, by2, NONE));
+        // 0.2 mm outside the first: 0.4 mm are left every net, the second being 0.8 mm off
+        let by1 = at(&f, 0, 2.2, 3.0);
+        assert!(near(read(&f, by1, NONE), 40) && near(read(&f, by1, 1), 40));
+        // on the back, and for a net that reads no layer: nothing
+        assert_eq!((read(&f, at(&f, 1, 1.5, 3.0), NONE), f.pair_s(in1, &[], FAR)), (FAR, FAR));
+        // what leaves a net too little is said as what has no net, and not said of a net it lets through
+        assert_eq!((f.pair_by(in2, &[(0, 0, NONE)], 30), f.pair_by(in2, &[(0, 0, 1)], 30), f.pair_by(by1, &[(0, 0, 1)], 50)), (Some(0), None, Some(0)));
+        // nothing routed is ever in it
+        assert_eq!(f.pair_d(in1, &[(0, 0, NONE)], FAR), FAR);
+        // two areas 0.4 mm apart, the second recorded the nearer to a node between them (0.1 mm off; the
+        // first 0.3 mm): a net of the second's id reads past it to the first
+        let mut g = Field::new(0.0, 0.0, 6.0, 6.0, 0.1, 2, 0.5, (0.0, 0.0));
+        g.set_pairs(vec![NO_LAYER; 4], vec![0.5], vec![0.0; 4], vec![true]);
+        g.stamp_area(&sq(1.0, 2.0), 1, 0, 0, -0.2 + 0.001);
+        g.stamp_area(&sq(2.4, 3.4), 1, 0, 1, -0.2 + 0.001);
+        let mid = at(&g, 0, 2.3, 3.0);
+        assert!(near(read(&g, mid, NONE), 30) && near(read(&g, mid, 1), 50), "{} {}", read(&g, mid, NONE), read(&g, mid, 1));
+    }
+
     #[test]
     fn a_layer_holds_a_nets_copper_as_it_is_further_out_than_the_field() {
         // the field records copper to 0.5 mm; net 2's copper has a layer, which records it to 1 mm; a
         // routed piece of net 2 stands 0.1 mm wider in the field than its copper is
         let mut f = Field::new(0.0, 0.0, 6.0, 6.0, 0.1, 2, 0.5, (0.0, 0.0));
-        f.set_pairs(vec![NO_LAYER, NO_LAYER, 0, NO_LAYER], vec![1.0], vec![0.0, 0.0, 0.1, 0.0]);
+        f.set_pairs(vec![NO_LAYER, NO_LAYER, 0, NO_LAYER], vec![1.0], vec![0.0, 0.0, 0.1, 0.0], vec![false]);
         let at = |f: &Field, x: f64, y: f64| f.idx(0, f.node_near(x, y).1, f.node_near(x, y).0);
         // a pad of net 2 that asks 0.1 mm more than the board: nearer by that in the cell, as it is in
         // the layer
@@ -727,22 +811,22 @@ mod tests {
         assert!(f.cells[at(&f, 1.4, 5.0)].sd1 != FAR && f.pcells[at(&f, 1.4, 5.0)].sd1 == FAR);
         // a net that is asked 0.6 mm more of net 2's copper reads the layer less that; net 2 itself reads
         // past its own
-        assert!(near(f.pair_s(c8, 3, &[(0, 60)], sdist(&f.cells[c8], 3)), 20));
-        assert_eq!(f.pair_s(c8, 2, &[(0, 60)], sdist(&f.cells[c8], 2)), FAR);
-        assert_eq!(f.pair_s(c8, 3, &[], sdist(&f.cells[c8], 3)), FAR, "a net that reads no layer has the cell's");
+        assert!(near(f.pair_s(c8, &[(0, 60, 3)], sdist(&f.cells[c8], 3)), 20));
+        assert_eq!(f.pair_s(c8, &[(0, 60, 2)], sdist(&f.cells[c8], 2)), FAR);
+        assert_eq!(f.pair_s(c8, &[], sdist(&f.cells[c8], 3)), FAR, "a net that reads no layer has the cell's");
         // whose fixed copper leaves such a net too little: net 2's; and nobody's leaves net 2 itself any less
-        assert_eq!(f.pair_by(c8, 3, &[(0, 60)], 30), Some(2));
-        assert_eq!(f.pair_by(c8, 3, &[(0, 60)], 15), None, "20 ticks are left it there");
-        assert_eq!(f.pair_by(c8, 2, &[(0, 60)], 30), None, "the net's own copper");
-        assert_eq!(f.pair_by(c12, 3, &[(0, 60)], 30), None, "past the layer's reach");
+        assert_eq!(f.pair_by(c8, &[(0, 60, 3)], 30), Some(2));
+        assert_eq!(f.pair_by(c8, &[(0, 60, 3)], 15), None, "20 ticks are left it there");
+        assert_eq!(f.pair_by(c8, &[(0, 60, 2)], 30), None, "the net's own copper");
+        assert_eq!(f.pair_by(c12, &[(0, 60, 3)], 30), None, "past the layer's reach");
         // a routed track of net 2, 0.2 mm wide, 0.1 mm wider in the field
         let t = f.add_obj(DynObj { kind: Kind::Track, net: 2, job: 7, locked: false, layer: 0, ax: 1.0, ay: 1.0, bx: 4.0, by: 1.0, r: 0.2, alive: true });
         let (d4, d9) = (at(&f, 2.0, 1.4), at(&f, 2.0, 1.9));
         assert!(near(f.cells[d4].dd1, 20) && near(f.pcells[d4].dd1, 30) && f.pcells[d4].dn1 == 2);
         assert!(f.cells[d9].dd1 == FAR && near(f.pcells[d9].dd1, 80));
-        assert!(near(f.pair_d(d9, 3, &[(0, 60)], ddist(&f.cells[d9], 3)), 20));
-        assert_eq!(f.pair_d(d9, 2, &[(0, 60)], ddist(&f.cells[d9], 2)), FAR, "net 2 itself reads past its own");
-        assert!(f.pair_shun(d9, 3, &[(0, 60)], 30, &[2]) && !f.pair_shun(d9, 3, &[(0, 60)], 10, &[2]) && !f.pair_shun(d9, 3, &[(0, 60)], 30, &[1]));
+        assert!(near(f.pair_d(d9, &[(0, 60, 3)], ddist(&f.cells[d9], 3)), 20));
+        assert_eq!(f.pair_d(d9, &[(0, 60, 2)], ddist(&f.cells[d9], 2)), FAR, "net 2 itself reads past its own");
+        assert!(f.pair_shun(d9, &[(0, 60, 3)], 30, &[2]) && !f.pair_shun(d9, &[(0, 60, 3)], 10, &[2]) && !f.pair_shun(d9, &[(0, 60, 3)], 30, &[1]));
         // who is too near a node: nobody as the field holds it, the track for a net that keeps 0.5 mm more
         let (x, y) = f.node_near(2.0, 1.9);
         let mut hit = Vec::new();

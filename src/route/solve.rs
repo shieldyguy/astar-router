@@ -369,7 +369,7 @@ impl Router {
                     // (or, where that leaves the net room and a rule between classes does not, the net
                     // whose copper the rule holds it off)
                     let t = if wide && !self.in_stub(net, n) { t_low_nom.max(t_low) } else { t_low };
-                    let k = if crate::field::sdist(&f.cells[n], net) < t { f.cells[n].sn1 } else { f.pair_by(n, net, self.foes(net), t).unwrap_or(0) };
+                    let k = if crate::field::sdist(&f.cells[n], net) < t { f.cells[n].sn1 } else { f.pair_by(n, self.foes(net), t).unwrap_or(0) };
                     if k != 0 && k != net {
                         rim.entry(k).or_default().push(n);
                     }

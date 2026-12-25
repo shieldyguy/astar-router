@@ -103,7 +103,7 @@ pub struct Query<'a> {
     pub t_via_fixed: Dist,
     /// the layers the net reads beside the field, each with what it is asked more of the copper there,
     /// in ticks (`route::pairs`); empty for a net no rule between classes asks more of
-    pub foes: &'a [(u16, Dist)],
+    pub foes: &'a [(u16, Dist, u16)],
     /// (layer, y, x, starting cost)
     pub sources: &'a [(u8, u16, u16, u32)],
     /// where the heuristic aims: a node box and the layers the target sits on
@@ -332,8 +332,8 @@ impl Search {
         let nl = f.nl;
         let net = q.net;
         // what fixed and routed copper leave the net at a cell: the field's, and its layers' where it reads any
-        let sroom = |ci: usize, cell: &Cell| if PAIRS { f.pair_s(ci, net, q.foes, sdist(cell, net)) } else { sdist(cell, net) };
-        let droom = |ci: usize, cell: &Cell| if PAIRS { f.pair_d(ci, net, q.foes, ddist(cell, net)) } else { ddist(cell, net) };
+        let sroom = |ci: usize, cell: &Cell| if PAIRS { f.pair_s(ci, q.foes, sdist(cell, net)) } else { sdist(cell, net) };
+        let droom = |ci: usize, cell: &Cell| if PAIRS { f.pair_d(ci, q.foes, ddist(cell, net)) } else { ddist(cell, net) };
         let (tx0, ty0, tx1, ty1) = q.tbox;
         let plane = q.plane_goal.map(|p| p as usize);
         let weight = std::cell::Cell::new(if q.soft { q.weight256_soft } else { q.weight256 });
@@ -744,7 +744,7 @@ impl Search {
                         if cell.dn1 != net && q.shun.contains(&cell.dn1) {
                             continue;
                         }
-                        if PAIRS && f.pair_shun(ci, net, q.foes, if narrow || !wide || !q.held { q.t_min } else { q.t_nom }, q.shun) {
+                        if PAIRS && f.pair_shun(ci, q.foes, if narrow || !wide || !q.held { q.t_min } else { q.t_nom }, q.shun) {
                             continue;
                         }
                         if !q.shut.is_empty() && q.shut[ci] < if narrow || !wide || !q.held { q.t_min } else { q.t_nom } {
@@ -848,7 +848,7 @@ impl Search {
                 for ll in 0..nl {
                     let ci = (ll * f.h + y) * f.w + x;
                     if droom(ci, &f.cells[ci]) < t_via {
-                        if (f.cells[ci].dn1 != net && q.shun.contains(&f.cells[ci].dn1)) || (PAIRS && f.pair_shun(ci, net, q.foes, t_via, q.shun)) {
+                        if (f.cells[ci].dn1 != net && q.shun.contains(&f.cells[ci].dn1)) || (PAIRS && f.pair_shun(ci, q.foes, t_via, q.shun)) {
                             ok = false;
                         }
                         if !q.shut.is_empty() && q.shut[ci] < t_via {

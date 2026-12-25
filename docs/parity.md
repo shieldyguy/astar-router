@@ -57,7 +57,24 @@ The reader's notes (`source.notes`, and `astar: board:` lines on stderr) name wh
   the rule names no layer (KiCad holds such a rule on that layer; it is not read), with
   the layers on which the pair came after the layer's clearance in the file (`over`: of two rules that
   match, the later holds); the most any rule asks from the edge, a hole, or between holes (`rules.edge`,
-  `hole_clearance`, `hole_to_hole`);
+  `hole_clearance`, `hole_to_hole`); a rule that closes the courtyards of parts to the tracks and vias of
+  a class, in one form: `(constraint disallow track via)`, no `(layer)` clause, and a condition whose
+  terms, joined by `&&` in any order, are `A.NetClass == 'X'` once, `A.existsOnLayer('L')` once, one
+  `A.intersectsFrontCourtyard('REF')` or several joined by `||` inside one bracket, and any number of
+  `A.NetName != 'N'`. Each courtyard a named part draws on its own side (KiCad's front courtyard is the
+  front in the part's own frame) is a keep-out on layer L named `RULE (REF)` that forbids tracks and
+  vias, with `class` X and `lets` the nets N (`keepouts`), made where the part stands each time a board
+  is read: after a part is moved the area is where the part is. X is a class of the project as written
+  and L a copper layer of the board, by its canonical name or by the board's own name for it (the
+  scene carries the canonical one), else the rule is not read. A net N is matched without regard to
+  case, as KiCad compares names; a name that is no net of the board lets nothing in, in KiCad as
+  here, and is said in a note. KiCad reads a name with `*` or `?` in it as a pattern: a rule that
+  lets in such a name, or names such a layer (`'*.Cu'`), is not read. A reference is a plain one: a
+  wildcard, a library id and `${Class:NAME}` are not read. A named part that is not on the board, or
+  draws no courtyard on its own side, is said in a note and the rule holds of the others. No other
+  `disallow` is read (another kind of item, `intersectsBackCourtyard`, `B`, an `||` outside the one
+  bracket). A rule KiCad would match nothing with (a class or a layer the board does not have) is
+  said as any rule not read, and `(severity ignore)` is not looked at: the rule is kept;
 - net class patterns that look like regular expressions and match nothing as wildcards;
 - copper text, non-plated holes with copper round them, zones that do not connect to pads at all, scaled
   footprints, and a board with no `.kicad_pro` (KiCad's defaults are taken).

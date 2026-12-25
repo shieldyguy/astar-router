@@ -119,6 +119,14 @@ fn laid(rd: &Read, routed: &Routed, seed: u64) -> Result<String, String> {
     super::lay(rd, &plan, seed).map(|(text, _)| text)
 }
 
+/// What of a board's copper lies in an area that keeps its net out, in the line a route of the board
+/// says it by (`Router::stands_shut`), with nothing routed: for a board that is written as it stands.
+/// (What the settings ask of single nets and pads, `route::ask`, is not put to the scene: it changes
+/// nothing of which copper lies in which area.)
+fn stands_shut(sc: &Scene, cfg: &Cfg) -> Result<Option<String>, String> {
+    Ok(crate::route::Router::new(sc.clone(), cfg.clone())?.stands_shut().map(|(_, _, text)| format!("astar: IN AN AREA: {}", text)))
+}
+
 /// The nets a read of a board lays copper on (`once`: a route that lays nothing on a board that is
 /// joined). `pairs` false: those not joined as the board lies. `pairs` true: those where a stated pair
 /// has room for its track now: one whose pads copper that stands joins already, looked at and laid
@@ -1192,7 +1200,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         }
     };
     tick("the board as written read by the route");
-    lines.extend(routed.lines(cfg.verbose).iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:") || l.starts_with("astar: bypass:")).chain(said.iter()).chain(gains.iter()).cloned());
+    lines.extend(routed.lines(cfg.verbose).iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:") || l.starts_with("astar: bypass:") || l.starts_with("astar: IN AN AREA:")).chain(said.iter()).chain(gains.iter()).cloned());
     // (what moved against what stayed, held to the board as it came: no nearer than it stood is not refused)
     let near = nearer(sc_in, &sc3, parts, false);
     // (what came up, read off the two boards: the track and the vias of the board with the parts moved
@@ -1379,7 +1387,10 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         lines.push(format!("astar: move: {} at {:.2},{:.2} was open as the board came and is open still", pad_name(&sc3, p), sc3.pads[p].x, sc3.pads[p].y));
     }
     let what = if all_open.is_empty() { what } else { format!("{}; {} pad(s) that were open as the board came are open still", what, all_open.len()) };
-    Ok(Try { ok: true, code: exit::WHOLE, lines, text, plan, mm: whole(&sc3), lost: lost_pairs, refill, what, open: Vec::new(), want: Also::default() })
+    // (copper the move did not lift that lies in an area that keeps its net out, `Router::stands_shut`:
+    // the board is written and the move ends as a route with a doubt does)
+    let code = if lines.iter().any(|l| l.starts_with("astar: IN AN AREA:")) { exit::UNSURE } else { exit::WHOLE };
+    Ok(Try { ok: true, code, lines, text, plan, mm: whole(&sc3), lost: lost_pairs, refill, what, open: Vec::new(), want: Also::default() })
     };
     let good = |t: &Try| t.ok && t.lost == 0;
     // (a routing that asks more for a pair it laid again is no result of the lift: the move is routed
@@ -1440,7 +1451,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         eprintln!("astar: move: {}; {:.2} s", kept.what, t0.elapsed().as_secs_f64());
         return kept.code;
     }
-    let (plan, text, what) = (kept.plan, kept.text, kept.what);
+    let (plan, text, what, code) = (kept.plan, kept.text, kept.what, kept.code);
     if let Some(p) = run.plan {
         if let Err(e) = std::fs::write(p, &plan) {
             return fail(&format!("cannot write {}: {}", p, e));
@@ -1453,7 +1464,7 @@ fn move_as(run: &BoardRun, cfg: &Cfg, begun: &Begun, parts: &[String], reach: Op
         eprintln!("astar: REFILL: {} has pours, and astar fills none: their fill is as the board came. Refill before the board is judged or made", run.out);
     }
     eprintln!("astar: move: {}; {:.2} s", what, t0.elapsed().as_secs_f64());
-    exit::WHOLE
+    code
 }
 
 /// Why a move's board is not written, as the move's last line says it: the pads left open, counted;
@@ -1624,7 +1635,9 @@ fn pair_tracks(plan: &str) -> std::collections::BTreeMap<String, Vec<String>> {
 }
 
 /// `astar free`: see the module's words. Exit 0 every pad joined, 1 pads still open, 2 the input could
-/// not be taken, 4 astar's own check found fault with what it wrote.
+/// not be taken, 4 astar's own check found fault with what it wrote, 5 every pad joined and copper of
+/// the board it wrote lies in an area that keeps its net out (`astar: IN AN AREA:`, said of the board
+/// that is written whichever way it came to be so: beside the 1 too, and of no board that is not written).
 pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
     if let Some((parts, how)) = &ask.shift {
         return move_board(run, cfg, parts, how, ask.reach, ask.laid_first, &ask.again);
@@ -1934,6 +1947,11 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
     tick("the pads' lines said");
     // the whole board routed once more as it now stands: a patch is routed with the other nets left out,
     // and what the board as a whole still wants (a piece left apart, a drop to a plane) is laid here
+    // (copper left where it lies in an area that keeps its net out, `Router::stands_shut`: the line for
+    // the board that will be written, whichever way it came to be so. It is said once the board is
+    // written, and with no pad open the run then ends as a route with a doubt does. Where copper was
+    // lifted the routing of the whole board has the line)
+    let inside: Option<String>;
     let (text, open, faults) = if best.is_some() {
         let done = reread(text, run.board).and_then(|(rd, sc)| {
             // (a run asked for some nets only still answers for the nets it lifted; one whose pads were
@@ -1956,11 +1974,19 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
                 for l in lines.iter().filter(|l| l.contains("nets joined") || l.starts_with("astar: open:")).chain(said.iter()) {
                     eprintln!("{}", l);
                 }
+                inside = lines.into_iter().find(|l| l.starts_with("astar: IN AN AREA:"));
                 (text, open2, faults + found)
             }
             Err(e) => return fail(&format!("free: the board as freed: {}", e)),
         }
     } else {
+        // (nothing was lifted: the board will be written as it was routed, as it came or as it was moved,
+        // and no routing of it as it stands is at hand, so it is read for the line)
+        inside = match stands_shut(&sc0, cfg) {
+            Ok(l) => l,
+            Err(e) => return fail(&format!("free: the board with nothing lifted: {}", e)),
+        };
+        tick("the board with nothing lifted read for copper in an area");
         (text, open, faults)
     };
     tick("the whole board routed once more");
@@ -2019,16 +2045,21 @@ pub fn free_board(run: &BoardRun, cfg: &Cfg, ask: &Ask) -> i32 {
     if let Err(e) = std::fs::write(run.out, text).map_err(|e| format!("cannot write {}: {}", run.out, e)).and_then(|_| copy_siblings(run.board, run.out).map(|_| ())) {
         return fail(&e);
     }
+    if let Some(l) = &inside {
+        eprintln!("{}", l);
+    }
     for &p in &open {
         eprintln!("astar: free: {} at {:.2},{:.2} is still open with the copper up to {:.0} mm round it lifted: more room is wanted there (a part or a track moved: astar scoot)", pad_name(&sc0, p), at(p).0, at(p).1, tried.get(&p).copied().unwrap_or(far));
     }
     eprintln!("astar: free: {} pad(s) were open, {} are", was_open, open.len());
     if faults > 0 {
         exit::FAULT
-    } else if open.is_empty() {
-        exit::WHOLE
-    } else {
+    } else if !open.is_empty() {
         exit::OPEN
+    } else if inside.is_some() {
+        exit::UNSURE
+    } else {
+        exit::WHOLE
     }
 }
 
@@ -2516,7 +2547,7 @@ mod tests {
         assert_eq!((sc.pads[drops[0].1].ref_.as_str(), sc.pads[drops[0].1].num.as_str()), ("G", "1"));
         // the keep-out of a tap on another pin of the same net, over the via: a lift leaves what is in it
         // on the board, so the route may not take it for copper it can lift
-        sc.keepouts.push(Keepout { layers: vec![0], poly: vec![(2.6, 1.6), (3.4, 1.6), (3.4, 2.4), (2.6, 2.4)], forbid: FORBID_COPPER, name: "tap G.2 run".into(), net: 0 });
+        sc.keepouts.push(Keepout { layers: vec![0], poly: vec![(2.6, 1.6), (3.4, 1.6), (3.4, 2.4), (2.6, 2.4)], forbid: FORBID_COPPER, name: "tap G.2 run".into(), net: 0, class: None, lets: Vec::new() });
         assert!(plane_drops(&sc, &[]).is_empty(), "copper in a tap's keep-out stays fixed");
     }
 

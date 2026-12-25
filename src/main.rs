@@ -16,7 +16,10 @@ use astar::{exit, route, Cfg, Scene};
 use std::time::Instant;
 
 const USAGE: &str = "usage: astar route IN.kicad_pcb -o OUT.kicad_pcb [--plan PLAN.json] [--scene SCENE.json] [--seed N] [flags as below]
-                                          a board in, the routed board out, its .kicad_pro, .kicad_dru and .kicad_prl copied beside it
+                                          a board in, the routed board out, its .kicad_pro, .kicad_dru and .kicad_prl copied beside it.
+                                          Of the .kicad_dru's rules with a condition, those docs/parity.md lists are kept, among them a
+                                          clearance between net classes and a disallow of tracks and vias that closes named parts'
+                                          courtyards to a class; any other is named, with exit 5 where it may ask more than was kept
        astar scene IN.kicad_pcb [-o SCENE.json]                the board as a scene (docs/scene.md)
        astar lay BOARD.kicad_pcb PLAN.json -o OUT.kicad_pcb    a plan laid on the board it was made for
        astar guide IN.kicad_pcb -o OUT.kicad_pcb --net NET --from REF.NUM --to REF.NUM --through X,Y[@LAYER] [X,Y ...]

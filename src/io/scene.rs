@@ -301,6 +301,59 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
             _ => unread.push(super::project::Unread { name: r.name.clone(), asks: r.clearance.map(|v| ("clearance".to_string(), Some(v))).into_iter().chain(r.track.map(|v| ("track_width".to_string(), Some(v)))).collect() }),
         }
     }
+    // the rules that keep a class out of parts' courtyards: the courtyard a part draws on its own side
+    // is an area closed to the tracks and vias of the class's nets on the layer the rule names, but for
+    // the nets the rule lets in. The area is made where the part is, each time the board is read. A
+    // rule whose class or layer the board does not have is not read; nor is one that lets in a name
+    // with `*` or `?` in it, which KiCad reads as a pattern (so a layer or a class given as a pattern
+    // is not read either: no layer or class has such a name)
+    let mut closed: Vec<J> = Vec::new();
+    for r in &pro.closed {
+        if b.cu(&r.layer).is_none() || !pro.classes.iter().any(|k| k.name == r.class) || r.lets.iter().any(|x| x.contains(['*', '?'])) {
+            unread.push(super::project::Unread { name: r.name.clone(), asks: vec![("disallow".to_string(), None)] });
+            continue;
+        }
+        // (KiCad compares a name without regard to case. A name that is no net's lets nothing in, in
+        // KiCad as here, and is said: it is most likely a net that was renamed)
+        let mut let_in: Vec<&String> = Vec::new();
+        let mut no_net: Vec<&str> = Vec::new();
+        for x in &r.lets {
+            let low = x.to_lowercase();
+            let named: Vec<&String> = all.iter().filter(|n| n.to_lowercase() == low).collect();
+            if named.is_empty() {
+                no_net.push(x.as_str());
+            }
+            for n in named {
+                if !let_in.contains(&n) {
+                    let_in.push(n);
+                }
+            }
+        }
+        let lets: Vec<J> = let_in.iter().map(|n| s(n)).collect();
+        if !no_net.is_empty() {
+            b.note(format!("the custom rule \"{}\" lets in {} that the board does not have: {}", r.name, if no_net.len() == 1 { "a net" } else { "nets" }, no_net.join(" ")));
+        }
+        let mut none: Vec<&str> = Vec::new();
+        for part in &r.parts {
+            // (KiCad's front courtyard is the front in the part's own frame: the one on its side)
+            let back = feet.parts.iter().find(|p| p.get("ref").s() == Some(part.as_str())).map(|p| p.get("side").s() == Some("B"));
+            let yards: Vec<&Vec<(f64, f64)>> = feet.yards.iter().filter(|y| y.0 == *part && Some(y.1) == back).flat_map(|y| y.2.iter()).collect();
+            if yards.is_empty() {
+                none.push(part.as_str());
+            }
+            for g in yards {
+                let mut kv = vec![("name", s(&format!("{} ({})", r.name, part))), ("layers", J::Arr(vec![s(b.layer(&r.layer))])), ("poly", J::Arr(g.iter().map(|p| J::Arr(vec![n(p.0), n(p.1)])).collect())), ("forbid", J::Arr(vec![s("tracks"), s("vias")])), ("class", s(&r.class))];
+                if !lets.is_empty() {
+                    kv.push(("lets", J::Arr(lets.clone())));
+                }
+                closed.push(obj(kv));
+            }
+        }
+        if !none.is_empty() {
+            let which = if none.len() == 1 { "a part that is not on the board or draws no courtyard on its own side".to_string() } else { format!("{} parts that are not on the board or draw no courtyard on their own side", none.len()) };
+            b.note(format!("the custom rule \"{}\" names {}: {}", r.name, which, none.join(" ")));
+        }
+    }
     // a rule that was not read and may ask more than the router keeps anyway is a doubt about the routed
     // board, not a note: KiCad will hold the board to it
     let narrowest = pro.classes.iter().filter_map(|c| c.track).fold(track, f64::min).max(pro.min_track).min(if pro.min_track > 0.0 { pro.min_track } else { f64::MAX });
@@ -373,6 +426,7 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
 
     let mut keepouts = rest.keepouts;
     keepouts.extend(feet.keepouts);
+    keepouts.extend(closed);
     // a line on the Margin layer is an edge to KiCad's edge rule, as Edge.Cuts is: no copper within the
     // edge clearance of it, on any layer
     for m in rest.margins.iter().chain(&feet.margins) {

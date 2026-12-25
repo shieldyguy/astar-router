@@ -165,12 +165,23 @@ frame, degrees (default: 90, along its sides); for a round pad, on the board. `s
 ### `keepouts`
 
     {"name": "no vias beside J1", "layers": ["F.Cu"], "poly": [[x, y] ...], "forbid": ["vias"], "net": "RF"}
+    {"name": "under (U1)", "layers": ["B.Cu"], "poly": [[x, y] ...], "forbid": ["tracks", "vias"],
+     "class": "LOUD", "lets": ["CLK"]}
 
 `poly` required. `layers`: default all. `forbid`: any of `tracks`, `vias`, `zones`, `pads`, `footprints`;
 default `tracks`, `vias`, `zones` (what a 1.1 keep-out forbids). `net` (optional): the one net whose tracks
 the area lets through (an opening in the solder mask over that net's pads). An area that forbids tracks is
 in a track's way; one that forbids vias alone closes its via sites; one that forbids zones bounds the pours.
 `pads` and `footprints` are not the router's affair.
+
+`class` (optional): the area keeps out the nets of this class and no other net. `lets` (optional): nets it
+lets through as well as `net`; with no `class`, every net but those is kept out. Both are read of an area
+that forbids tracks, and are an error in one that does not. To a net such an area keeps out it is a
+keep-out: no track of the net on the area's layers, and no via of the net (a via has copper on every
+layer). To every other net it is not there. A pad of a net it
+keeps out that lies in it is left open, and the run names the area. What it forbids of pours (`zones`) it
+forbids of every net's. A custom rule that closes parts' courtyards to a class is read as such areas
+(`docs/parity.md`).
 
 ### `copper`
 

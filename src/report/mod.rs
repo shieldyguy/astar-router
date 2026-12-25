@@ -132,6 +132,11 @@ impl Router {
             let text = format!("the board came with a short: {}.{} lies on copper of {}. astar moves nothing the board came with; KiCad will call it a short", pad.ref_, pad.num, name);
             self.note("short", pad.net, Some(at), text);
         }
+        // copper the board came with that lies in an area that keeps its net out: KiCad will find it,
+        // and astar could not help, as with a short the board came with
+        if let Some((net, at, text)) = self.stands_shut() {
+            self.note("inside", net, Some(at), text);
+        }
         if self.old.pad_isles > 0 {
             let pads: usize = self.old.isles.iter().filter(|i| !i.copper).map(|i| i.pads.len()).sum();
             self.note("touching", 0, None, format!("{} pads lie on another pad of their net in {} places: they are joined as they are, and get no track between them", pads, self.old.pad_isles));

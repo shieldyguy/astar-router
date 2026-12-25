@@ -72,22 +72,43 @@ pub struct PairTab {
     /// the board's clearance
     board: f64,
     /// per net: the layers it reads, each with what it is asked more than `edge` there, in ticks
-    /// (rounded up: on the grid a pair is kept to a tick more at most, never less)
-    foes: Vec<Vec<(u16, Dist)>>,
+    /// (rounded up: on the grid a pair is kept to a tick more at most, never less), and whose the net
+    /// is there: what is recorded in the layer under that id is its own, and it reads past it. In a
+    /// layer of copper that is the net itself; in one of areas, the areas that let it through
+    /// (`NO_OWNER` where none does)
+    foes: Vec<Vec<(u16, Dist, u16)>>,
     /// per net: the layer its copper is held in, `NO_LAYER` where no net reads one for it
     pub(crate) layer_of: Vec<u16>,
     /// per layer: how far from copper its distance is held, mm
     pub(crate) reach: Vec<f64>,
+    /// per layer: is it one of areas (`areas`), not of a kind's copper
+    pub(crate) of_areas: Vec<bool>,
+    /// the areas that keep out some nets only: a keep-out of one class, or one that lets several nets
+    /// through (docs/scene.md `keepouts`), each by its place in the scene's list. Such an area is in
+    /// the way of the nets it keeps out and of no other, which one distance a node cannot say, so it is
+    /// held in a layer as the copper of a rule is, and the nets it keeps out read the layer
+    areas: Vec<usize>,
+    /// per area and net: is the net kept out of the area
+    shut: Vec<bool>,
+    /// per area: the layers it is recorded in, each with the id it is recorded under there
+    in_layers: Vec<Vec<(u16, u16)>>,
+    /// how many nets there are
+    n: usize,
 }
 
+/// The id of a net that no area of a layer lets through (`PairTab::foes`).
+pub(crate) const NO_OWNER: u16 = u16::MAX;
+
 impl PairTab {
-    /// The table of a scene: None where no pair holds between two nets there are. `centres`: the
+    /// The table of a scene: None where no pair holds between two nets there are and no area keeps
+    /// out some nets only. `centres`: the
     /// centre lines of the side-by-side pairs, each with its two nets (centre, p, n). `own_reach`: per
     /// net, how far from copper the field holds distance for it (its widest half-width or its via's
     /// radius, and its clearance); 0 for a net that is never searched for. A centre line is asked the
     /// most either of its nets is, beyond the clearance its pair keeps.
     pub(crate) fn new(sc: &Scene, centres: &[(u16, u16, u16)], own_reach: &[f64], pitch: f64) -> Option<PairTab> {
-        if sc.class_pairs.is_empty() {
+        let areas: Vec<usize> = sc.keepouts.iter().enumerate().filter(|(_, k)| k.forbid.tracks && (k.class.is_some() || !k.lets.is_empty())).map(|(i, _)| i).collect();
+        if sc.class_pairs.is_empty() && areas.is_empty() {
             return None;
         }
         let (n, board) = (sc.nets.len(), sc.rules.clearance);
@@ -104,8 +125,8 @@ impl PairTab {
         let nc = sc.classes.len();
         let mut has = vec![false; nc];
         for (i, x) in sc.nets.iter().enumerate() {
-            if !line[i] {
-                has[x.netclass] = true;
+            if let Some(h) = has.get_mut(x.netclass).filter(|_| !line[i]) {
+                *h = true;
             }
         }
         let there: Vec<usize> = (0..nc).filter(|&c| has[c]).collect();
@@ -116,7 +137,7 @@ impl PairTab {
                 cc[c * nt + j] = between(sc, c, d);
             }
         }
-        if cc.iter().all(|v| *v <= 0.0) {
+        if cc.iter().all(|v| *v <= 0.0) && areas.is_empty() {
             return None;
         }
         // a net's row: what it is asked against each class there is. One row, one kind
@@ -161,7 +182,7 @@ impl PairTab {
         // between the two (the larger of their own clearances)
         let mut layer_of_kind = vec![NO_LAYER; nk];
         let mut reach: Vec<f64> = Vec::new();
-        let mut foes: Vec<Vec<(u16, Dist)>> = vec![Vec::new(); n];
+        let mut foes: Vec<Vec<(u16, Dist, u16)>> = vec![Vec::new(); n];
         for i in 1..n {
             if own_reach.get(i).map_or(true, |r| *r <= 0.0) {
                 continue;
@@ -177,7 +198,88 @@ impl PairTab {
                 }
                 let (l, more) = (layer_of_kind[k2], a - edge[i]);
                 reach[l as usize] = reach[l as usize].max(own_reach[i] + more);
-                foes[i].push((l, (more / TICK - 1e-9).ceil() as Dist));
+                foes[i].push((l, (more / TICK - 1e-9).ceil() as Dist, i as u16));
+            }
+        }
+        // the areas. Who is kept out of each: the nets of its class where it names one, but for those it
+        // lets through; a centre line where either of its two nets is
+        let mut of_areas = vec![false; reach.len()];
+        let mut shut = vec![false; areas.len() * n];
+        for (j, &ki) in areas.iter().enumerate() {
+            let k = &sc.keepouts[ki];
+            for i in 1..n {
+                shut[j * n + i] = !line[i] && k.class.map_or(true, |c| sc.class_is(sc.nets[i].netclass, c)) && k.net as usize != i && !k.lets.contains(&(i as u16));
+            }
+            for &(c, p, q) in centres {
+                shut[j * n + c as usize] = shut[j * n + p as usize] || shut[j * n + q as usize];
+            }
+        }
+        // The areas of one class are one layer, read by the nets that are kept out of any of them. An
+        // area is recorded there under the id of the set of those nets it lets through, so that a net
+        // reads past the areas that let it through as it reads past its own copper in the field (the
+        // layer holds the nearest and the nearest of another id). A net that areas of two such sets let
+        // through cannot read past both, and has a layer of the areas that keep it out alone.
+        let mut in_layers: Vec<Vec<(u16, u16)>> = vec![Vec::new(); areas.len()];
+        let mut groups: Vec<Option<usize>> = Vec::new();
+        for &ki in &areas {
+            if !groups.contains(&sc.keepouts[ki].class) {
+                groups.push(sc.keepouts[ki].class);
+            }
+        }
+        for g in groups {
+            let of_g: Vec<usize> = (0..areas.len()).filter(|&j| sc.keepouts[areas[j]].class == g).collect();
+            let readers: Vec<usize> = (1..n).filter(|&i| own_reach.get(i).map_or(false, |r| *r > 0.0) && of_g.iter().any(|&j| shut[j * n + i])).collect();
+            // per area: the readers it lets through, and the id of that set (0: none)
+            let mut sets: Vec<Vec<usize>> = Vec::new();
+            let owner: Vec<u16> = of_g
+                .iter()
+                .map(|&j| {
+                    let lets: Vec<usize> = readers.iter().copied().filter(|&i| !shut[j * n + i]).collect();
+                    if lets.is_empty() {
+                        return 0;
+                    }
+                    let at = sets.iter().position(|s| *s == lets).unwrap_or_else(|| {
+                        sets.push(lets);
+                        sets.len() - 1
+                    });
+                    at as u16 + 1
+                })
+                .collect();
+            let mut base = NO_LAYER;
+            let mut alone: Vec<(Vec<usize>, u16)> = Vec::new();
+            for &i in &readers {
+                let mut mine: Vec<u16> = (0..of_g.len()).filter(|&a| !shut[of_g[a] * n + i]).map(|a| owner[a]).collect();
+                mine.sort_unstable();
+                mine.dedup();
+                let (l, me) = if mine.len() <= 1 {
+                    if base == NO_LAYER {
+                        base = reach.len() as u16;
+                        reach.push(0.0);
+                        of_areas.push(true);
+                        for (a, &j) in of_g.iter().enumerate() {
+                            in_layers[j].push((base, owner[a]));
+                        }
+                    }
+                    (base, mine.first().copied().unwrap_or(NO_OWNER))
+                } else {
+                    let keeps: Vec<usize> = of_g.iter().copied().filter(|&j| shut[j * n + i]).collect();
+                    let l = match alone.iter().find(|x| x.0 == keeps) {
+                        Some(x) => x.1,
+                        None => {
+                            let l = reach.len() as u16;
+                            reach.push(0.0);
+                            of_areas.push(true);
+                            for &j in &keeps {
+                                in_layers[j].push((l, 0));
+                            }
+                            alone.push((keeps, l));
+                            l
+                        }
+                    };
+                    (l, NO_OWNER)
+                };
+                reach[l as usize] = reach[l as usize].max(own_reach[i]);
+                foes[i].push((l, 0, me));
             }
         }
         // (as the field's own reach: a grid step for the sag of a piece between two nodes, and the rounding)
@@ -185,7 +287,28 @@ impl PairTab {
             *r += pitch + REACH_ROUND;
         }
         let layer_of: Vec<u16> = (0..n).map(|i| if line[i] { NO_LAYER } else { layer_of_kind[kind[i] as usize] }).collect();
-        Some(PairTab { kind, nk, ask, edge, board, foes, layer_of, reach })
+        Some(PairTab { kind, nk, ask, edge, board, foes, layer_of, reach, of_areas, areas, shut, in_layers, n })
+    }
+
+    /// Which of the areas that keep out some nets only a keep-out of the scene is, where it is one.
+    pub(crate) fn area_of(&self, keepout: usize) -> Option<usize> {
+        self.areas.iter().position(|&k| k == keepout)
+    }
+
+    /// The keep-out of the scene an area is.
+    pub(crate) fn keepout_of(&self, area: usize) -> usize {
+        self.areas[area]
+    }
+
+    /// Is the net kept out of the area?
+    #[inline]
+    pub(crate) fn shut(&self, area: usize, net: u16) -> bool {
+        self.shut[area * self.n + net as usize]
+    }
+
+    /// The layers an area is recorded in, each with the id it is recorded under there.
+    pub(crate) fn area_layers(&self, area: usize) -> &[(u16, u16)] {
+        &self.in_layers[area]
     }
 
     /// What the pair that holds between two nets asks, mm; 0 where none holds.
@@ -194,9 +317,9 @@ impl PairTab {
         self.ask[self.kind[a as usize] as usize * self.nk + self.kind[b as usize] as usize]
     }
 
-    /// The layers a net reads, each with what it is asked more there, in ticks.
+    /// The layers a net reads, each with what it is asked more there, in ticks, and whose it is there.
     #[inline]
-    pub(crate) fn foes(&self, net: u16) -> &[(u16, Dist)] {
+    pub(crate) fn foes(&self, net: u16) -> &[(u16, Dist, u16)] {
         &self.foes[net as usize]
     }
 
@@ -297,8 +420,8 @@ pub(crate) mod tests {
         assert_eq!((t.layer_of[d as usize], t.layer_of[s as usize], t.layer_of[0]), (NO_LAYER, NO_LAYER, NO_LAYER));
         assert!(t.layer_of[q as usize] != NO_LAYER && t.layer_of[l as usize] != NO_LAYER && t.layer_of[q as usize] != t.layer_of[l as usize]);
         // each reads the other's layer, 0.3 mm beyond its own 0.2: thirty ticks
-        assert_eq!(t.foes(q), &[(t.layer_of[l as usize], 30)]);
-        assert_eq!(t.foes(l), &[(t.layer_of[q as usize], 30)]);
+        assert_eq!(t.foes(q), &[(t.layer_of[l as usize], 30, q)]);
+        assert_eq!(t.foes(l), &[(t.layer_of[q as usize], 30, l)]);
         assert!(t.foes(d).is_empty() && t.foes(s).is_empty());
         // a layer is held as far as its reader's own reach and what is asked more, a step and the rounding
         for r in &t.reach {
@@ -345,7 +468,7 @@ pub(crate) mod tests {
         assert_eq!((t.ask(1, 2), t.ask(1, 3)), (0.8, 0.5));
         assert_eq!(t.layers(), 2);
         // QUIET keeps 0.5 of its own already: 0.3 more of LOUD; LOUD 0.2 of its own: 0.6 more of QUIET
-        assert_eq!((t.foes(1), t.foes(2)), (&[(t.layer_of[2], 30)][..], &[(t.layer_of[1], 60)][..]));
+        assert_eq!((t.foes(1), t.foes(2)), (&[(t.layer_of[2], 30, 1)][..], &[(t.layer_of[1], 60, 2)][..]));
         // what LOUD keeps of QUIET's routed copper beyond the field: QUIET's copper stands 0.3 wider there
         assert!((t.beyond(2, 1) - 0.3).abs() < 1e-12 && (t.beyond(1, 2) - 0.3).abs() < 1e-12);
     }
@@ -388,10 +511,10 @@ pub(crate) mod tests {
         let t = PairTab::new(&sc, &[(4, 1, 2)], &reach, 0.1).expect("a table");
         assert_eq!((t.ask(4, 3), t.ask(1, 3), t.ask(2, 3)), (0.5, 0.5, 0.0));
         // beyond the clearance its pair keeps (0.2), not its own (which carries half the pair's breadth)
-        assert_eq!(t.foes(4), &[(t.layer_of[3], 30)]);
+        assert_eq!(t.foes(4), &[(t.layer_of[3], 30, 4)]);
         assert_eq!(t.layer_of[4], NO_LAYER, "a centre line is no copper");
         // LOUD reads QUIET's layer; the line's reach is its own and what is asked more
-        assert_eq!(t.foes(3), &[(t.layer_of[1], 30)]);
+        assert_eq!(t.foes(3), &[(t.layer_of[1], 30, 3)]);
         assert!((t.reach[t.layer_of[3] as usize] - (reach[4] + 0.3 + 0.1 + 0.03)).abs() < 1e-9);
     }
 
@@ -405,6 +528,114 @@ pub(crate) mod tests {
         assert_eq!((r.net_clr(1), r.net_clr(2), r.net_clr(3), r.net_clr(4)), (0.5, 0.2, 0.2, 0.2));
         assert_eq!(r.f.pk, 0, "no layer");
         assert!((1..5).all(|n| r.foes(n).is_empty()));
+    }
+
+    /// An area of a scene: a square on the front that forbids tracks and vias, for one class or for
+    /// all, with the net it lets through (`net`) and the others (`lets`).
+    pub(crate) fn area(sc: &Scene, class: Option<&str>, net: &str, lets: &[&str]) -> crate::scene::Keepout {
+        let id = |n: &str| sc.nets.iter().position(|x| x.name == n).map_or(0, |i| i as u16);
+        crate::scene::Keepout {
+            layers: vec![0],
+            poly: vec![(8.0, 8.0), (12.0, 8.0), (12.0, 12.0), (8.0, 12.0)],
+            forbid: crate::scene::Forbid { tracks: true, vias: true, zones: false, pads: false, footprints: false },
+            name: "a".into(),
+            net: id(net),
+            class: class.map(|c| sc.classes.iter().position(|x| x.name == c).unwrap()),
+            lets: lets.iter().map(|n| id(n)).collect(),
+        }
+    }
+
+    #[test]
+    fn an_area_that_keeps_out_some_nets_only_is_a_layer_those_nets_read() {
+        // Q 1 (QUIET), L 2 (LOUD), D 3, S 4 (SURGE), M 5 (LOUD)
+        let mut sc = scene("", THREE, "", &[("Q", "QUIET"), ("L", "LOUD"), ("D", "Default"), ("S", "SURGE"), ("M", "LOUD")]);
+        let shut = |t: &PairTab, a: usize| (1..6).map(|i| t.shut(a, i)).collect::<Vec<_>>();
+        // an area that keeps every net out is the field's own: no table
+        let k = area(&sc, None, "", &[]);
+        sc.keepouts.push(k);
+        assert!(PairTab::new(&sc, &[], &reach_of(&sc), 0.1).is_none());
+        // closed to LOUD: one layer, of areas, read by L and M as nobody's; the area is in it as nobody's
+        sc.keepouts[0] = area(&sc, Some("LOUD"), "", &[]);
+        let t = PairTab::new(&sc, &[], &reach_of(&sc), 0.1).expect("a table");
+        assert_eq!((t.layers(), t.of_areas.clone(), t.area_of(0), t.keepout_of(0)), (1, vec![true], Some(0), 0));
+        assert_eq!(shut(&t, 0), [false, true, false, false, true]);
+        assert_eq!((t.foes(2), t.foes(5)), (&[(0, 0, NO_OWNER)][..], &[(0, 0, NO_OWNER)][..]));
+        assert!(t.foes(1).is_empty() && t.foes(3).is_empty() && t.foes(4).is_empty());
+        assert_eq!(t.area_layers(0), &[(0, 0)]);
+        assert!(t.layer_of.iter().all(|l| *l == NO_LAYER), "no net's copper is in a layer of areas");
+        // held as far as the field holds a keep-out for a net: the net's reach, a grid step, the rounding
+        assert!((t.reach[0] - (0.1 + 0.2 + 0.1 + REACH_ROUND)).abs() < 1e-9, "{}", t.reach[0]);
+        // (as far as the widest of the nets that read it asks, whichever of them comes last)
+        let mut wide = reach_of(&sc);
+        wide[2] = 0.9;
+        let w = PairTab::new(&sc, &[], &wide, 0.1).expect("a table");
+        assert!((w.reach[0] - (0.9 + 0.1 + REACH_ROUND)).abs() < 1e-9, "{}", w.reach[0]);
+        // and it asks nothing between two nets
+        assert_eq!((t.ask(2, 1), t.most(2), t.beyond(2, 1)), (0.0, 0.0, 0.0));
+        // a net let through, by `lets` or as the area's `net`, is not kept out and reads nothing
+        for k in [area(&sc, Some("LOUD"), "", &["M"]), area(&sc, Some("LOUD"), "M", &[])] {
+            sc.keepouts[0] = k;
+            let t = PairTab::new(&sc, &[], &reach_of(&sc), 0.1).expect("a table");
+            assert_eq!((shut(&t, 0), t.foes(5).len(), t.foes(2)), (vec![false, true, false, false, false], 0, &[(0, 0, NO_OWNER)][..]));
+        }
+        // no class and two nets let through: every other net is kept out
+        sc.keepouts[0] = area(&sc, None, "Q", &["D"]);
+        let t = PairTab::new(&sc, &[], &reach_of(&sc), 0.1).expect("a table");
+        assert_eq!(shut(&t, 0), [false, true, false, true, true]);
+        // an area that forbids vias alone is no track's matter, whatever it names: no table
+        sc.keepouts[0] = area(&sc, Some("LOUD"), "", &[]);
+        sc.keepouts[0].forbid.tracks = false;
+        assert!(PairTab::new(&sc, &[], &reach_of(&sc), 0.1).is_none());
+        // beside a rule between two classes: the layers of copper, then the layer of areas
+        let mut sc = scene("", THREE, r#"{"a": "QUIET", "b": "LOUD", "clearance": 0.5}"#, &[("Q", "QUIET"), ("L", "LOUD"), ("D", "Default"), ("S", "SURGE"), ("M", "LOUD")]);
+        let k = area(&sc, Some("LOUD"), "", &[]);
+        sc.keepouts.push(k);
+        let t = PairTab::new(&sc, &[], &reach_of(&sc), 0.1).expect("a table");
+        assert_eq!(t.of_areas, [false, false, true]);
+        assert_eq!(t.foes(2), &[(t.layer_of[1], 30, 2), (2, 0, NO_OWNER)]);
+        assert_eq!(t.foes(1), &[(t.layer_of[2], 30, 1)]);
+    }
+
+    /// Areas of one class are one layer, each in it under the id of the nets it lets through; a net that
+    /// two areas let through, which do not let the same nets through, reads a layer of its own with the
+    /// areas that keep it out.
+    #[test]
+    fn areas_that_let_different_nets_through_share_a_layer_until_a_net_is_let_through_by_two() {
+        // L 1, M 2, N 3, P 4, all LOUD; area 0 lets M and P through, area 1 N and P, area 2 nobody
+        let mut sc = scene("", THREE, "", &[("L", "LOUD"), ("M", "LOUD"), ("N", "LOUD"), ("P", "LOUD")]);
+        for lets in [&["M", "P"][..], &["N", "P"][..], &[][..]] {
+            let k = area(&sc, Some("LOUD"), "", lets);
+            sc.keepouts.push(k);
+        }
+        let t = PairTab::new(&sc, &[], &reach_of(&sc), 0.1).expect("a table");
+        assert_eq!((t.layers(), t.of_areas.clone()), (2, vec![true, true]));
+        assert_eq!((t.area_layers(0), t.area_layers(1), t.area_layers(2)), (&[(0, 1)][..], &[(0, 2)][..], &[(0, 0), (1, 0)][..]));
+        assert_eq!((t.foes(1), t.foes(2), t.foes(3), t.foes(4)), (&[(0, 0, NO_OWNER)][..], &[(0, 0, 1)][..], &[(0, 0, 2)][..], &[(1, 0, NO_OWNER)][..]));
+        // with the third area gone P is kept out of none, and reads nothing: one layer
+        sc.keepouts.pop();
+        let t = PairTab::new(&sc, &[], &reach_of(&sc), 0.1).expect("a table");
+        assert_eq!((t.layers(), t.foes(4).len(), t.foes(2), t.foes(3), t.foes(1)), (1, 0, &[(0, 0, 1)][..], &[(0, 0, 2)][..], &[(0, 0, NO_OWNER)][..]));
+    }
+
+    /// The centre line of a pair is kept out of an area where either of its two nets is.
+    #[test]
+    fn a_centre_line_is_kept_out_where_either_of_its_nets_is() {
+        // Q 1, L 2 (LOUD), D 3, and 4 the centre line of L and D
+        let mut sc = scene("", THREE, "", NETS);
+        let k = area(&sc, Some("LOUD"), "", &[]);
+        sc.keepouts.push(k);
+        let mut reach = reach_of(&sc);
+        reach[4] = 0.3 + 0.2;
+        let t = PairTab::new(&sc, &[(4, 2, 3)], &reach, 0.1).expect("a table");
+        assert_eq!((1..5).map(|i| t.shut(0, i)).collect::<Vec<_>>(), [false, true, false, true]);
+        assert_eq!(t.foes(4), &[(0, 0, NO_OWNER)]);
+        assert!((t.reach[0] - (0.5 + 0.1 + REACH_ROUND)).abs() < 1e-9, "as far as the line reads: {}", t.reach[0]);
+        // a centre line of two nets that are let through is not
+        let t = PairTab::new(&sc, &[(4, 1, 3)], &reach, 0.1).expect("a table");
+        assert!(!t.shut(0, 4) && t.foes(4).is_empty());
+        // and a line is kept out where either of its two nets is, the second as the first
+        let t = PairTab::new(&sc, &[(4, 3, 2)], &reach, 0.1).expect("a table");
+        assert!(t.shut(0, 4) && t.foes(4) == &[(0, 0, NO_OWNER)]);
     }
 
     /// The layers are counted with the field's nodes against the most the router takes

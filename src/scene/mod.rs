@@ -190,6 +190,10 @@ pub struct Keepout {
     pub name: String,
     /// (scene 2) the one net the area does not keep out (0: it keeps out every net)
     pub net: u16,
+    /// (scene 2) the class whose nets alone the area keeps out (None: the nets of every class)
+    pub class: Option<usize>,
+    /// (scene 2) more nets the area does not keep out
+    pub lets: Vec<u16>,
 }
 
 /// A piece of a path: a line (x0, y0, x1, y1) or an arc (start, a point on it, end).
