@@ -187,10 +187,12 @@ impl Router {
     /// again in the room they left (and drawn tight, which a path through other copper is not), then
     /// they round it; one of them that then finds no way is laid the same way, `depth` deep, but never
     /// through a job laid on the way here (`fixed`). There are two ways through. The straight one, at
-    /// the first day's price: the shortest copper, through whatever lies between the pads. And, with
-    /// `least`, the one a round would search (`solve`): at the price the rounds ended on, where it goes
-    /// through the least copper it can, and where that finds nothing, at the first day's price. False
-    /// when that cannot be done; the copper is then left as it fell and the caller puts the board back.
+    /// the first day's price: the cheapest way there, and a way through copper pays for every node of
+    /// it, so it is a short way through what lies between the pads. And, with `least`, the one a round
+    /// would search (`solve`): at the price the rounds ended on, which is higher the more rounds there
+    /// were, so that it goes round more and through less; and where that finds nothing, at the first
+    /// day's price. False when that cannot be done; the copper is then left as it fell and the caller
+    /// puts the board back.
     fn lay_whole(&mut self, j: usize, depth: u32, least: bool, fixed: &mut Vec<usize>, touched: &mut Vec<usize>) -> bool {
         if self.out_of_time() || self.jobs[j].locked {
             return false;
@@ -299,7 +301,7 @@ impl Router {
                 if !self.for_room(j) {
                     continue;
                 }
-                // The straight way first: it is the shortest copper, and it leaves the most room to the
+                // The straight way first: it is the short one, and it leaves the most room to the
                 // nets still to be mended. Where what it went through cannot be laid round it, the way
                 // through the least copper is next: fewer nets have to find another way. A way through
                 // one neighbour's copper that does not work out is not the only one: the last try keeps
@@ -319,6 +321,7 @@ impl Router {
                         eprintln!("  mend {}: {} jobs touched, {} pads open before, {} after: {}", self.sc.nets[self.jobs[j].net as usize].name, touched.len(), before, self.open_pads(), if ok { "kept" } else { "put back" });
                     }
                     if ok {
+                        self.mended.push(self.jobs[j].net);
                         better = true;
                         break;
                     }
@@ -328,8 +331,11 @@ impl Router {
                         break;
                     }
                     // (the straight way's nets are not kept off: the way through the least copper is
-                    // searched free, and may have to go through one of them)
-                    if least {
+                    // searched free, and may have to go through one of them. Where the rounds ended on
+                    // a price no higher than the first day's, that search would go round no more than
+                    // the straight one: its nets are kept off at once, and each try keeps off what the
+                    // tries before it went through)
+                    if least || self.pressure <= 1.0 {
                         self.shun.extend(more);
                     }
                 }
@@ -672,6 +678,83 @@ mod tests {
         assert!(r.shun.is_empty(), "and nothing is kept off once the net's tries are over");
     }
 
+    /// Where the rounds ended on the first day's price the way through the least copper would be the
+    /// straight way again, so the first try's nets are kept off at once and each try keeps off what
+    /// the tries before it went through: three different ways, where there would be two.
+    ///
+    /// A wall parts the board, with four gaps of one track each. X, Y and Z go through a gap each; the
+    /// fourth, at the south end, is free, and only Z can come to it without crossing a track. A's pads
+    /// stand at the board's two edges, level with Y's gap: that is its straight way, X's gap is 8 mm
+    /// north and Z's 20 mm south. Y's and X's pads stand at the two mouths of their gaps. With A in
+    /// its gap Y's cheapest way is through A, which stays. With A in X's gap, and A and Y kept off, X
+    /// is shut in between A's track, the wall and the board's edge. Z goes round by the free gap. So
+    /// the third try joins A, and it has to be the third different one: tried twice, the straight way
+    /// leaves only X's.
+    #[test]
+    fn at_the_first_days_price_each_try_keeps_off_what_the_tries_before_went_through() {
+        let pad = |r: &str, net: &str, x: f64, y: f64| {
+            let h = 0.3;
+            format!(
+                r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+                x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h
+            )
+        };
+        // One layer and no via. The wall is 0.4 mm thick at x 5 and its gaps 0.4 mm high, at y 9 (X),
+        // 17 (Y), 37 (Z) and 55 (free). Z's first pad stands at the west edge, so its track shuts the
+        // south off from A; no gap lies north of X's.
+        let wall: Vec<String> = [(0.0, 8.8), (9.2, 16.8), (17.2, 36.8), (37.2, 54.8), (55.2, 58.0)]
+            .iter()
+            .map(|&(y0, y1)| format!(r#"{{"layers": ["F.Cu"], "poly": [[4.8, {y0}], [5.2, {y0}], [5.2, {y1}], [4.8, {y1}]], "forbid": ["tracks"]}}"#))
+            .collect();
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 10, 0]}}, {{"line": [10, 0, 10, 58]}}, {{"line": [10, 58, 0, 58]}}, {{"line": [0, 58, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.15, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "A"}}, {{"name": "X"}}, {{"name": "Y"}}, {{"name": "Z"}}],
+ "pads": [{}, {}, {}, {}, {}, {}, {}, {}],
+ "keepouts": [{{"layers": ["B.Cu"], "poly": [[0, 0], [10, 0], [10, 58], [0, 58]], "forbid": ["tracks"]}},
+              {{"layers": ["F.Cu", "B.Cu"], "poly": [[0, 0], [10, 0], [10, 58], [0, 58]], "forbid": ["vias"]}},
+              {}],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+            pad("A1", "A", 0.7, 17.0),
+            pad("A2", "A", 9.3, 17.0),
+            pad("X1", "X", 4.0, 9.0),
+            pad("X2", "X", 6.0, 9.0),
+            pad("Y1", "Y", 4.0, 17.0),
+            pad("Y2", "Y", 6.0, 17.0),
+            pad("Z1", "Z", 0.7, 38.0),
+            pad("Z2", "Z", 6.5, 38.0),
+            wall.join(", ")
+        );
+        let mut r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg::default()).unwrap().router;
+        let job = |r: &crate::route::Router, name: &str| (0..r.jobs.len()).find(|&j| r.sc.nets[r.jobs[j].net as usize].name == name).unwrap();
+        let (ja, jx, jy, jz) = (job(&r, "A"), job(&r, "X"), job(&r, "Y"), job(&r, "Z"));
+        // the board as the mending finds it where no round came after the first pass: X, Y and Z each
+        // through its gap, A open between its pads, the price the first day's, and no clash counted
+        // (a cell through copper costs the same everywhere)
+        for j in [ja, jx, jy, jz] {
+            r.lift(j);
+        }
+        r.strict = true;
+        for j in [jx, jy, jz, ja] {
+            r.route_job(j);
+        }
+        r.wear.iter_mut().for_each(|w| *w = 0);
+        r.pressure = 1.0;
+        // the gap a job's track goes through the wall by: the one at y
+        let by = |r: &crate::route::Router, j: usize, y: f64| {
+            r.jobs[j].paths.iter().flat_map(|p| p.0.iter()).any(|n| (r.f.wx(n.2 as usize) - 5.0).abs() < 0.25 && (r.f.wy(n.1 as usize) - y).abs() < 0.5)
+        };
+        assert!(r.for_room(ja) && [jx, jy, jz].iter().all(|&j| r.jobs[j].open.is_empty()), "A is open, the others laid");
+        assert!(by(&r, jx, 9.0) && by(&r, jy, 17.0) && by(&r, jz, 37.0), "X, Y and Z each through its gap");
+        r.mended.clear();
+        r.mend();
+        assert!(r.jobs.iter().all(|j| j.open.is_empty()), "all four joined");
+        assert_eq!(r.mended, vec![r.jobs[ja].net], "by a try for A");
+        assert!(by(&r, ja, 37.0) && by(&r, jz, 55.0), "A goes through the gap that was Z's, and Z through the free one");
+        assert!(by(&r, jx, 9.0) && by(&r, jy, 17.0), "X and Y lie where they lay");
+    }
+
     /// A bus whose nets change order between a row of pads at the left and a row at the right, routed
     /// whole (the rounds, then the mending). The pads are 1 mm apart and `right` is the net of each
     /// pad at the right, top down. Between the rows stands a wall, `walls` its stretches (layer, from
@@ -732,9 +815,13 @@ mod tests {
     #[test]
     fn a_net_laid_whole_one_deeper_goes_the_trys_own_way() {
         let joined = |r: &crate::route::Router, name: &str| r.jobs.iter().filter(|j| r.sc.nets[j.net as usize].name == name).all(|j| j.open.is_empty());
+        // (the nets a try of the mending joined: none where the rounds left it nothing to mend)
+        let mended = |r: &crate::route::Router| r.mended.iter().map(|&n| r.sc.nets[n as usize].name.clone()).collect::<Vec<String>>();
         let r = knot(14.0, &[0, 5, 4, 3, 6, 2, 1], &[("F.Cu", 0.0, 6.2), ("F.Cu", 6.8, 8.0), ("B.Cu", 0.0, 0.6), ("B.Cu", 2.4, 8.0)]);
         assert!(["N5", "N3", "N1", "N6"].iter().all(|n| joined(&r, n)), "N5 is joined, and so are the three laid again for it");
+        assert!(mended(&r).contains(&"N5".to_string()), "the rounds left N5 open, and a try of the mending joined it: {:?}", mended(&r));
         let r = knot(10.0, &[1, 4, 0, 2, 3], &[("F.Cu", 0.0, 0.3), ("F.Cu", 1.7, 6.0), ("B.Cu", 0.0, 2.7), ("B.Cu", 3.3, 5.2), ("B.Cu", 5.8, 6.0)]);
         assert!(r.jobs.iter().all(|j| j.open.is_empty()), "all five are joined");
+        assert_eq!(mended(&r), ["N2"], "the rounds left N2 open, and a try of the mending joined it");
     }
 }

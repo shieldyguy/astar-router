@@ -232,6 +232,8 @@ pub struct Router {
     /// `route_duo`) and every job lifted in it (`lift`), whoever routes or lifts it (`touch`): what
     /// the try touched, to put back
     pub(crate) routed: Option<Vec<usize>>,
+    /// the nets a try of the mending joined, in the order they were joined (`mend`)
+    pub(crate) mended: Vec<u16>,
     /// while a way is looked for again round a locked track (`solve`): how far that track is at every
     /// cell, and the cells written; empty otherwise
     pub(crate) shut: Vec<crate::field::Dist>,
@@ -247,6 +249,10 @@ pub struct Router {
     pub(crate) stack: Stackup,
     /// the last connection asked and not found (`solve`): the board itself leaves it no way
     pub(crate) no_way: bool,
+    /// the last connection asked and not found: its search, free to go through other nets' copper,
+    /// tried every node it could stand on (it did not stop at its limit). That is said of the search
+    /// and not of the board (`no_way`): what it kept off may be what shut it in (`shun`)
+    pub(crate) ran_dry: bool,
     /// the search under way may lay a stub in a pin's front (`solve`)
     pub(crate) front_neck: bool,
     /// while a bypass pair's track is looked for: how long it may be and from where (`search::Query::reach`)
@@ -1033,6 +1039,8 @@ impl Router {
             settled: false,
             stack: est,
             no_way: false,
+            ran_dry: false,
+            mended: Vec::new(),
             front_neck: false,
             reach: None,
             front_path: std::cell::RefCell::new(None),
