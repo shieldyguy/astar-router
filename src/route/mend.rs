@@ -1,6 +1,7 @@
-//! Mending: after the rounds, a net that is still open is laid through whatever stands in its way, what
-//! it went through is routed again round it, and the move is kept only when fewer pads are open after it
-//! than before. Else everything it touched goes back exactly as it was.
+//! Mending: after the rounds, a net that is still open is laid through what stands in its way, the
+//! straight way first and then through the least of it, what it went through is routed again round it,
+//! and the move is kept only when fewer pads are open after it than before. Else everything it touched
+//! goes back exactly as it was.
 
 use super::{Router, Track};
 use crate::field::DynObj;
@@ -182,18 +183,24 @@ impl Router {
         up
     }
 
-    /// Job j laid whole: through whatever stands in its way to learn what does, those lifted, j laid
+    /// Job j laid whole: through other nets' copper to learn what stands in its way, those lifted, j laid
     /// again in the room they left (and drawn tight, which a path through other copper is not), then
     /// they round it; one of them that then finds no way is laid the same way, `depth` deep, but never
-    /// through a job laid on the way here (`fixed`). False when that cannot be done; the copper is then
-    /// left as it fell and the caller puts the board back.
-    fn lay_whole(&mut self, j: usize, depth: u32, fixed: &mut Vec<usize>, touched: &mut Vec<usize>) -> bool {
+    /// through a job laid on the way here (`fixed`). There are two ways through. The straight one, at
+    /// the first day's price: the shortest copper, through whatever lies between the pads. And, with
+    /// `least`, the one a round would search (`solve`): at the price the rounds ended on, where it goes
+    /// through the least copper it can, and where that finds nothing, at the first day's price. False
+    /// when that cannot be done; the copper is then left as it fell and the caller puts the board back.
+    fn lay_whole(&mut self, j: usize, depth: u32, least: bool, fixed: &mut Vec<usize>, touched: &mut Vec<usize>) -> bool {
         if self.out_of_time() || self.jobs[j].locked {
             return false;
         }
         let mut again = self.lift_noting(j, touched);
         self.strict = false;
-        let pressure = std::mem::replace(&mut self.pressure, 1.0);
+        let pressure = self.pressure;
+        if !least {
+            self.pressure = 1.0;
+        }
         self.route_job(j);
         self.strict = true;
         self.pressure = pressure;
@@ -230,7 +237,7 @@ impl Router {
             self.route_job(w);
         }
         for w in again {
-            if self.for_room(w) && (depth == 0 || !self.lay_whole(w, depth - 1, fixed, touched)) {
+            if self.for_room(w) && (depth == 0 || !self.lay_whole(w, depth - 1, least, fixed, touched)) {
                 return false;
             }
         }
@@ -292,16 +299,20 @@ impl Router {
                 if !self.for_room(j) {
                     continue;
                 }
-                // a way through one neighbour's copper that does not work out is not the only one: the
-                // next try keeps off the nets the last one went through, and goes through another's (a
-                // rail that took the room in front of a row of pads, and that no net has clashed with)
-                for _ in 0..3 {
+                // The straight way first: it is the shortest copper, and it leaves the most room to the
+                // nets still to be mended. Where what it went through cannot be laid round it, the way
+                // through the least copper is next: fewer nets have to find another way. A way through
+                // one neighbour's copper that does not work out is not the only one: the last try keeps
+                // off the nets that one went through, and goes through another's (a rail that took the
+                // room in front of a row of pads, and that no net has clashed with)
+                for t in 0..3 {
+                    let least = t > 0;
                     let before = self.open_pads();
                     let was = self.keep();
                     let (mut touched, mut fixed): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
                     self.tried.clear();
                     self.routed = Some(Vec::new());
-                    let whole = self.lay_whole(j, 2, &mut fixed, &mut touched);
+                    let whole = self.lay_whole(j, 2, least, &mut fixed, &mut touched);
                     self.note_routed(&was, &mut touched);
                     let ok = whole && !touched.iter().any(|&k| self.clashing(k)) && self.open_pads() < before;
                     if self.cfg.verbose {
@@ -316,7 +327,11 @@ impl Router {
                     if more.is_empty() || self.out_of_time() {
                         break;
                     }
-                    self.shun.extend(more);
+                    // (the straight way's nets are not kept off: the way through the least copper is
+                    // searched free, and may have to go through one of them)
+                    if least {
+                        self.shun.extend(more);
+                    }
                 }
                 self.shun.clear();
             }
@@ -489,5 +504,237 @@ mod tests {
             r.put_back(was, &touched);
             assert!(sum(&r) == before, "and the board is as the try found it");
         }
+    }
+
+    /// The two ways through, and their order. The straight way goes through whatever lies between the
+    /// pads, at the first day's price. The other goes through the least of other nets' copper, at the
+    /// price the rounds ended on: a track it can go round is gone round, though at the first day's
+    /// price going through it is the shorter way. The mending tries the straight way first and keeps
+    /// it where the nets it went through can be laid round it; where one of them cannot, the way
+    /// through the least copper is next.
+    #[test]
+    fn the_straight_way_first_then_the_way_through_the_least_copper() {
+        let pad = |r: &str, net: &str, x: f64, y: f64| {
+            let h = 0.3;
+            format!(
+                r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+                x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h
+            )
+        };
+        // One layer and no via. B's pads stand at the board's two edges, and laid straight its track
+        // parts A's pads: there is no way round it. C's track stands beside it and ends 14 mm either
+        // side of A's line: the way round its end is some 24 mm the longer, and the way through it
+        // costs 11 to 15 mm at the first day's price. Laid straight, A parts the pads of both, and
+        // each has a way round A's ends, past its pads. `shut` puts A's pads at the board's edges:
+        // no track passes the east one and a single track the west one, so of B and C one has no way
+        // round A.
+        let board = |shut: bool| {
+            let text = format!(
+                r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 16, 0]}}, {{"line": [16, 0, 16, 34]}}, {{"line": [16, 34, 0, 34]}}, {{"line": [0, 34, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.15, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "A"}}, {{"name": "B"}}, {{"name": "C"}}],
+ "pads": [{}, {}, {}, {}, {}, {}],
+ "keepouts": [{{"layers": ["B.Cu"], "poly": [[0, 0], [16, 0], [16, 34], [0, 34]], "forbid": ["tracks"]}},
+              {{"layers": ["F.Cu", "B.Cu"], "poly": [[0, 0], [16, 0], [16, 34], [0, 34]], "forbid": ["vias"]}}],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+                pad("A1", "A", if shut { 1.2 } else { 2.0 }, 17.0),
+                pad("A2", "A", if shut { 15.2 } else { 14.0 }, 17.0),
+                pad("B1", "B", 6.0, 0.7),
+                pad("B2", "B", 6.0, 33.3),
+                pad("C1", "C", 10.0, 3.0),
+                pad("C2", "C", 10.0, 31.0)
+            );
+            let mut r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg::default()).unwrap().router;
+            let job = |r: &crate::route::Router, name: &str| (0..r.jobs.len()).find(|&j| r.sc.nets[r.jobs[j].net as usize].name == name).unwrap();
+            let (ja, jb, jc) = (job(&r, "A"), job(&r, "B"), job(&r, "C"));
+            // the board as the mending finds it: B and C laid straight, A open between its pads; and the
+            // price a board's rounds end on, some rounds in
+            for j in [ja, jb, jc] {
+                r.lift(j);
+            }
+            r.strict = true;
+            for j in [jb, jc, ja] {
+                r.route_job(j);
+            }
+            assert!(r.for_room(ja) && r.jobs[jb].open.is_empty() && r.jobs[jc].open.is_empty(), "A is open, the others laid");
+            r.pressure = 8.0;
+            (r, ja, jb, jc)
+        };
+        let mm = |r: &crate::route::Router, j: usize| r.jobs[j].tracks.iter().map(|t| t.length()).sum::<f64>();
+        let whole = |r: &crate::route::Router| r.jobs.iter().all(|j| j.open.is_empty());
+        let (mut r, ja, jb, jc) = board(false);
+        let (nb, nc) = (r.jobs[jb].net, r.jobs[jc].net);
+        // one try by each way, as `mend` makes it
+        for least in [false, true] {
+            let was = r.keep();
+            let (mut fixed, mut touched) = (Vec::new(), Vec::new());
+            r.tried.clear();
+            r.routed = Some(Vec::new());
+            let laid = r.lay_whole(ja, 0, least, &mut fixed, &mut touched);
+            r.note_routed(&was, &mut touched);
+            assert!(laid && fixed == vec![ja], "A is laid whole by either way");
+            if least {
+                assert!(r.tried == vec![nb], "by the least copper A goes through B, which it cannot go round, and round C: {:?}", r.tried);
+            } else {
+                assert!(r.tried.len() == 2 && r.tried.contains(&nb) && r.tried.contains(&nc), "straight, A goes through both: {:?}", r.tried);
+            }
+            r.put_back(was, &touched);
+        }
+        // the mending tries the straight way first, and keeps it: B and C go round A's two ends
+        r.mend();
+        assert!(whole(&r), "all three joined");
+        assert!(mm(&r, ja) < 13.0, "A lies straight between its pads, 12 mm: {:.1}", mm(&r, ja));
+        // Where one of the two has no way round A, the straight way ends there: the net's own way is
+        // back through A, which is fixed, and it is not laid over it.
+        let (mut r, ja, _, _) = board(true);
+        let was = r.keep();
+        let (mut fixed, mut touched) = (Vec::new(), Vec::new());
+        r.tried.clear();
+        r.routed = Some(Vec::new());
+        let laid = r.lay_whole(ja, 2, false, &mut fixed, &mut touched);
+        r.note_routed(&was, &mut touched);
+        assert!(!laid && fixed == vec![ja], "the straight way ends at the net with no way round A: {:?}", fixed);
+        r.put_back(was, &touched);
+        // The mending puts it back, and the next way is the one through the least copper: through B,
+        // which then has the west to itself, and round C's end
+        r.mend();
+        assert!(whole(&r), "all three joined");
+        assert!(mm(&r, ja) > 35.0, "A goes round C's end: {:.1}", mm(&r, ja));
+    }
+
+    /// The last try keeps off the nets the one before went through. X and Y stand side by side across
+    /// the board, each from one edge, and A has to go through one of them. Through X is the shorter
+    /// way at either price, and X then has no way round A: A's first pad is at the board's edge and a
+    /// wall stands between X and its second. Y has a way round that pad. So the straight way and the
+    /// way through the least copper are both put back, and the last, keeping off X, goes through Y.
+    #[test]
+    fn the_last_try_keeps_off_the_nets_the_one_before_went_through() {
+        let pad = |r: &str, net: &str, x: f64, y: f64| {
+            let h = 0.3;
+            format!(
+                r#"{{"ref": "{r}", "num": "1", "net": "{net}", "at": [{x}, {y}], "fp": [{x}, {y}], "size": [0.6, 0.6], "tht": false, "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]], "r": 0}}}}"#,
+                x - h, y - h, x + h, y - h, x + h, y + h, x - h, y + h
+            )
+        };
+        // One layer and no via. X runs up from the south edge to y 24 and Y, 0.6 mm east of it, down
+        // from the north edge to y 20: no track passes between the two or round either. A's line
+        // crosses X alone; the way through Y is round X's end, some 15 mm the longer. A keep-out of
+        // tracks from the south edge to just under A's line stands east of X.
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+ "outline": [{{"line": [0, 0, 16, 0]}}, {{"line": [16, 0, 16, 34]}}, {{"line": [16, 34, 0, 34]}}, {{"line": [0, 34, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.15, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25}},
+ "nets": [{{"name": "A"}}, {{"name": "X"}}, {{"name": "Y"}}],
+ "pads": [{}, {}, {}, {}, {}, {}],
+ "keepouts": [{{"layers": ["B.Cu"], "poly": [[0, 0], [16, 0], [16, 34], [0, 34]], "forbid": ["tracks"]}},
+              {{"layers": ["F.Cu", "B.Cu"], "poly": [[0, 0], [16, 0], [16, 34], [0, 34]], "forbid": ["vias"]}},
+              {{"layers": ["F.Cu"], "poly": [[10, 0], [10.4, 0], [10.4, 16.8], [10, 16.8]], "forbid": ["tracks"]}}],
+ "copper": {{"tracks": [], "vias": [], "zones": []}}}}"#,
+            pad("A1", "A", 0.7, 17.0),
+            pad("A2", "A", 13.0, 17.0),
+            pad("X1", "X", 8.0, 0.7),
+            pad("X2", "X", 8.0, 24.0),
+            pad("Y1", "Y", 8.6, 20.0),
+            pad("Y2", "Y", 8.6, 33.3)
+        );
+        let mut r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg::default()).unwrap().router;
+        let job = |r: &crate::route::Router, name: &str| (0..r.jobs.len()).find(|&j| r.sc.nets[r.jobs[j].net as usize].name == name).unwrap();
+        let (ja, jx, jy) = (job(&r, "A"), job(&r, "X"), job(&r, "Y"));
+        let (nx, ny) = (r.jobs[jx].net, r.jobs[jy].net);
+        // the board as the mending finds it: X and Y laid straight, A open between its pads; and the
+        // price a board's rounds end on, some rounds in
+        for j in [ja, jx, jy] {
+            r.lift(j);
+        }
+        r.strict = true;
+        for j in [jx, jy, ja] {
+            r.route_job(j);
+        }
+        assert!(r.for_room(ja) && r.jobs[jx].open.is_empty() && r.jobs[jy].open.is_empty(), "A is open, the others laid");
+        r.pressure = 8.0;
+        // a try by each way, as `mend` makes it: both go through X, which cannot be laid round A
+        for least in [false, true] {
+            let was = r.keep();
+            let (mut fixed, mut touched) = (Vec::new(), Vec::new());
+            r.tried.clear();
+            r.routed = Some(Vec::new());
+            let laid = r.lay_whole(ja, 2, least, &mut fixed, &mut touched);
+            r.note_routed(&was, &mut touched);
+            assert!(!laid && r.tried.contains(&nx) && !r.tried.contains(&ny), "A goes through X, not Y, and the try ends: {:?}", r.tried);
+            r.put_back(was, &touched);
+        }
+        // the mending: the last try keeps off X, and A goes through Y, which goes round A's second pad
+        r.mend();
+        assert!(r.jobs.iter().all(|j| j.open.is_empty()), "all three joined");
+        let mm: f64 = r.jobs[ja].tracks.iter().map(|t| t.length()).sum();
+        assert!(mm > 20.0, "A goes round X's end and through Y: {:.1}", mm);
+        assert!(r.shun.is_empty(), "and nothing is kept off once the net's tries are over");
+    }
+
+    /// A bus whose nets change order between a row of pads at the left and a row at the right, routed
+    /// whole (the rounds, then the mending). The pads are 1 mm apart and `right` is the net of each
+    /// pad at the right, top down. Between the rows stands a wall, `walls` its stretches (layer, from
+    /// y, to y): what they leave are gaps for a track or a few.
+    fn knot(w: f64, right: &[usize], walls: &[(&str, f64, f64)]) -> crate::route::Router {
+        let n = right.len();
+        let h = n as f64 + 1.0;
+        let pad = |r: &str, i: usize, net: usize, x: f64| {
+            let y = i as f64 + 1.0;
+            format!(
+                r#"{{"ref": "{r}", "num": "{}", "net": "N{net}", "at": [{x:.1}, {y:.1}], "fp": [{x:.1}, {y:.1}], "size": [0.6, 0.5], "tht": false, "shape": {{"poly": [[{:.2}, {:.2}], [{:.2}, {:.2}], [{:.2}, {:.2}], [{:.2}, {:.2}]], "r": 0}}}}"#,
+                i + 1,
+                x - 0.3,
+                y - 0.25,
+                x + 0.3,
+                y - 0.25,
+                x + 0.3,
+                y + 0.25,
+                x - 0.3,
+                y + 0.25
+            )
+        };
+        let pads: Vec<String> = (0..n).map(|i| pad("L", i, i, 1.2)).chain((0..n).map(|i| pad("R", i, right[i], w - 1.2))).collect();
+        let nets: Vec<String> = (0..n).map(|i| format!(r#"{{"name": "N{i}"}}"#)).collect();
+        let (x0, x1) = (w / 2.0 - 0.6, w / 2.0 + 0.6);
+        let keep: Vec<String> = walls
+            .iter()
+            .map(|&(l, y0, y1)| format!(r#"{{"layers": ["{l}"], "poly": [[{x0:.1}, {y0:.1}], [{x1:.1}, {y0:.1}], [{x1:.1}, {y1:.1}], [{x0:.1}, {y1:.1}]], "forbid": ["tracks", "vias"]}}"#))
+            .collect();
+        let text = format!(
+            r#"{{"version": 2, "units": "mm", "stack": {{"copper": ["F.Cu", "B.Cu"], "planes": []}},
+ "outline": [{{"line": [0, 0, {w}, 0]}}, {{"line": [{w}, 0, {w}, {h}]}}, {{"line": [{w}, {h}, 0, {h}]}}, {{"line": [0, {h}, 0, 0]}}],
+ "rules": {{"track": 0.2, "clearance": 0.15, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25, "hole_to_hole": 0.25}},
+ "nets": [{}],
+ "pads": [{}],
+ "keepouts": [{}]}}"#,
+            nets.join(", "),
+            pads.join(", "),
+            keep.join(", ")
+        );
+        route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &Cfg::default()).unwrap().router
+    }
+
+    /// A net laid whole one deeper goes the try's own way.
+    ///
+    /// The straight try: seven nets, and a wall with one gap on each layer. The rounds leave three
+    /// nets open. N5's straight way goes through N1 and N3. N3 goes round it; N1 has no way round and
+    /// is laid whole in its turn: straight, through N6, which goes round, and the try is kept. At the
+    /// price the rounds ended on N1 would go through N3 and N6; N6 would have no way round, would go
+    /// through N3 in its turn, and N3 would have none: N5 would stay open.
+    ///
+    /// The tries after it: five nets, and a wall with three gaps. The rounds leave N2 open. Both its
+    /// ways go through N1, which has no way round and whose own way is back through N2: that ends
+    /// the try. Straight, N1's way goes through N3 as well; by the least copper, through N2 alone.
+    /// The last try keeps off what the second went through, so N1, and N2 goes through N3, which
+    /// goes round. Were N1 laid straight in the second try too, N3 would be kept off with it, and N2
+    /// would stay open.
+    #[test]
+    fn a_net_laid_whole_one_deeper_goes_the_trys_own_way() {
+        let joined = |r: &crate::route::Router, name: &str| r.jobs.iter().filter(|j| r.sc.nets[j.net as usize].name == name).all(|j| j.open.is_empty());
+        let r = knot(14.0, &[0, 5, 4, 3, 6, 2, 1], &[("F.Cu", 0.0, 6.2), ("F.Cu", 6.8, 8.0), ("B.Cu", 0.0, 0.6), ("B.Cu", 2.4, 8.0)]);
+        assert!(["N5", "N3", "N1", "N6"].iter().all(|n| joined(&r, n)), "N5 is joined, and so are the three laid again for it");
+        let r = knot(10.0, &[1, 4, 0, 2, 3], &[("F.Cu", 0.0, 0.3), ("F.Cu", 1.7, 6.0), ("B.Cu", 0.0, 2.7), ("B.Cu", 3.3, 5.2), ("B.Cu", 5.8, 6.0)]);
+        assert!(r.jobs.iter().all(|j| j.open.is_empty()), "all five are joined");
     }
 }

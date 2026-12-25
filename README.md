@@ -183,11 +183,16 @@ every run.
    net, a pad that old copper takes to a via in the plane needs no via, and pads joined by a track
    share one. So wiring laid first (the short runs of `pcb wire --near --easy`, a fanout, a stamped
    block) is kept and built on.
-8. **Mending** (`src/route/mend.rs`). A net the rounds left open is laid through whatever stands in its
-   way, what it went through is lifted and routed again round it, two deep. The move is kept only when
-   fewer pads are open after it; else the board is put back exactly as it was, and the next try keeps
-   off the nets the last one went through: the room a net needs is sometimes held by a net nobody has
-   clashed with (a rail that ran along the front of a row of pads).
+8. **Mending** (`src/route/mend.rs`). A net the rounds left open is laid through other nets' copper,
+   what it went through is lifted and routed again round it, and one of those that then finds no way
+   is laid the same way, two deep. The move is kept only when fewer pads are open after it; else the
+   board is put back exactly as it was and the net is tried another way, three in all. First the
+   straight way, at the first day's price: the shortest copper, which leaves the most room to the
+   nets still to be mended. Then the way a round would search: at the price the rounds ended on,
+   where it goes through the least copper it can, and where that finds no way, at the first day's
+   price. Last, that way again, keeping off the nets it went through: the room a net needs is
+   sometimes held by a net nobody has clashed with (a rail that ran along the front of a row of
+   pads).
    A net left open says why (`src/route/solve.rs`). When the searches for a pad find no way, a flood
    from the pad over every node a track of the net may stand on as far as what stays goes (pads, edges,
    keep-outs, fences, copper the board came with) asks the board whether it leaves one at all. Where
