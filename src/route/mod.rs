@@ -146,6 +146,11 @@ pub struct Router {
     pub(crate) plane_bases: HashMap<u16, fill::PourBase>,
     /// per pad: the nodes a track may start from: round its centre, or the ends of its fences
     pub(crate) acc: Vec<Vec<Access>>,
+    /// the node each pad with fences has on a free side (`passes::fences`, the sides): the pad, the
+    /// node as an access node of it, the node's index in the field and the heading out across the
+    /// side. They are not among `acc` and the search is told of none: the last lay alone gives them to
+    /// the pads and to the search, while it searches (`last::open_sides`)
+    pub(crate) side_acc: Vec<(usize, Access, u32, u8)>,
     /// the fixed copper as shapes (the exact index)
     pub statics: StaticIndex,
     /// (net, x, y) of a via -> the job that laid it
@@ -1034,6 +1039,7 @@ impl Router {
             pours: HashMap::new(),
             plane_bases: HashMap::new(),
             acc: Vec::new(),
+            side_acc: Vec::new(),
             statics,
             via_owner: HashMap::new(),
             down: HashMap::new(),

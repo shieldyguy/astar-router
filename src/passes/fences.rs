@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 pub const PASS: Pass = Pass {
     name: "fences",
-    about: "a pad too narrow for the grid gets an exact stub along its centre line; the lane in front of it costs other nets a toll, and no foreign via may stand in its mouth",
+    about: "a pad too narrow for the grid gets an exact stub along its centre line; the lane in front of it costs other nets a toll, and no foreign via may stand in its mouth; a side of it that is free is found for the last lay",
     step: Step::Plan(Router::build_fences),
 };
 
@@ -19,7 +19,9 @@ impl Router {
     /// centre line, out of the pad's end and onto a grid node: one away from the part, as long as there is
     /// room for, and a short one towards it. They are part of the fixed copper of their net from the
     /// start, so every other net keeps its distance and no via lands in a pin's way out; the pad's track
-    /// starts at a fence's far end, and only the fence it uses is drawn.
+    /// starts at a fence's far end, and only the fence it uses is drawn. A side of such a pad that is free
+    /// (the outer side of the pin at a row's end) is found here for the last lay, the one search that
+    /// has it open (below, the sides).
     pub(crate) fn build_fences(&mut self) {
         let pitch = self.cfg.pitch;
         let np = self.sc.pads.len();
@@ -194,6 +196,62 @@ impl Router {
             }
             if !on.is_empty() {
                 outer.push((pi, far));
+            }
+        }
+        // The sides. A pad with fences is left along its length because the next pin stands too near for
+        // a track off its centre line. The pin at a row's end has no next pin on its outer side, and what
+        // lies straight off that side is nearer across it than out by an end and back round the corner.
+        // So a side that is free has a node too: the last node the pad's copper has on that side, level
+        // with the centre, where the net's narrowest track stands clear of the fixed copper from the
+        // pad's centre to the second node outside (a track across the side stands straight on both: the
+        // search, `Costs::sides`). Between two pins of a fine row none does, at the row's end one does,
+        // and nothing asks which pads stand beside. From the node the track goes on to the centre as
+        // from any node of a pad (`route::lay`), so only where the net's narrowest track is no wider than
+        // the pad; and a side is crossed square on, so only where the pad's length lies along one of the
+        // eight headings. The node is found here and kept apart (`Router::side_acc`), and nothing else
+        // is told of it: a way out by a pin's side runs where its neighbour's way out may have to, so no
+        // search of the rounds or the mending is given it, and the last lay, which keeps a way on no
+        // board but a whole one, has it open while it searches (`route::last`).
+        for pi in (0..np).filter(|pi| fenced[*pi]) {
+            let (ox, oy, half_short) = axes[&pi];
+            let pad = &self.sc.pads[pi];
+            let (net, l) = (pad.net, if pad.back { self.f.nl - 1 } else { 0 });
+            let w_low = self.w_min(net);
+            if w_low > 2.0 * half_short + 1e-9 {
+                continue;
+            }
+            let Some(h) = (0..8).find(|&h| (DX[h] as f64 * ox + DY[h] as f64 * oy) / hypot(DX[h] as f64, DY[h] as f64) > 0.985) else { continue };
+            let inside = |x: i64, y: i64| {
+                x >= 0 && y >= 0 && (x as usize) < self.f.w && (y as usize) < self.f.h && {
+                    let c = &self.f.cells[self.f.idx(l, y as usize, x as usize)];
+                    c.sn1 == net && c.sd1 == 0 && pad.shape.dist(self.f.wx(x as usize), self.f.wy(y as usize)) <= 0.011
+                }
+            };
+            let mut found: Vec<(usize, usize, u8)> = Vec::new();
+            for a in [(h + 2) & 7, (h + 6) & 7] {
+                let (x, y) = self.f.node_near(pad.x, pad.y);
+                let (mut x, mut y) = (x as i64, y as i64);
+                if !inside(x, y) {
+                    continue;
+                }
+                while inside(x + DX[a] as i64, y + DY[a] as i64) {
+                    x += DX[a] as i64;
+                    y += DY[a] as i64;
+                }
+                let (qx, qy) = (x + 2 * DX[a] as i64, y + 2 * DY[a] as i64);
+                if qx < 0 || qy < 0 || qx as usize >= self.f.w || qy as usize >= self.f.h {
+                    continue;
+                }
+                let out = (self.f.wx(qx as usize), self.f.wy(qy as usize));
+                if self.statics.track_clear((pad.x, pad.y), out, w_low / 2.0, self.net_clr(net), 1u32 << l, net) {
+                    found.push((x as usize, y as usize, a as u8));
+                }
+            }
+            for (x, y, a) in found {
+                if self.acc[pi].iter().any(|n| n.x as usize == x && n.y as usize == y) {
+                    continue;
+                }
+                self.side_acc.push((pi, Access { x: x as u16, y: y as u16, via: None, wide: false, mid: None }, self.f.idx(l, y, x) as u32, a));
             }
         }
         // a fence's end node was checked exactly, so the grid's coarser reading must not close it

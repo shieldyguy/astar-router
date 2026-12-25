@@ -551,6 +551,10 @@ impl Search {
                 let here = unsafe { f.cells.get_unchecked(hi) };
                 let here_own = here.sn1 == net && here.sd1 == 0;
                 let here_pad = here_own && c.in_long_pad(hi);
+                // the node a pad of the net has on a free side (`Costs::sides`): the heading out across that
+                // side; and whether the step that came here left such a node
+                let here_side = if c.sides_open && here_own && c.in_side(hi) { c.sides.get(&(hi as u32)).map(|&out| out as usize) } else { None };
+                let from_side = c.sides_open && pd < 8 && c.in_side((hi as i64 - DY[pd as usize] as i64 * f.w as i64 - DX[pd as usize] as i64) as usize);
                 // (a step from or to a node the grid is not sure of is measured: `Query::t_low`)
                 let (here_s, here_d) = (sroom(hi, here), droom(hi, here));
                 let (here_ts, here_td) = (here_s < q.t_min, here_d < q.t_min);
@@ -596,6 +600,20 @@ impl Search {
                     // the copper of a pad that has fences is stepped onto from a start or as an end, and
                     // nothing runs through it (`Costs::fenced`)
                     if own && c.in_fenced(ci) && pd != PAR_SOURCE && (self.tmark[ci >> 6] | self.dmark[ci >> 6]) & (1 << (ci & 63)) == 0 {
+                        continue;
+                    }
+                    // the node such a pad has on a free side (`Costs::sides`) is left straight across that
+                    // side and met straight across it, and the track stands in that line on the two nodes
+                    // outside: no step joins the node to the pad's other copper or to the nodes along the
+                    // pad's edge, so a track does not come along the pad and turn in, nor start along it
+                    if from_side && nd != head {
+                        continue;
+                    }
+                    if here_side.map_or(false, |out| nd != out) {
+                        continue;
+                    }
+                    let to_side = c.sides_open && own && c.in_side(ci);
+                    if to_side && c.sides.get(&(ci as u32)).map_or(false, |&out| nd != (out as usize + 4) & 7 || (head != nd && head != 8)) {
                         continue;
                     }
                     // a net that keeps its width: the step at its own width, or a stub's
@@ -684,8 +702,9 @@ impl Search {
                     } else {
                         FULL
                     };
-                    if own != here_own {
+                    if own != here_own && here_side.is_none() && !to_side {
                         // over the edge of a pad that has a front and a back: by one of them, or at a price
+                        // (a step across a free side, above, is neither priced nor barred here)
                         let pc = (if here_own { hi } else { ci }) as u32;
                         if let Some(&m) = if (here_own && here_pad) || (own && c.in_long_pad(ci)) { c.exits.get(&pc) } else { None } {
                             if m & (1 << nd) == 0 {

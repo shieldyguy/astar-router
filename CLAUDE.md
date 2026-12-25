@@ -408,6 +408,10 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   job it routes, the job asked and what leans on it, is one more routing (`summary.routings` in the
   plan, the line a move prints). A move runs it too, on the nets it laid again whole (`--skip last`:
   the move without it); a move's `-v` does not print the pass's line.
+  The pass searches with the free sides of the pads with fences open (`last::open_sides`: the nodes
+  `passes/fences.rs` found, `Router::side_acc`, are among their pads' access nodes and
+  `Costs::sides_open` is set while it searches, and at no other time): a track leaves such a node
+  or meets it straight across the side.
   A route begun from standing copper (`Router::whole` is false: a move, nets laid again) keeps the
   first phase's end as the way, and its rounds' price: what stands is gone through only where no way
   is clear of it, and the change stays where it is. Bypass pairs, guides, differential pairs and

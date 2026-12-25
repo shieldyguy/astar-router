@@ -30,6 +30,17 @@ pub struct Costs {
     /// for the fences' end nodes (`passes::fences`). Such a pad is met at a fence's end, on its axis:
     /// its copper is where a track starts or ends and nothing runs through it
     pub fenced: Vec<u64>,
+    /// the node a pad with fences has on a free side (`passes::fences`): field index -> the heading out
+    /// across that side. A track of the pad's net leaves the node in that heading and comes to it in the
+    /// opposite one, straight over the two nodes outside, and no other step is taken from it or onto it.
+    /// Empty until the last lay first opens the sides (`route::last`)
+    pub sides: HashMap<u32, u8>,
+    /// one bit per node: set where `sides` has the node (the search asks this first, and the drawing
+    /// asks it of a track laid across a side, `finish::tight`)
+    pub in_side: Vec<u64>,
+    /// whether a search may take a side: set by the last lay while it searches (`route::last`) and by
+    /// nothing else, so no other search starts from such a node, ends on one or asks `sides`
+    pub sides_open: bool,
     /// the fronts of the fine-pitch pads (`passes::fences`, `Front`); `front_at`: (field index, front),
     /// sorted, every node where a track of the board's widest net would stand in a front; `front_home`:
     /// (field index, front), sorted, the nodes a track that starts or ends on the front's pad stands on;
@@ -127,13 +138,19 @@ pub const SEVERAL_NETS: u16 = 0xffff;
 
 impl Costs {
     pub fn new(step: Vec<[u32; 2]>, turn: [u32; 4], narrow_mul: u32, h_orth: u64, h_diag: u64, nodes: usize) -> Costs {
-        Costs { step, turn, narrow_mul, narrow_in: 0, exits: HashMap::new(), exit_price: 0, axis: HashMap::new(), in_pad: Vec::new(), fenced: Vec::new(), fronts: Vec::new(), front_at: Vec::new(), front_home: Vec::new(), in_front: Vec::new(), lands: HashMap::new(), h_orth, h_diag, terms: Vec::new(), classes: vec![Price::default()], several: HashMap::new(), via_net: vec![0; nodes], via_several: HashMap::new(), via_term: vec![0; nodes] }
+        Costs { step, turn, narrow_mul, narrow_in: 0, exits: HashMap::new(), exit_price: 0, axis: HashMap::new(), in_pad: Vec::new(), fenced: Vec::new(), sides: HashMap::new(), in_side: Vec::new(), sides_open: false, fronts: Vec::new(), front_at: Vec::new(), front_home: Vec::new(), in_front: Vec::new(), lands: HashMap::new(), h_orth, h_diag, terms: Vec::new(), classes: vec![Price::default()], several: HashMap::new(), via_net: vec![0; nodes], via_several: HashMap::new(), via_term: vec![0; nodes] }
     }
 
     /// Whether the node is one of a pad with a front and a back (`axis` has it).
     #[inline]
     pub fn in_long_pad(&self, i: usize) -> bool {
         self.in_pad.get(i >> 6).map_or(false, |w| w & (1 << (i & 63)) != 0)
+    }
+
+    /// Whether the node is one a pad with fences has on a free side (`sides` has it).
+    #[inline]
+    pub fn in_side(&self, i: usize) -> bool {
+        self.in_side.get(i >> 6).map_or(false, |w| w & (1 << (i & 63)) != 0)
     }
 
     /// Whether the node is in the copper of a pad that has fences, and not a fence's end (`fenced`).

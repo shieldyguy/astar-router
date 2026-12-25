@@ -65,6 +65,18 @@ every run.
    checked against the true shapes, at its net's own width where that stands clear and else at the
    narrowest the net may be drawn. The lane in front of a fine-pitch row costs other nets a toll, and no
    foreign via may sit in its mouth.
+   **A free side.** A pad with fences is left along its length because the next pin stands too near for
+   a track off its centre line. The pin at a row's end has no next pin on its outer side, and what lies
+   straight off that side is nearer across it than out by the pin's end and back round its corner. Such
+   a pad has a node at that side too: the last node its copper has there, level with its centre, where
+   the net's narrowest track is no wider than the pad and stands clear of what stays from the pad's
+   centre to the second node outside the side: none between two pins of a fine row, one at the row's
+   end, and nothing asks which pads stand beside. Nothing is laid or kept for a side, and no search of
+   the rounds or the mending is given one: a way out by a pin's side runs where its neighbour's way out
+   may have to. The last lay (below) searches with the sides open, since it keeps a way on no board
+   but one as whole as it was. A track then leaves the node or meets it straight across the side, in
+   line over those two nodes, and no other way: not along the pad's edge and not through the pad. The
+   piece from the node to the pad's true centre is drawn with the track.
    **Ties** (`src/passes/ties.rs`), before the fences. Two pads of one part on one net that stand too
    near each other for anything to stand between are joined first, by one straight piece as wide as
    the net's track and no wider than the pin. A pin that points at a pad (a QFN's ground pin at its
@@ -281,6 +293,9 @@ every run.
    routing in the plan's `summary.routings` and in the line a move prints. A move runs the pass
    too, on the nets it laid again whole: copper that stands is not asked, and `--skip last`
    gives the move without it.
+   The pass searches with the free sides of the pads with fences open (item 2, a free side), and
+   no other search does: a pin at a row's end whose track went out by its end and back round its
+   corner is laid straight across its side where the search finds that way and it costs less.
 10. **Pours** (`src/route/fill.rs`). A net the board pours copper for leans on that copper: astar works out
    where KiCad will fill the pour round the copper that stands, which pads the fill joins (solid, or
    through the spokes of a thermal relief as KiCad builds them), and lays track only for what is left; a
