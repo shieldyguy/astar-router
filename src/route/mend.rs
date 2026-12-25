@@ -41,6 +41,8 @@ struct Board {
     via_owner: HashMap<(u16, u16, u16), usize>,
     /// (a net's laying writes the nodes where it lays only its own via: `route_tree`)
     full_at: std::collections::HashSet<(u16, usize, usize)>,
+    /// (and what became of each guide, the last time its net was laid: `lay_guide`)
+    guided: Vec<super::Guided>,
     pairs: PairsKept,
 }
 
@@ -95,7 +97,7 @@ impl Router {
             room: self.room.clone(),
             near_not: self.near_not.clone(),
         };
-        Board { jobs, deps: self.deps.clone(), net_vias: self.net_vias.clone(), via_owner: self.via_owner.clone(), full_at: self.full_at.clone(), pairs }
+        Board { jobs, deps: self.deps.clone(), net_vias: self.net_vias.clone(), via_owner: self.via_owner.clone(), full_at: self.full_at.clone(), guided: self.guided.clone(), pairs }
     }
 
     /// Every job in `touched` back as the board kept it.
@@ -144,6 +146,7 @@ impl Router {
         self.net_vias = was.net_vias;
         self.via_owner = was.via_owner;
         self.full_at = was.full_at;
+        self.guided = was.guided;
         self.bypass_job = was.pairs.job;
         self.bypass_to = was.pairs.to;
         self.bypass_fig = was.pairs.fig;
@@ -390,6 +393,38 @@ mod tests {
         assert!(!up.is_empty() && up.iter().all(|k| touched.contains(k)) && sum(&r) != before, "what was lifted is touched");
         r.put_back(was, &touched);
         assert!(sum(&r) == before, "and goes back with the rest");
+    }
+
+    /// A guide's record (`Router::guided`) says what became of the guide the last time its net was laid:
+    /// laid, or which leg had no way, and where each checkpoint is passed. A try that lifts the net and
+    /// lays it again writes that record anew. Put back, the track is the one that stood, and the record
+    /// is the one that went with it: the report says of the guide what it said before the try.
+    #[test]
+    fn a_guide_laid_again_in_a_try_is_put_back_with_what_it_said() {
+        use crate::field::{DynObj, Kind, NO_JOB};
+        use crate::route::Guide;
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scenes/guide_round.json")).unwrap();
+        // (S from S1 to S2 through a checkpoint on the back, under W's copper on the front)
+        let cfg = Cfg { nets: vec!["S".into()], guides: vec![Guide { net: "S".into(), from: "S1.1".into(), to: "S2.1".into(), through: vec![(10.0, 3.0, Some("B.Cu".into()))] }], ..Cfg::default() };
+        let mut r = route(Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap(), &cfg).unwrap().router;
+        let said = |r: &crate::route::Router| -> Vec<String> { r.guides_said().into_iter().map(|g| g.2).collect() };
+        let j = (0..r.jobs.len()).find(|&j| !r.jobs[j].objs.is_empty()).unwrap();
+        let before = (said(&r), r.guided[0].laid, r.jobs[j].tracks.len(), r.jobs[j].vias.len());
+        assert!(before.1.is_some() && r.guided[0].failed.is_none() && before.0[0].contains("laid as one track"), "{:?}", before);
+        // a try: the net is lifted, and copper of another net stands across the back when it is laid
+        // again, further from the checkpoint than a checkpoint is moved. The leg to it has no way
+        let was = r.keep();
+        let mut touched = Vec::new();
+        r.lift_noting(j, &mut touched);
+        let other = r.sc.nets.iter().position(|n| n.name == "W").unwrap() as u16;
+        let wall = r.f.add_obj(DynObj { kind: Kind::Track, net: other, job: NO_JOB, locked: false, layer: 1, ax: 10.0, ay: 0.5, bx: 10.0, by: 11.5, r: 3.0, alive: true });
+        r.route_job(j);
+        assert!(r.jobs[j].objs.is_empty() && r.guided[0].laid.is_none() && said(&r)[0].contains("not laid: leg 1 of 2"), "{:?}", said(&r));
+        // the try is refused: what stood in the way goes with it, and the board is put back
+        r.f.remove_objs(&[wall]);
+        r.put_back(was, &touched);
+        assert_eq!((said(&r), r.guided[0].laid, r.jobs[j].tracks.len(), r.jobs[j].vias.len()), before, "the track stands as it stood, and the guide says what it said");
+        assert!(r.guided[0].failed.is_none());
     }
 
     /// A try that lays a net lays that net's stated bypass pair too, in the pair's own job, and locks it
