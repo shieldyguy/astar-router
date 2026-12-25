@@ -1489,7 +1489,8 @@ mod tests {
         let r = gives("W", 12.0);
         assert!(r.open_nets().is_empty());
         assert!(job_of(&r, "W") > job_of(&r, "S"));
-        assert!(r.notes.iter().any(|n| n.kind == "gives way" && n.detail.starts_with("named to give way: W; 1 in all.")), "{:?}", r.notes.iter().map(|n| n.kind).collect::<Vec<_>>());
+        let said: Vec<&str> = r.notes.iter().filter(|n| n.kind == "gives way").map(|n| n.detail.as_str()).collect();
+        assert_eq!(said, ["named to give way, of the nets routed: W; 1 in all. --yield is 4"]);
         let (s, w) = (mm(&r, "S"), mm(&r, "W"));
         assert!(s < 2.5, "S is {} mm", s);
         assert!(w > 20.0 && w < 23.0, "W is {} mm", w);
@@ -1511,6 +1512,9 @@ mod tests {
             assert!(r.whole);
             r.strict = false;
             r.pressure = 1.0;
+            // (what the route above wore at a place where two nets clashed makes that place dearer
+            // than the day's price: put back to none, so that the price asked here is the one tested)
+            r.wear.iter_mut().for_each(|w| *w = 0);
             let (js, jw) = (job_of(&r, "S"), job_of(&r, "W"));
             r.lift(js);
             r.lift(jw);
@@ -1569,6 +1573,9 @@ mod tests {
             assert!(r.open_nets().is_empty());
             r.strict = false;
             r.pressure = 1.0;
+            // (what the route above wore at a place where two nets clashed makes that place dearer
+            // than the day's price: put back to none, so that the price asked here is the one tested)
+            r.wear.iter_mut().for_each(|w| *w = 0);
             let (js, jw) = (job_of(&r, "S"), job_of(&r, "W"));
             r.lift(js);
             r.lift(jw);
@@ -1652,6 +1659,9 @@ mod tests {
             assert!(r.open_nets().is_empty());
             r.strict = false;
             r.pressure = 1.0;
+            // (what the route above wore at a place where two nets clashed makes that place dearer
+            // than the day's price: put back to none, so that the price asked here is the one tested)
+            r.wear.iter_mut().for_each(|w| *w = 0);
             let (js, jw) = (job_of(&r, "S"), job_of(&r, "W"));
             r.lift(js);
             r.lift(jw);
@@ -1680,7 +1690,7 @@ mod tests {
             assert!(r.slow[d.p as usize] && r.slow[d.n as usize] && r.slow[d.centre as usize], "{:?}: {:?}", names, r.slow);
             assert!(!r.slow[0]);
             let said: Vec<&str> = r.notes.iter().filter(|n| n.kind == "gives way").map(|n| n.detail.as_str()).collect();
-            assert!(said.len() == 1 && said[0].starts_with("named to give way: DP, DM; 2 in all."), "{:?}: {:?}", names, said);
+            assert_eq!(said, ["named to give way, of the nets routed: DP, DM; 2 in all. --yield is 4"], "{:?}", names);
         }
         // none named: no net gives way, the centre line among them
         let r = route(scene(), &Cfg::default()).unwrap().router;
@@ -1691,15 +1701,23 @@ mod tests {
     }
 
     /// The two nets of a pair are named together or not at all: one of them alone is refused, and
-    /// the refusal names its mate.
+    /// the refusal names its mate. It is the board's pair that is asked, not the run's: the same
+    /// where the run lays no pair as a pair (`--skip pairs`).
     #[test]
     fn one_net_of_a_pair_named_alone_is_refused() {
         let text = std::fs::read_to_string(format!("{}/tests/scenes/pair.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
         for (one, other) in [("DP", "DM"), ("DM", "DP")] {
-            let sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
-            let said = route(sc, &Cfg { slow: vec![one.to_string()], ..Cfg::default() }).err().map(|e| e.to_string()).unwrap_or_default();
-            assert_eq!(said, format!("--slow {}: it is one net of the pair USB; name {} with it, or neither", one, other));
+            for skip in [false, true] {
+                let sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+                let cfg = Cfg { slow: vec![one.to_string()], skip: if skip { vec!["pairs".into()] } else { Vec::new() }, ..Cfg::default() };
+                let said = route(sc, &cfg).err().map(|e| e.to_string()).unwrap_or_default();
+                assert_eq!(said, format!("--slow names {}, one net of the pair USB, and not {}: name the two, or neither", one, other), "pairs skipped: {}", skip);
+            }
         }
+        // (and the two named are taken where no pair is laid as a pair: no centre line to give way)
+        let sc = Scene::from_json(&crate::json::parse(&text).unwrap()).unwrap();
+        let r = route(sc, &Cfg { slow: vec!["DP".to_string(), "DM".to_string()], skip: vec!["pairs".into()], ..Cfg::default() }).unwrap().router;
+        assert!(r.duos.is_empty() && r.slow.iter().filter(|&&s| s).count() == 2, "{:?}", r.slow);
     }
 
     /// Ten nets, each two pads 4 mm apart in a row of its own, one layer.
@@ -1737,11 +1755,11 @@ mod tests {
             r.notes.iter().filter(|n| n.kind == "gives way").map(|n| n.detail.clone()).collect::<Vec<_>>()
         };
         let all = said(&Cfg { slow: vec!["*".to_string()], ..Cfg::default() });
-        assert!(all.len() == 1 && all[0].starts_with("named to give way: N0, N1, N2, N3, N4, N5, N6, N7, and 2 more; 10 in all."), "{:?}", all);
+        assert_eq!(all, ["named to give way, of the nets routed: N0, N1, N2, N3, N4, N5, N6, N7, and 2 more; 10 in all. --yield is 4"]);
         let eight = said(&Cfg { slow: (0..8).map(|i| format!("N{}", i)).collect(), ..Cfg::default() });
-        assert!(eight.len() == 1 && eight[0].starts_with("named to give way: N0, N1, N2, N3, N4, N5, N6, N7; 8 in all."), "{:?}", eight);
-        let two = said(&Cfg { slow: vec!["*".to_string()], nets: vec!["N3".to_string(), "N7".to_string()], ..Cfg::default() });
-        assert!(two.len() == 1 && two[0].starts_with("named to give way: N3, N7; 2 in all."), "{:?}", two);
+        assert_eq!(eight, ["named to give way, of the nets routed: N0, N1, N2, N3, N4, N5, N6, N7; 8 in all. --yield is 4"]);
+        let two = said(&Cfg { slow: vec!["*".to_string()], nets: vec!["N3".to_string(), "N7".to_string()], yield_mul: 2.5, ..Cfg::default() });
+        assert_eq!(two, ["named to give way, of the nets routed: N3, N7; 2 in all. --yield is 2.5"]);
         let none = said(&Cfg { slow: vec!["N1".to_string()], nets: vec!["N3".to_string()], ..Cfg::default() });
         assert!(none.is_empty(), "{:?}", none);
     }

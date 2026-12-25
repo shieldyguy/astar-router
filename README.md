@@ -155,25 +155,33 @@ every run.
    **Nets that give way** (`--slow NET[,NET]`, `Router::slow`). Which of two nets goes round is
    settled by what the way round costs each, and a net pays nothing for what it carries: an enable
    that is set once and stays stands in a clock's way as the clock stands in its. The nets named
-   give way. Their jobs stand after the others, so each is laid after them in the first pass and
-   laid again after them in every round, round what the others have just laid; a way through the
+   give way. Their own jobs stand after the other nets', so each is joined after them in the first
+   pass and joined again after them in every round, round what the others have just laid; a way through the
    copper of a net that does not give way costs one of them `--yield` times the price (4; 1 to 100,
    checked whether or not a net is named), and a way through its copper costs the other that many
    times less. Between two nets that give way the price is as between two that do not, and where
    every net is named the route is as with none. The router reads no net's name: which nets they
    are is the design's to say.
-   What that is, exactly. The order is of the nets' own jobs: a pair laid as a pair stays with the
-   pairs, first, and its two nets are named together or not at all (its centre line gives way as
-   they do); a net with a plane has drops and no job of its own, and they are laid where drops are;
-   the jobs that come after every net's (a pour's drops, a warm pad's leg, the reliefs) come after
-   these too. The price is asked node by node of the nearest routed copper there
+   What that is, exactly. The order is of the nets' own jobs (`make_net_jobs`), the ones that join
+   a net's pads. What is laid before any net is joined is laid there as before: the stated bypass
+   pairs and the stated near pairs (`--bypass`, `--near`), a named net's among them. A pair the
+   route plans as a pair stands with the pairs, first, and keeps that place where the pair is given
+   up in the run and its two nets are joined one by one; its two nets are named together or not at
+   all, on every board and in every run (where they are laid as a pair their centre line gives way
+   as they do). A net with a plane has no job of its own: its pads' drops (`drops`) stand before
+   every net's job, named or not. The jobs that stand after every net's (a pour's drops, a warm
+   pad's leg, the reliefs) stand after these too; in the rounds a leg is laid again at its own
+   net's place. The price is asked node by node of the nearest routed copper there
    (`field::Cell::dn1`): where that is the net's own copper, and for a via by another net's hole or
-   one that cuts another net's pour, it is `--rip`'s own. No price is over 4.0e6 a node
-   (`solve::yield_prices`): in the rounds, where the price grows by `--pressure`, the dearer of the
-   two stops there first (with the settings as they come, from about the twentieth round), and in
-   the end the three are one. What still clashes after the rounds is settled as before, the smaller
-   net laid again whichever it is (`negotiate::run`), and so is the mending. A net laid first in a
-   move (`laid_first`) pays nothing for any copper, named or not.
+   one that cuts another net's pour, it is `--rip`'s own. Neither price is over 4.0e6 before what
+   the node has worn multiplies it (`solve::yield_prices`, `Router::wear`): in the rounds, where
+   the price grows by `--pressure`, the dearer of the two stops there first (with the settings as
+   they come, from about the twentieth round), and from there on the two draw together. What still
+   clashes after the rounds is settled as before, the smaller net laid again whichever it is
+   (`negotiate::run`), and so is the mending. In the first pass of a route begun from copper that
+   stands, a pair's centre line and the nets the start is for (`laid_first`) pay nothing for any
+   copper, named or not. The run's note (`gives way`) says the names and the factor as they were
+   given, of the nets routed.
    **One tolerance** (`geom::SLACK`). KiCad's DRC lets a clearance be short by 0.5 um. astar lets its
    own be short by 0.4 um of that, the same in the grid's thresholds and in every exact check of a
    piece of track against what stands beside it, pads and routed copper alike (measured exactly, piece

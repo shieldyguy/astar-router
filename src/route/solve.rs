@@ -37,9 +37,10 @@ pub(crate) struct Ask {
 
 /// What a node in another net's copper costs a search (`Query::rip_cell`, `Query::rip_other`): `rip`
 /// between two nets of one kind; between two of which one gives way (`Router::slow`), `factor` times
-/// `rip` for the one that gives way and `rip` over `factor` for the other. No price is over 4.0e6 a
-/// node (a way's cost is kept in 32 bits): in the rounds, where `rip` grows, the dearer of the two
-/// stops there first, and in the end the three are one.
+/// `rip` for the one that gives way and `rip` over `factor` for the other. Neither is over 4.0e6 (a
+/// way's cost is kept in 32 bits; what a node has worn, `Router::wear`, multiplies the price after
+/// this): in the rounds, where `rip` grows, the dearer of the two stops there first, and from there
+/// on the two draw together.
 pub(crate) fn yield_prices(rip: f64, factor: f64, gives: bool) -> (u32, u32) {
     (rip.min(4.0e6) as u32, (if gives { rip * factor } else { rip / factor }).min(4.0e6) as u32)
 }

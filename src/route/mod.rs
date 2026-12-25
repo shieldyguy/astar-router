@@ -230,9 +230,9 @@ pub struct Router {
     pub(crate) shun: Vec<u16>,
     /// per net: it gives way (`Cfg::slow`): a line that is set and stays, which may be any length. It
     /// pays `Cfg::yield_mul` times more to stand in the copper of a net that does not give way, such a
-    /// net pays as many times less to stand in its copper, and it is laid after the others
-    /// (`negotiate::run`). A pair's centre line (`duo`) gives way where its two nets do. Empty where
-    /// no net is named
+    /// net pays as many times less to stand in its copper, and its own job stands after the other
+    /// nets' (`make_net_jobs`). A pair's centre line (`duo`) gives way where its two nets do. Empty
+    /// where no net is named
     pub(crate) slow: Vec<bool>,
     /// while a try of `mend` is on: every job routed in it (`route_job`; both nets of a pair,
     /// `route_duo`) and every job lifted in it (`lift`), whoever routes or lifts it (`touch`): what
@@ -464,12 +464,13 @@ pub fn check(sc: &Scene, cfg: &Cfg) -> Result<(), String> {
             }
         }
     }
-    // (a pair is one thing in the route: its two nets give way together or not at all)
+    // (a pair is one thing: its two nets give way together or not at all, on every board and in every
+    // run, whether or not this run lays them as a pair)
     let gives = |i: u16| cfg.slow.iter().any(|p| like(p, &sc.nets[i as usize].name));
     for pair in &sc.pairs {
         if gives(pair.p) != gives(pair.n) {
             let (one, other) = if gives(pair.p) { (pair.p, pair.n) } else { (pair.n, pair.p) };
-            return Err(format!("--slow {}: it is one net of the pair {}; name {} with it, or neither", sc.nets[one as usize].name, pair.name, sc.nets[other as usize].name));
+            return Err(format!("--slow names {}, one net of the pair {}, and not {}: name the two, or neither", sc.nets[one as usize].name, pair.name, sc.nets[other as usize].name));
         }
     }
     for (pad, to) in &cfg.near {

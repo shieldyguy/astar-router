@@ -662,6 +662,31 @@ fn an_area_follows_its_part_and_a_move_keeps_it() {
     }
 }
 
+/// A move takes a route's flags, the nets named to give way among them (`--slow`, `--yield`; the
+/// flags themselves are tests/slow.rs's). The board of `crossed`, drawn, with no rule: x is laid
+/// again by `astar move --again x`, x and d named, and the move's plan says the names and the
+/// factor as a route's does. A name no net of the board has is refused by a move as by a route.
+#[test]
+fn a_move_takes_the_nets_named_to_give_way() {
+    let (dir, drawn) = crossed("slow-move", 9.5, true);
+    beside(&dir, "drawn", false);
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    let notes = |plan: &str| -> Vec<String> {
+        let p = astar::json::parse(&std::fs::read_to_string(plan).unwrap()).unwrap();
+        p.get("notes").arr().iter().filter(|n| n.get("kind").s() == Some("gives way")).map(|n| n.get("detail").s().unwrap().to_string()).collect()
+    };
+    let (code, said) = astar(&["move", &drawn, "-o", &file("plain.kicad_pcb"), "--again", "x", "--plan", &file("plain.plan.json")]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert!(notes(&file("plain.plan.json")).is_empty(), "none named: {}", said);
+    let (code, said) = astar(&["move", &drawn, "-o", &file("again.kicad_pcb"), "--again", "x", "--slow", "x,d", "--yield", "8", "--plan", &file("again.plan.json")]);
+    assert_eq!(code, Some(0), "{}", said);
+    assert_eq!(notes(&file("again.plan.json")), ["named to give way, of the nets routed: d, x; 2 in all. --yield is 8"], "{}", said);
+    let (code, said) = astar(&["move", &drawn, "-o", &file("no.kicad_pcb"), "--again", "x", "--slow", "nope"]);
+    assert_eq!(code, Some(2), "{}", said);
+    assert!(said.contains("--slow nope: the board has no net of that name"), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// The board of `crossed` with two parts on the back: U2 at (5, 9.5), its courtyard 1 mm each way on
 /// the back, and U3 at (15, 9.5), which draws a courtyard on the front only.
 fn with_back_parts(bare: &str) {
