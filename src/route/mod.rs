@@ -746,7 +746,7 @@ impl Router {
             sc.nets[i].clearance = most;
         }
         // the pairs that run side by side, each with a net of its own for its centre line (`duo`)
-        let (duos, duo_notes) = duo::plan(&mut sc, cfg.skip.iter().any(|s| s == "pairs"));
+        let (duos, duo_notes) = duo::plan(&mut sc, !crate::passes::index("pairs").map_or(false, |i| crate::passes::on(&cfg, i)));
         let clr = sc.rules.clearance;
         let (minx, miny, maxx, maxy) = extent(&sc);
         // how far an object's distance must be known: the widest track's half-width plus its clearance, and

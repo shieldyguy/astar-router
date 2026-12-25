@@ -98,6 +98,13 @@ fn a_pass_that_runs_only_where_asked_is_asked_for_by_name_and_said() {
     let (code, err, plan) = astar(&["route", &fixture("exit_end.json")], true);
     assert_eq!(code, 0, "{}", err);
     assert!(!err.contains("asked for") && plan.contains("\"asked\": []"), "{}", err);
+    // asked for and left out: left out, and said as left out; asked for twice: said once
+    let (code, err, plan) = astar(&["route", &fixture("exit_end.json"), "--with", "exits", "--skip", "exits"], true);
+    assert_eq!(code, 0, "{}", err);
+    assert!(!err.contains("asked for") && plan.contains("\"asked\": []") && plan.contains("\"skipped\": [\"exits\"]"), "{}", err);
+    let (code, err, plan) = astar(&["route", &fixture("exit_end.json"), "--with", "exits", "--with", "exits"], true);
+    assert_eq!(code, 0, "{}", err);
+    assert!(err.contains("astar: passes asked for: exits\n") && plan.contains("\"asked\": [\"exits\"]"), "{}", err);
     // a pass that runs anyway cannot be asked for, nor can a name that is no pass
     for name in ["fences", "nope"] {
         let (code, err, plan) = astar(&["route", &fixture("exit_end.json"), "--with", name], true);

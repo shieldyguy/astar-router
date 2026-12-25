@@ -48,8 +48,10 @@ above, and within a stage in the order of `PASSES`.
 - **Finish**: the copper stands; redraw it (`Job::tracks`). Runs once, on the board that is kept. `arcs`.
 
 `astar --passes` lists them. A pass of `passes::ASKED` (`exits`) runs only where the run asks for it:
-`--with NAME` (`Cfg::with`), and the plan's `summary.asked` and a line on stderr say so; `passes::on`
-is the one place that says whether a run goes through a pass. `--skip NAME` (`Cfg::skip`) leaves one out; the plan's `summary.skipped`
+`--with NAME` (`Cfg::with`); `passes::on` is the one place that says whether a run goes through a pass.
+The plan's `summary.asked` and a line on stderr name the asked-for passes the board that is kept went
+through; a board kept from the routing without the style rules (`route::drive`) names them in
+`summary.skipped` instead. `--skip NAME` (`Cfg::skip`) leaves one out; the plan's `summary.skipped`
 and a line on stderr say so, and a pad whose pass was left out counts as not joined.
 
 **Seconds.** `Router::clock` holds seconds per pass (`Clock::enter(i)`, `leave()`; `passes::index(name)`

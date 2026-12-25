@@ -184,10 +184,10 @@ pub fn plan_json(r: &Router, note: &str, read_s: f64, total_s: f64) -> String {
     o
 }
 
-/// The passes this board was routed with because the run asked for them (`passes::ASKED`, `Cfg::with`):
-/// not one the board's routing left out.
-fn asked(r: &Router) -> Vec<&str> {
-    r.cfg.with.iter().map(|s| s.as_str()).filter(|s| !r.cfg.skip.iter().any(|k| k == s)).collect()
+/// The passes this board was routed with because the run asked for them (`passes::ASKED`, `Cfg::with`),
+/// each once: not one the board's routing left out (`passes::on`).
+fn asked(r: &Router) -> Vec<&'static str> {
+    crate::passes::ASKED.iter().copied().filter(|n| crate::passes::index(n).map_or(false, |i| crate::passes::on(&r.cfg, i))).collect()
 }
 
 /// A stated bypass pair as the run left it.

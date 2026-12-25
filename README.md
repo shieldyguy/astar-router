@@ -7,8 +7,8 @@ A library and one binary over it, Rust, no dependencies. A scene goes in, a plan
     target/release/astar route SCENE.json PLAN.json [-v] [--strict]
     target/release/astar scene IN.kicad_pcb [-o SCENE.json]      the board as a scene
     target/release/astar lay BOARD.kicad_pcb PLAN.json -o OUT.kicad_pcb      a plan laid on its board
-    target/release/astar --passes          the passes of a run, in order; --skip NAME leaves one out,
-                                           --with NAME asks for one that runs only where it is asked for
+    target/release/astar --passes          the passes of a run, in order (a route's --skip NAME leaves one out,
+                                           its --with NAME asks for one that runs only where it is asked for)
 
 It exits 0 when every net is joined, 1 when nets are open, 2 when the input could not be taken (and says
 why), 3 when a net is narrower than it asks in a stub at a pad and `--strict` was given. A net is never
