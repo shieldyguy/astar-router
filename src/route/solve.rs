@@ -158,8 +158,9 @@ impl Router {
             }
         }
         // free to go through other nets' copper, only what stays can stop a search: one that tried every
-        // node has seen that, one that stopped at its limit has not
-        self.no_way = matches!(last, Outcome::Exhausted) || self.walled_in(ask);
+        // node has seen that, one that stopped at its limit has not. Nor has one that kept off nets'
+        // copper (`shun`, in a later try of the mending): that copper does not stay, and the board is asked
+        self.no_way = (matches!(last, Outcome::Exhausted) && self.shun.is_empty()) || self.walled_in(ask);
         None
     }
 
@@ -527,6 +528,7 @@ mod tests {
         assert!(!ys.is_empty() && ys.iter().all(|&y| y > 4.75 && y < 5.15), "{:?}", ys);
         r.shun.push(net_of(&r, "Q"));
         assert!(r.solve(&a).is_none(), "with Q's copper kept off there is none");
+        assert!(!r.no_way, "which says nothing of the board: it leaves a way, and Q's copper does not stay");
         r.search.clear_targets();
     }
 
@@ -546,6 +548,7 @@ mod tests {
         assert!(clash && path.iter().any(|n| n.0 == 1), "a via inside the rule: the two nets' to settle");
         r.shun.push(net_of(&r, "Q"));
         assert!(r.solve(&a).is_none(), "with Q's copper kept off there is none");
+        assert!(!r.no_way, "which says nothing of the board: it leaves a way, and Q's copper does not stay");
         r.search.clear_targets();
     }
 
