@@ -297,6 +297,84 @@ fn what_a_scene_says_of_an_area_is_read_or_refused() {
     }
 }
 
+/// The pair's board of tests/scenes/pair.json (30 x 12 mm, a connector's two pads at the left and a
+/// chip's two at the right, DP above DM at both, the pair 0.2 mm wide and 0.2 apart), with a class for
+/// each of its two nets and areas.
+fn pair_board(class: (&str, &str), areas: &[String]) -> String {
+    let pad = |r: &str, num: &str, net: &str, x: f64, y: f64| {
+        format!(
+            r#"{{"ref": "{}", "num": "{}", "net": "{}", "at": [{}, {}], "fp": [{}, 6], "size": [1.0, 0.4], "tht": false, "side": "F", "shape": {{"poly": [[{}, {}], [{}, {}], [{}, {}], [{}, {}]]}}}}"#,
+            r,
+            num,
+            net,
+            x,
+            y,
+            x,
+            x - 0.5,
+            y - 0.2,
+            x + 0.5,
+            y - 0.2,
+            x + 0.5,
+            y + 0.2,
+            x - 0.5,
+            y + 0.2
+        )
+    };
+    format!(
+        r#"{{"version": 2, "stack": {{"copper": ["F.Cu", "B.Cu"]}},
+           "rules": {{"track": 0.2, "clearance": 0.15, "via": 0.6, "drill": 0.3, "edge": 0.3, "hole_clearance": 0.25, "hole_to_hole": 0.25}},
+           "classes": [{{"name": "LOUD"}}],
+           "outline": [{{"line": [0, 0, 30, 0]}}, {{"line": [30, 0, 30, 12]}}, {{"line": [30, 12, 0, 12]}}, {{"line": [0, 12, 0, 0]}}],
+           "nets": [{{"name": "DP", "class": "{}"}}, {{"name": "DM", "class": "{}"}}],
+           "pads": [{}, {}, {}, {}],
+           "pairs": [{{"name": "USB", "p": "DP", "n": "DM", "width": 0.2, "gap": 0.2}}],
+           "keepouts": [{}]}}"#,
+        class.0,
+        class.1,
+        pad("J1", "1", "DP", 4.0, 5.6),
+        pad("J1", "2", "DM", 4.0, 6.4),
+        pad("U1", "1", "DP", 26.0, 5.6),
+        pad("U1", "2", "DM", 26.0, 6.4),
+        areas.join(", ")
+    )
+}
+
+/// What the plan says of its pair.
+fn pair_said(plan: &J) -> String {
+    plan.get("notes").arr().iter().find(|n| n.get("kind").s() == Some("pair")).map(|n| n.get("detail").s().unwrap().to_string()).unwrap_or_default()
+}
+
+/// A differential pair and an area on the front across its straight run. With no area the two tracks
+/// run through where it will be, side by side. With the area closed to the class of both, or of the
+/// one or of the other alone, no track or via of a net it keeps out lies in it, whichever net the
+/// pair's line is sought for, and the judge finds nothing; the plan laid with no area, judged with the
+/// area, has each net the area keeps out named and no other.
+#[test]
+fn the_two_tracks_of_a_pair_keep_out_of_an_area_that_keeps_their_nets_out() {
+    let (x, y) = ((13.0, 17.0), (4.0, 8.0));
+    let sq = square(x, y);
+    let (bare, open) = plan_of(&pair_board(("LOUD", "LOUD"), &[]));
+    assert!(open.is_empty() && pair_said(&bare).starts_with("laid as a pair on F.Cu"), "{:?} {}", open, pair_said(&bare));
+    assert!(air(&bare, "DP", "F.Cu", &sq) < -TOL && air(&bare, "DM", "F.Cu", &sq) < -TOL);
+    for (class, kept) in [(("LOUD", "LOUD"), &["DP", "DM"][..]), (("LOUD", "Default"), &["DP"][..]), (("Default", "LOUD"), &["DM"][..])] {
+        let closed = pair_board(class, &[area("off", "F.Cu", x, y, r#", "class": "LOUD""#)]);
+        let (plan, open) = plan_of(&closed);
+        assert!(open.is_empty(), "{:?}: open {:?}", class, open);
+        for net in kept {
+            let (track, via) = (air(&plan, net, "F.Cu", &sq), via_air(&plan, net, &sq));
+            assert!(track > -TOL && via > -TOL, "{:?}: {} stands {:.4} (tracks) and {:.4} (vias) from the area; the pair: {}", class, net, track, via, pair_said(&plan));
+        }
+        let rep = judged(&closed, &plan);
+        assert!(rep.clean(), "{:?}: {}", class, said(&rep));
+        let rep = judged(&closed, &bare);
+        assert!(rep.findings.iter().all(|f| f.kind == "keepout" && kept.contains(&f.net.as_str())), "{:?}: {}", class, said(&rep));
+        assert!(kept.iter().all(|net| rep.findings.iter().any(|f| f.net == *net)), "{:?}: {}", class, said(&rep));
+    }
+    // with both of the class the two go round the area as a pair still
+    let (plan, _) = plan_of(&pair_board(("LOUD", "LOUD"), &[area("off", "F.Cu", x, y, r#", "class": "LOUD""#)]));
+    assert!(pair_said(&plan).starts_with("laid as a pair on F.Cu"), "{}", pair_said(&plan));
+}
+
 // ---- a board: the rule of the .kicad_dru, the route, the check, a move ----
 
 fn astar(args: &[&str]) -> (Option<i32>, String) {
@@ -361,7 +439,14 @@ fn crossed(name: &str, u1_y: f64, drawn: bool) -> (PathBuf, String) {
 }
 
 const PRO: &str = r#"{"net_settings": {"classes": [{"name": "Default", "clearance": 0.2, "track_width": 0.2, "priority": 2147483647}, {"name": "LOUD", "clearance": 0.2, "track_width": 0.2, "priority": 0}], "netclass_assignments": {"x": ["LOUD"], "m": ["LOUD"]}}}"#;
-const RULE: &str = "(version 1)\n(rule \"under\"\n\t(condition \"A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && (A.intersectsFrontCourtyard('U1') || A.intersectsFrontCourtyard('U9')) && A.NetName != 'm'\")\n\t(constraint disallow track via))\n";
+const RULE: &str = "(version 1)\n(rule \"under\"\n\t(condition \"A.NetClass == 'LOUD' && A.existsOnLayer('F.Cu') && A.intersectsFrontCourtyard('U1') && A.NetName != 'm'\")\n\t(constraint disallow track via))\n";
+
+/// The rule with U9 named beside U1, in one bracket.
+fn rule2() -> String {
+    let both = RULE.replace("A.intersectsFrontCourtyard('U1')", "(A.intersectsFrontCourtyard('U1') || A.intersectsFrontCourtyard('U9'))");
+    assert_ne!(both, RULE);
+    both
+}
 
 /// The project and, where `ruled`, the rule beside a board of the folder.
 fn beside(dir: &std::path::Path, stem: &str, ruled: bool) {
@@ -432,7 +517,8 @@ fn stands(sc: &Scene, net: &str, x: (f64, f64), y: (f64, f64)) -> f64 {
 /// but for a net, is read as an area: the part's courtyard on its side, by the rule's name and the
 /// part's. The route keeps it and the check judges it: x (LOUD) goes round U1's courtyard, d (of no
 /// class) and m (LOUD, let in) run through it, and the board routed with no rule, judged with the rule,
-/// has x's track in the area and nothing else. A part the rule names that is not on the board is said.
+/// has x's track in the area and nothing else. A part the rule names that is not on the board: the
+/// rule keeps nothing out there, and that is said NOT HELD TO, with exit 5.
 #[test]
 fn a_rule_that_closes_a_courtyard_to_a_class_is_read_kept_and_judged() {
     let (dir, bare) = crossed("rule", 6.0, false);
@@ -457,11 +543,22 @@ fn a_rule_that_closes_a_courtyard_to_a_class_is_read_kept_and_judged() {
     let m = sc.nets.iter().position(|n| n.name == "m").unwrap() as u16;
     assert_eq!((k.name.as_str(), k.layers.as_slice(), k.class.map(|c| sc.classes[c].name.as_str()), k.lets.as_slice(), k.net), ("under (U1)", &[0usize][..], Some("LOUD"), &[m][..], 0));
     assert!(k.forbid.tracks && k.forbid.vias && !k.forbid.zones && !k.forbid.pads && !k.forbid.footprints);
-    // the route keeps it, says nothing is unheld, and says the part that is not there
+    // the route keeps it and says nothing is unheld
     let (code, said) = astar(&["route", &bare, "-o", &file("ruled.kicad_pcb"), "--plan", &file("ruled.json"), "--scene", &file("scene.json")]);
     assert_eq!(code, Some(0), "{}", said);
-    assert!(!said.contains("NOT HELD TO"), "{}", said);
-    assert!(said.contains("the custom rule \"under\" names a part that is not on the board or draws no courtyard on its own side: U9"), "{}", said);
+    assert!(!said.contains("NOT HELD TO") && !said.contains("the custom rule"), "{}", said);
+    // the rule with U9 beside U1, a part the board does not have: U1's area and the routed board as
+    // before, and the run says what the rule does not keep, by the rule's name and the part's, and ends 5
+    std::fs::write(dir.join("bare.kicad_dru"), rule2()).unwrap();
+    let rd = astar::io::read(&bare).unwrap();
+    let unkept = "the custom rule \"under\" names a part that is not on the board or draws no courtyard on its own side: U9. The rule keeps nothing out there, in KiCad's DRC as here (a part's reference is matched with regard to case)";
+    assert_eq!((rd.doubts.as_slice(), rd.to_scene().unwrap().keepouts.len()), (&[unkept.to_string()][..], 1));
+    assert!(!rd.notes.iter().any(|n| n.contains("the custom rule")), "{:?}", rd.notes);
+    let (code, said) = astar(&["route", &bare, "-o", &file("two.kicad_pcb")]);
+    assert_eq!(code, Some(5), "{}", said);
+    assert_eq!(said.lines().filter(|l| l.contains("NOT HELD TO")).collect::<Vec<_>>(), [format!("astar: NOT HELD TO: {}.", unkept)], "{}", said);
+    assert!(std::fs::read(file("two.kicad_pcb")).unwrap() == std::fs::read(file("ruled.kicad_pcb")).unwrap(), "the board is the one routed with U1 alone named");
+    beside(&dir, "bare", true);
     let sc = scene(&file("ruled.kicad_pcb"));
     assert!(stands(&sc, "x", x, y) > -TOL, "x stands {:.4} from the courtyard", stands(&sc, "x", x, y));
     assert!(stands(&sc, "d", x, y) < -TOL && stands(&sc, "m", x, y) < -TOL);
@@ -589,8 +686,8 @@ fn a_part_on_the_back_gives_the_courtyard_of_its_side_and_a_layer_goes_by_the_bo
     let rule = |layer: &str| std::fs::write(dir.join("bare.kicad_dru"), format!("(version 1)\n(rule \"below\"\n\t(condition \"A.NetClass == 'LOUD' && A.existsOnLayer('{}') && (A.intersectsFrontCourtyard('U2') || A.intersectsFrontCourtyard('U3'))\")\n\t(constraint disallow track via))\n", layer)).unwrap();
     let held = |what: &str| {
         let rd = astar::io::read(&bare).unwrap();
-        assert!(rd.doubts.is_empty(), "{}: {:?}", what, rd.doubts);
-        assert!(rd.notes.iter().any(|n| n.contains("the custom rule \"below\" names a part that is not on the board or draws no courtyard on its own side: U3")), "{}: {:?}", what, rd.notes);
+        assert_eq!(rd.doubts, ["the custom rule \"below\" names a part that is not on the board or draws no courtyard on its own side: U3. The rule keeps nothing out there, in KiCad's DRC as here (a part's reference is matched with regard to case)"], "{}", what);
+        assert!(!rd.notes.iter().any(|n| n.contains("the custom rule")), "{}: {:?}", what, rd.notes);
         let sc = rd.to_scene().unwrap_or_else(|e| panic!("{}: {}", what, e));
         assert_eq!(sc.keepouts.len(), 1, "{}", what);
         let k = &sc.keepouts[0];
@@ -824,8 +921,10 @@ fn a_courtyard_drawn_as_two_outlines_is_one_area_in_the_line() {
     assert!(lines.len() == 1, "{}", said);
     assert!(lines[0].starts_with("astar: IN AN AREA: 1 piece of copper the board came with lies in an area that keeps it out: of x, in \"under (U1)\"; the first, of x, at (8.50, 5.40), on F.Cu. It stays as it came,"), "{}", said);
     assert!(lines[0].ends_with("astar move --again NET lays a net again outside the area, or says why it does not"), "{}", said);
-    // with U9 on the board, x's track through its courtyard too: three keep-outs, two areas by name
+    // with U9 on the board and in the rule, x's track through its courtyard too: three keep-outs, two
+    // areas by name
     add(&drawn, &part("U9", (15.0, 6.0), (0.0, 1.5), "v", Some((1.0, 2.0)), 400));
+    std::fs::write(dir.join("drawn.kicad_dru"), rule2()).unwrap();
     let (code, said) = astar(&["route", &drawn, "-o", &file("two.kicad_pcb")]);
     assert_eq!(code, Some(5), "{}", said);
     let lines: Vec<&str> = said.lines().filter(|l| l.contains("IN AN AREA")).collect();
@@ -1124,7 +1223,8 @@ fn a_rule_that_closes_a_named_area_to_a_class_is_read_kept_and_judged() {
 
 /// An area is closed on the layers its zone is drawn on. A zone on the back: a track of the class on
 /// the front runs across it, and a via of the class that passes the back does not stand in it. A zone
-/// on both layers keeps the class out on both. Of copper the board came with, a track on a layer the
+/// on both layers keeps the class out on both: where every track has to pass on the back, the
+/// class's passes outside the area there. Of copper the board came with, a track on a layer the
 /// zone is not on is not in the area, and a via is in it where it passes a layer of the zone: a via
 /// through the board in any area, a blind one in the areas of the layers it reaches and no other.
 #[test]
@@ -1175,6 +1275,23 @@ fn an_area_is_closed_on_the_layers_its_zone_is_drawn_on() {
     let (code, said) = astar(&["check", &file("scene.json"), &file("ruled.json")]);
     assert_eq!(code, Some(0), "{}", said);
     std::fs::remove_dir_all(&dir).ok();
+    // on both layers, with a wall across the front that keeps every net's track out, so each has to
+    // pass on the back: x passes outside the area there, d and m inside it
+    let (dir, bare) = crossed("area-wall", 9.5, false);
+    let file = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    add(&bare, &[zone("keep", &["F.Cu", "B.Cu"], x, y, &[], None, 5000), zone("wall", &["F.Cu"], (9.8, 10.2), (0.0, 12.0), &["tracks"], None, 5001)].concat());
+    beside(&dir, "bare", false);
+    off(&dir, "bare", KEEP);
+    let (code, said) = astar(&["route", &bare, "-o", &file("ruled.kicad_pcb"), "--plan", &file("ruled.json"), "--scene", &file("scene.json")]);
+    assert_eq!(code, Some(0), "{}", said);
+    let sc = scene(&file("ruled.kicad_pcb"));
+    let k = sc.nets.iter().position(|n| n.name == "x").unwrap() as u16;
+    assert!(sc.copper.tracks.iter().any(|t| t.net == k && t.layer == 1), "x has track on the back");
+    assert!(stands(&sc, "x", x, y) > -TOL && stands_on(&sc, "x", 1, x, y) > -TOL, "x stands {:.4} from the area on the front and {:.4} on the back", stands(&sc, "x", x, y), stands_on(&sc, "x", 1, x, y));
+    assert!(stands_on(&sc, "d", 1, x, y) < -TOL && stands_on(&sc, "m", 1, x, y) < -TOL, "d and m pass on the back inside the area");
+    let (code, said) = astar(&["check", &file("scene.json"), &file("ruled.json")]);
+    assert_eq!(code, Some(0), "{}", said);
+    std::fs::remove_dir_all(&dir).ok();
     // four layers, the three drawn across on the front, and a blind via of x's from the front to the
     // first inner layer: in an area of that inner layer, in none of the back's
     for (layer, shut) in [("In1.Cu", true), ("B.Cu", false), ("In2.Cu", false), ("F.Cu", true)] {
@@ -1202,9 +1319,10 @@ fn an_area_is_closed_on_the_layers_its_zone_is_drawn_on() {
 /// What a rule on areas names. Every zone of the name is the rule's, whatever else it is: two of one
 /// name, a rule area that keeps out vias for every net, a pour, a zone a footprint carries. A name
 /// goes with regard to case, as KiCad matches a zone's. A name that no zone on a copper layer has is
-/// said in a note and the rule holds of the others; the rule areas that keep nothing out and that no
-/// rule names are still said as not in the scene. A class the project does not have, or a net let in
-/// by a pattern: the rule is not read, and is said as any that may ask more than is kept.
+/// said NOT HELD TO, with exit 5: the rule keeps nothing out there, and it holds of the others. The
+/// rule areas that keep nothing out and that no rule names are still said as not in the scene. A class
+/// the project does not have or writes in another case, a net let in by a pattern, the function's name
+/// in another case: the rule is not read, and is said as any that may ask more than is kept.
 #[test]
 fn what_a_rule_on_areas_names_is_every_zone_of_the_name_and_what_is_not_there_is_said() {
     let (dir, bare) = crossed("area-names", 9.5, false);
@@ -1213,8 +1331,9 @@ fn what_a_rule_on_areas_names_is_every_zone_of_the_name_and_what_is_not_there_is
     let boxes = |sc: &Scene| -> Vec<(String, Vec<usize>, ((f64, f64), (f64, f64)), bool)> { sc.keepouts.iter().map(|k| (k.name.clone(), k.layers.clone(), box_of(k), k.class.is_some())).collect() };
     let (a, b, c) = (((3.0, 4.0), (1.0, 2.0)), ((5.0, 6.0), (1.0, 2.0)), ((7.0, 8.0), (1.0, 2.0)));
     add(&bare, &[zone("keep", &["F.Cu"], a.0, a.1, &[], None, 5000), zone("keep", &["B.Cu"], b.0, b.1, &[], None, 5001), zone("other one", &["F.Cu"], c.0, c.1, &[], None, 5002), zone("silk", &["F.SilkS"], c.0, c.1, &[], None, 5003)].concat());
-    // two zones of the name: two areas of one name, each on its zone's layer; the third, named by no
-    // rule, is still said as not in the scene (the one on the silk is on no copper layer: not counted)
+    // two zones of the name: two areas of one name, each on its zone's layer. The third, named by no
+    // rule, is still said as not in the scene, and with it the one on the silk: that count is of every
+    // rule area that keeps out neither tracks nor vias, whatever layers it is on
     off(&dir, "bare", "A.NetClass == 'LOUD' && A.intersectsArea('keep')");
     let rd = astar::io::read(&bare).unwrap();
     assert!(rd.doubts.is_empty() && !rd.notes.iter().any(|n| n.contains("the custom rule")), "{:?} {:?}", rd.doubts, rd.notes);
@@ -1226,8 +1345,10 @@ fn what_a_rule_on_areas_names_is_every_zone_of_the_name_and_what_is_not_there_is
     assert!(rd.doubts.is_empty() && !rd.notes.iter().any(|n| n.contains("the custom rule")), "{:?} {:?}", rd.doubts, rd.notes);
     assert!(rd.notes.iter().any(|n| *n == format!("1 {}", IDLE)), "{:?}", rd.notes);
     assert_eq!(boxes(&rd.to_scene().unwrap()), [("off (other one)".to_string(), vec![0], c, true), ("off (keep)".to_string(), vec![0], a, true), ("off (keep)".to_string(), vec![1], b, true)]);
-    // a name no zone has, a name in another case, a zone that is on no copper layer: said, each in
-    // quotes, and the rule holds of what it does name
+    // a name no zone has, a name in another case, a zone that is on no copper layer: the board is not
+    // held to what the rule is for there, and that is said by the rule's name and each such name in
+    // quotes, not in a note. The rule holds of what it does name; the route writes its board and ends 5
+    let nothing = "The rule keeps nothing out there, in KiCad's DRC as here (a zone's name is matched with regard to case)";
     for (cond, said, areas) in [
         ("A.NetClass == 'LOUD' && A.intersectsArea('nosuch')", none("\"nosuch\"", 1), 0),
         ("A.NetClass == 'LOUD' && A.intersectsArea('Keep')", none("\"Keep\"", 1), 0),
@@ -1237,19 +1358,37 @@ fn what_a_rule_on_areas_names_is_every_zone_of_the_name_and_what_is_not_there_is
     ] {
         off(&dir, "bare", cond);
         let rd = astar::io::read(&bare).unwrap();
-        assert!(rd.doubts.is_empty(), "{}: {:?}", cond, rd.doubts);
-        assert_eq!(rd.notes.iter().filter(|n| n.contains("the custom rule")).collect::<Vec<_>>(), [&said], "{}", cond);
+        assert_eq!(rd.doubts, [format!("{}. {}", said, nothing)], "{}", cond);
+        assert!(!rd.notes.iter().any(|n| n.contains("the custom rule")), "{}: {:?}", cond, rd.notes);
         assert_eq!(rd.to_scene().unwrap().keepouts.len(), areas, "{}", cond);
+        let out = dir.join("ruled.kicad_pcb");
+        std::fs::remove_file(&out).ok();
+        let (code, told) = astar(&["route", &bare, "-o", out.to_str().unwrap()]);
+        assert_eq!((code, out.exists()), (Some(5), true), "{}: {}", cond, told);
+        assert_eq!(told.lines().filter(|l| l.contains("NOT HELD TO")).collect::<Vec<_>>(), [format!("astar: NOT HELD TO: {}. {}.", said, nothing)], "{}: {}", cond, told);
     }
-    // a class the project does not have, a net let in by a pattern: not read, and said. The area is
-    // then neither in the scene nor counted with those no rule names: the rule's line says it
-    for cond in ["A.NetClass == 'NOSUCH' && A.intersectsArea('other one')", "A.NetClass == 'LOUD' && A.intersectsArea('other one') && A.NetName != 'm*'"] {
+    // a class the project does not have, the project's class in another case (KiCad matches a class
+    // without regard to case; astar reads it as the project writes it), a net let in by a pattern: not
+    // read, and said as a rule KiCad will hold the board to. The area is then neither in the scene nor
+    // counted with those no rule names: the rule's line says it
+    for cond in ["A.NetClass == 'NOSUCH' && A.intersectsArea('other one')", "A.NetClass == 'loud' && A.intersectsArea('other one')", "A.NetClass == 'LOUD' && A.intersectsArea('other one') && A.NetName != 'm*'"] {
         off(&dir, "bare", cond);
         let rd = astar::io::read(&bare).unwrap();
         assert!(rd.doubts.iter().any(|d| d.contains("off") && d.contains("disallow")), "{}: {:?}", cond, rd.doubts);
         assert!(rd.notes.iter().any(|n| *n == format!("3 {}", IDLE)), "{}: {:?}", cond, rd.notes);
         assert!(rd.to_scene().unwrap().keepouts.is_empty(), "{}", cond);
+        let out = dir.join("ruled.kicad_pcb");
+        let (code, told) = astar(&["route", &bare, "-o", out.to_str().unwrap()]);
+        assert_eq!(code, Some(5), "{}: {}", cond, told);
+        assert_eq!(told.lines().filter(|l| l.contains("NOT HELD TO")).collect::<Vec<_>>(), ["astar: NOT HELD TO: 1 custom rules of the .kicad_dru are not read, and may ask more than astar keeps: \"off\" (disallow). KiCad's DRC will hold the board to it."], "{}: {}", cond, told);
     }
+    // the function's name in another case, which KiCad takes: no rule of this kind, so not read and
+    // said, and the area it would name is counted with those no rule names
+    off(&dir, "bare", "A.NetClass == 'LOUD' && A.IntersectsArea('other one')");
+    let rd = astar::io::read(&bare).unwrap();
+    assert!(rd.doubts.iter().any(|d| d.contains("off") && d.contains("disallow")), "{:?}", rd.doubts);
+    assert!(rd.notes.iter().any(|n| *n == format!("4 {}", IDLE)), "{:?}", rd.notes);
+    assert!(rd.to_scene().unwrap().keepouts.is_empty());
     std::fs::remove_dir_all(&dir).ok();
     // a rule area that keeps vias out for every net, a pour of d's, and a zone U1 carries, each named:
     // the rule's area beside what the zone is anyway (the keep-out of every net's vias stays as it was)

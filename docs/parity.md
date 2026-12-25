@@ -70,24 +70,29 @@ The reader's notes (`source.notes`, and `astar: board:` lines on stderr) name wh
   vias, with `class` X and `lets` the nets N (`keepouts`), made where the part stands each time a board
   is read: after a part is moved the area is where the part is. X is a class of the project as written
   and L a copper layer of the board, by its canonical name or by the board's own name for it (the
-  scene carries the canonical one), else the rule is not read. A net N is matched without regard to
+  scene carries the canonical one), else the rule is not read. KiCad matches a class, and takes a
+  function's name (`A.IntersectsArea`), without regard to case; astar reads both as written, so a
+  rule that writes either in another case is not read, and is said. A net N is matched without regard to
   case, as KiCad compares names; a name that is no net of the board lets nothing in, in KiCad as
   here, and is said in a note. KiCad reads a name with `*` or `?` in it as a pattern: a rule that
   lets in such a name, or names such a layer (`'*.Cu'`), is not read. A reference is a plain one: a
   wildcard, a library id and `${Class:NAME}` are not read. A named part that is not on the board, or
-  draws no courtyard on its own side, is said in a note and the rule holds of the others.
+  draws no courtyard on its own side, has nothing copper can be in, in KiCad's DRC as here: it is
+  said `NOT HELD TO`, by the rule's name and the part, with exit 5, and the rule holds of the others.
   An area NAME is every zone of that name that is on a copper layer, the board's own and those a
   footprint carries, whatever else the zone is (a rule area that keeps something out or nothing, a
   pour): each is a keep-out named `RULE (NAME)` on the copper layers the zone is drawn on, its outline
   as drawn with its holes cut in, that forbids tracks and vias, with `class` X and `lets` the nets N.
   This is KiCad's `intersectsArea` (pcbexpr_functions.cpp, `searchAreas` and `collidesWithArea`, and
-  KiCad 10.0.6's DRC on a board of twenty-one such rules): a track is in an area when it overlaps the
+  KiCad 10.0.6's DRC on a board of twenty-five such rules): a track is in an area when it overlaps the
   outline on a layer of the zone, a via when it does on a layer it passes; a zone's name is matched
-  with regard to case, where a net's and a class's are matched without. KiCad draws the outline in by
+  with regard to case, where a net's and a class's are matched without, and a function's name is
+  taken without. KiCad draws the outline in by
   half a micron before it looks, so copper that only touches it is out; astar keeps copper a micron
   off the outline as drawn, as off any keep-out. The area is the board's and stays where it is drawn;
   a zone a footprint carries is read where its part stands. A name that no zone on a copper layer has
-  is said in a note, by the rule's name, and the rule holds of the others. Not read: a name KiCad
+  keeps nothing out, in KiCad's DRC as here: it is said `NOT HELD TO`, by the rule's name and the
+  name, with exit 5, and the rule holds of the others. Not read: a name KiCad
   takes as something other than a zone's name (`A` or `B`, the rule's own two items; 36 hex digits
   and dashes, a zone's uuid; a name with `*` or `?`, a pattern), and a layer beside an area
   (`A.existsOnLayer('L') && A.intersectsArea('NAME')` holds of a via that is on L and passes a layer

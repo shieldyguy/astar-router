@@ -14,7 +14,9 @@ pub struct Read {
     pub scene: J,
     pub board: Board,
     pub notes: Vec<String>,
-    /// what the board asks that was not read and KiCad may hold the routed board to (`exit::UNSURE`)
+    /// what the routed board is not held to, each said whole (`exit::UNSURE`): what the board asks that
+    /// was not read and KiCad may hold it to, and a part or an area a rule names that the board does not
+    /// have
     pub doubts: Vec<String>,
     /// each part's courtyards as KiCad reads them (`Feet::yards`)
     pub yards: Vec<(String, bool, Vec<Vec<(f64, f64)>>)>,
@@ -387,7 +389,13 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
                 Place::Yards { .. } => none.join(" "),
                 Place::Areas(_) => none.iter().map(|x| format!("\"{}\"", x)).collect::<Vec<_>>().join(" "),
             };
-            b.note(format!("the custom rule \"{}\" names {}: {}", r.name, which, list));
+            // (a doubt, not a note: the rule was written to keep copper out of a place and does not, by
+            // KiCad's DRC or here, and whoever reads the exit alone would take the rule as kept)
+            let by = match &r.place {
+                Place::Yards { .. } => "a part's reference",
+                Place::Areas(_) => "a zone's name",
+            };
+            b.doubt(format!("the custom rule \"{}\" names {}: {}. The rule keeps nothing out there, in KiCad's DRC as here ({} is matched with regard to case)", r.name, which, list, by));
         }
     }
     // a rule that was not read and may ask more than the router keeps anyway is a doubt about the routed
@@ -400,7 +408,7 @@ pub fn from_text(text: String, mut pro: Project, file: &str) -> Result<Read, Str
         b.note(format!("{} custom rules of the .kicad_dru are not read; they ask no more than is kept anyway: {}", less.len(), list(&less)));
     }
     if !more.is_empty() {
-        b.doubt(format!("{} custom rules of the .kicad_dru are not read, and may ask more than astar keeps: {}", more.len(), list(&more)));
+        b.doubt(format!("{} custom rules of the .kicad_dru are not read, and may ask more than astar keeps: {}. KiCad's DRC will hold the board to it", more.len(), list(&more)));
     }
     let odd = pro.odd_patterns(&all);
     if !odd.is_empty() {

@@ -205,7 +205,7 @@ pub fn route_board(run: &BoardRun, cfg: &Cfg) -> i32 {
         eprintln!("{}", line);
     }
     for d in &rd.doubts {
-        eprintln!("astar: NOT HELD TO: {}. KiCad's DRC will hold the board to it.", d);
+        eprintln!("astar: NOT HELD TO: {}.", d);
     }
     if faults > 0 {
         return crate::exit::FAULT;
