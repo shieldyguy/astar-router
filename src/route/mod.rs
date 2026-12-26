@@ -1095,7 +1095,7 @@ impl Router {
             front_path: std::cell::RefCell::new(None),
             stubs: Vec::new(),
             pinches: Vec::new(),
-            stats: Stats { build_s: 0.0, route_s: 0.0, routings: 0, rips: 0, rounds: 0, fences: 0, corners: 0, rounded: 0, search_s: 0.0, lay_s: 0.0, lift_s: 0.0, cut_s: 0.0, cuts: 0, last_asked: 0, last_kept: 0, last_mm: 0.0, last_vias: 0, last_twice: false },
+            stats: Stats { build_s: 0.0, route_s: 0.0, routings: 0, rips: 0, rounds: 0, fences: 0, corners: 0, rounded: 0, search_s: 0.0, lay_s: 0.0, lift_s: 0.0, cut_s: 0.0, cuts: 0, last_asked: 0, last_kept: 0, last_again: 0, last_again_kept: 0, last_mm: 0.0, last_vias: 0, last_twice: false },
             t0,
         };
         if copper_pads > 0 {

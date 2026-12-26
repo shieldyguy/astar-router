@@ -308,9 +308,10 @@ pub fn lines(r: &Router, note: &str, read_s: f64, total_s: f64, verbose: bool) -
         // (a better way may trade track for vias, or vias for track)
         let by = |less: bool| if less { "less" } else { "more" };
         out.push(format!(
-            "astar: last: {} of {} jobs laid once more on the finished board took a better way: {:.1} mm of track {} and {} vias {}{}",
+            "astar: last: {} of {} jobs laid once more on the finished board took a better way{}: {:.1} mm of track {} and {} vias {}{}",
             r.stats.last_kept,
             r.stats.last_asked,
+            if r.stats.last_again > 0 { format!(", and so did {} of {} asked again", r.stats.last_again_kept, r.stats.last_again) } else { String::new() },
             r.stats.last_mm.abs(),
             by(r.stats.last_mm >= 0.0),
             r.stats.last_vias.abs(),
