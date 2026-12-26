@@ -399,7 +399,9 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   `--skip last` leaves it out; `-v` says how many took a better way). Then the jobs are gone
   through once more, in that order as it then stands: a job that takes a better way leaves copper
   behind, room a job asked before it did not have. A job since whose asking no way has been kept
-  is not asked again (the board is as it was, and the search would lay what it laid). Once more
+  is not asked again (the board is as it was, and the search would lay what it laid). Asked again,
+  a job keeps its new way only where the track is also no longer (`lay_again`): a via saved pays
+  for longer track the first time a job is asked, and not the second. Once more
   and no further: a job that only a way kept in the second going could help is not asked a third
   time (`-v` says how many were asked again, and how many of those took a better way). A way that
   takes up copper the

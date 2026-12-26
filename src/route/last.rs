@@ -9,14 +9,16 @@
 //! A job that takes a better way leaves copper behind, and that is room a job asked before it had
 //! not. So the jobs are gone through twice: every one is asked, and then every one once more, but
 //! for a job since whose asking no way has been kept: on the board as it stood when it was asked
-//! the search lays what it laid then.
+//! the search lays what it laid then. Asked once more, a job keeps its new way only where the track
+//! is also no longer: a via saved pays for longer track the first time a job is asked, and not the
+//! second.
 
 use super::Router;
 use crate::passes::{Pass, Step};
 
 pub const PASS: Pass = Pass {
     name: "last",
-    about: "when every net is joined and drawn, each is lifted and routed once more on the board as it stands, touching nothing, the one furthest over its straight way first; its new way is kept where it costs less, and a job is asked once more where a way has been kept since it was asked",
+    about: "when every net is joined and drawn, each is lifted and routed once more on the board as it stands, touching nothing, the one furthest over its straight way first; its new way is kept where it costs less, and a job is asked once more where a way has been kept since it was asked, its new way then kept only where the track is also no longer",
     step: Step::Late(Router::lay_last),
 };
 
@@ -77,9 +79,11 @@ impl Router {
     /// as it was: no more pads open, every job touched done as before with none open for want of room
     /// (`for_room`) and none in a clash, and no copper the board came with taken up; and, where the
     /// way is asked of the pours (`careful`: the jobs that leaned on fill gone before the pass), no
-    /// pour parted (`parts_a_pour`). Then: Some of the track and the vias saved, and the jobs touched.
-    /// Else everything touched goes back as it was.
-    fn lay_again(&mut self, j: usize, careful: Option<&[usize]>) -> Option<(f64, i64, Vec<usize>)> {
+    /// pour parted (`parts_a_pour`). A job asked again (`again`: the second going of `ask_each`) keeps
+    /// its new way only where the lot's track is also no longer: there a via saved does not pay for
+    /// track. Then: Some of the track and the vias saved, and the jobs touched. Else everything
+    /// touched goes back as it was.
+    fn lay_again(&mut self, j: usize, careful: Option<&[usize]>, again: bool) -> Option<(f64, i64, Vec<usize>)> {
         let open = self.open_pads();
         let was = self.keep();
         let mut touched: Vec<usize> = Vec::new();
@@ -97,7 +101,7 @@ impl Router {
             vias += then.1 as i64 - job.vias.len() as i64;
             whole &= job.done == then.2 && !self.for_room(k) && !self.clashing(k) && !was.stands(k);
         }
-        let better = whole && mm + self.cfg.via_mm * vias as f64 > 1e-6 && !careful.map_or(false, |stale| self.parts_a_pour(stale));
+        let better = whole && mm + self.cfg.via_mm * vias as f64 > 1e-6 && (!again || mm > -1e-6) && !careful.map_or(false, |stale| self.parts_a_pour(stale));
         if !better {
             self.put_back(was, &touched);
         }
@@ -173,9 +177,10 @@ impl Router {
     /// want of it has it. Then they are gone through once more, in that order as it then stands: a job
     /// that takes a better way leaves copper behind, room a job asked before it did not have. A job
     /// since whose asking no way has been kept is not asked again: the board is as it was when it was
-    /// asked, and the search would lay what it laid. Once more and no further: a job that only a way
-    /// kept in the second going could help is not asked a third time. A run out of time stops asking,
-    /// with the board whole. Gives the jobs whose copper it changed.
+    /// asked, and the search would lay what it laid. Asked again, a job keeps its new way only where
+    /// the lot's track is also no longer (`lay_again`). Once more and no further: a job that only a
+    /// way kept in the second going could help is not asked a third time. A run out of time stops
+    /// asking, with the board whole. Gives the jobs whose copper it changed.
     fn ask_each(&mut self, careful: Option<&[usize]>) -> Vec<usize> {
         let mut changed: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
         // (the ways kept so far, and how many there were when each job was asked)
@@ -192,7 +197,7 @@ impl Router {
                 if again && seen[j] == kept {
                     continue;
                 }
-                let better = self.lay_again(j, careful);
+                let better = self.lay_again(j, careful, again);
                 let (asked, took) = if again { (&mut self.stats.last_again, &mut self.stats.last_again_kept) } else { (&mut self.stats.last_asked, &mut self.stats.last_kept) };
                 *asked += 1;
                 if let Some((mm, vias, touched)) = better {
@@ -775,5 +780,82 @@ mod tests {
         assert!(said.iter().any(|l| l.starts_with("astar: last: ") && l.contains(" took a better way, and so did 1 of 4 asked again: ")), "the run says how many were asked again: {:?}", said);
         r.lay_each_again();
         assert!(mm(&r, "V") < 6.0, "a pass that begins here gives V the gap W left: {:.2} mm for {:.2}", mm(&r, "V"), round.2);
+    }
+
+    /// 30 by 12 mm, two layers. A wall at x = 15 on the front from edge to edge, with two gaps that
+    /// each take one track, at y = 9 and at y = 6, and a wall from side to side below the lower gap.
+    /// S has a pad each side of the gap at y = 9, T one each side a millimetre above them, and W one
+    /// each side at height `y`. The three are laid one at a time, as a round lays a net, on the board
+    /// the ones before left: S through the gap at y = 9, T through the one at y = 6 for want of that,
+    /// and W, for want of both, under the wall by two vias.
+    fn vaulted(y: f64) -> Router {
+        let pads = [pad("W1", "W", 12.5, y), pad("W2", "W", 17.5, y), pad("T1", "T", 13.0, 8.0), pad("T2", "T", 17.0, 8.0), pad("S1", "S", 13.0, 9.0), pad("S2", "S", 17.0, 9.0)];
+        let walls = [[14.8, 0.0, 15.2, 5.725], [14.8, 6.275, 15.2, 8.75], [14.8, 9.25, 15.2, 12.0], [0.0, 9.5, 14.8, 9.9], [15.2, 9.5, 30.0, 9.9]];
+        let mut r = route(scene(30.0, 12.0, true, &[("S", 0.2), ("T", 0.2), ("W", 0.2)], &pads, &walls, ""), &cfg()).unwrap().router;
+        let jobs = ["S", "T", "W"].map(|n| job_of(&r, n));
+        for j in jobs {
+            r.lift(j);
+        }
+        for j in jobs {
+            r.route_job(j);
+        }
+        let w = job_of(&r, "W");
+        assert!(r.open_pads() == 0 && (mm(&r, "S") - 4.0).abs() < 0.01 && r.jobs[job_of(&r, "T")].vias.is_empty() && mm(&r, "T") > 5.4 && mm(&r, "T") < 6.0, "all joined, S straight through its gap and T through the next one up: {:.2} mm, {:.2} mm", mm(&r, "S"), mm(&r, "T"));
+        assert!(r.jobs[w].vias.len() == 2 && mm(&r, "W") < 5.5, "and W under the wall by two vias: {} vias, {:.2} mm", r.jobs[w].vias.len(), mm(&r, "W"));
+        r
+    }
+
+    /// Asked again, a job keeps its new way only where the track is also no longer; the same way, found
+    /// the first time the job is asked, is kept. With T gone W, asked first, has the gap T was in: a
+    /// way longer than the one under the wall, and kept for the two vias it saves. With S gone instead
+    /// W is asked first and has no better way, for the gap is still T's; then T takes the gap S left.
+    /// W, asked again, has the gap T left, the same way as before, and it is not kept: W stays under
+    /// the wall. T, since whose asking no way has been kept, is not asked again.
+    #[test]
+    fn a_job_asked_again_keeps_no_way_that_is_longer() {
+        let mut r = vaulted(1.5);
+        let (t, w) = (job_of(&r, "T"), job_of(&r, "W"));
+        let under = mm(&r, "W");
+        assert_eq!(r.lift(t), vec![t]);
+        let was = (r.stats.last_kept, r.stats.last_again, r.stats.last_vias);
+        r.lay_each_again();
+        let through = mm(&r, "W");
+        assert!(r.jobs[w].vias.is_empty() && through > under + 1.0 && through - under < 2.0 * r.cfg.via_mm, "asked the first time, W takes the gap T was in, longer and for less than its two vias: {} vias, {:.2} mm for {:.2}", r.jobs[w].vias.len(), through, under);
+        assert_eq!((r.stats.last_kept, r.stats.last_again, r.stats.last_vias), (was.0 + 1, was.1, was.2 + 2), "that way is kept, and no job is asked again");
+
+        let mut r = vaulted(1.5);
+        let (s, t, w) = (job_of(&r, "S"), job_of(&r, "T"), job_of(&r, "W"));
+        let (under, round) = (mm(&r, "W"), mm(&r, "T"));
+        assert!(r.over_straight(w) > r.over_straight(t), "W is further over its straight way than T: {:.2} mm, {:.2} mm", r.over_straight(w), r.over_straight(t));
+        assert_eq!(r.lift(s), vec![s]);
+        let was = (r.stats.last_asked, r.stats.last_kept, r.stats.last_again, r.stats.last_again_kept, r.stats.last_vias);
+        r.lay_each_again();
+        assert!(mm(&r, "T") < 5.0, "T takes the gap S left: {:.2} mm for {:.2}", mm(&r, "T"), round);
+        assert!(r.jobs[w].vias.len() == 2 && (mm(&r, "W") - under).abs() < 1e-9, "W, asked again, does not keep the way through the gap T left ({:.2} mm): {} vias, {:.2} mm for {:.2}", through, r.jobs[w].vias.len(), mm(&r, "W"), under);
+        assert_eq!((r.stats.last_asked, r.stats.last_kept), (was.0 + 2, was.1 + 1), "W and T are asked, and T takes a better way");
+        assert_eq!((r.stats.last_again, r.stats.last_again_kept, r.stats.last_vias), (was.2 + 1, was.3, was.4), "W alone is asked again, and keeps the way it had");
+        assert!([t, w].iter().all(|&j| r.jobs[j].done && r.jobs[j].open.is_empty() && !r.clashing(j)) && r.open_pads() == 0);
+        assert_eq!(r.lift(t), vec![t]);
+        r.lay_each_again();
+        assert!(r.jobs[w].vias.is_empty() && (mm(&r, "W") - through).abs() < 1e-6, "and a pass that begins with the gap free gives W that way: {} vias, {:.2} mm for {:.2}", r.jobs[w].vias.len(), mm(&r, "W"), through);
+    }
+
+    /// Asked again, a job keeps a way that saves vias where the track is no longer. W's pads stand on
+    /// the line of the gap at y = 6, and W goes under the wall on that line by two vias, the gap being
+    /// T's. With S gone W is asked first and has no way on the front; then T takes the gap S left. W,
+    /// asked again, has the gap T left: the track it had, to the micrometre, and no via. It is kept.
+    #[test]
+    fn a_job_asked_again_keeps_a_way_that_is_no_longer_and_saves_vias() {
+        let mut r = vaulted(6.0);
+        let (s, t, w) = (job_of(&r, "S"), job_of(&r, "T"), job_of(&r, "W"));
+        assert!((mm(&r, "W") - 5.0).abs() < 1e-6, "W's track under the wall is as long as its straight way: {:.4} mm", mm(&r, "W"));
+        assert_eq!(r.lift(s), vec![s]);
+        let was = (r.stats.last_asked, r.stats.last_kept, r.stats.last_again, r.stats.last_again_kept, r.stats.last_vias);
+        r.lay_each_again();
+        assert!(mm(&r, "T") < 5.0, "T takes the gap S left: {:.2} mm", mm(&r, "T"));
+        assert!(r.jobs[w].vias.is_empty() && (mm(&r, "W") - 5.0).abs() < 1e-6, "W, asked again, takes the gap T left, its track no longer: {} vias, {:.4} mm", r.jobs[w].vias.len(), mm(&r, "W"));
+        assert_eq!((r.stats.last_asked, r.stats.last_kept), (was.0 + 2, was.1 + 1), "W and T are asked, and T takes a better way");
+        assert_eq!((r.stats.last_again, r.stats.last_again_kept, r.stats.last_vias), (was.2 + 2, was.3 + 1, was.4 + 2), "both are asked again, and W takes a better way");
+        assert!([t, w].iter().all(|&j| r.jobs[j].done && r.jobs[j].open.is_empty() && !r.clashing(j)) && r.open_pads() == 0);
     }
 }

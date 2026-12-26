@@ -284,7 +284,9 @@ every run.
    better way leaves copper behind, and that is room a job asked before it did not have. So when
    every job has been asked, the jobs are gone through once more, in that order as it then stands,
    and each is asked again, but for a job since whose asking no way has been kept: the board is as
-   it was when it was asked, and the search would lay what it laid. Once more and no further: a
+   it was when it was asked, and the search would lay what it laid. Asked again, a job keeps its
+   new way only where the track is also no longer: a via saved pays for longer track the first
+   time a job is asked, and not the second. Once more and no further: a
    job that only a way kept in the second going could help is not asked a third time (`-v` says
    how many were asked again, and how many of those took a better way). When the jobs have
    been asked, the pours are: where the ways kept have parted a pour that was whole when the pass
