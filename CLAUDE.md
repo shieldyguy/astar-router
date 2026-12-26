@@ -396,7 +396,13 @@ asked: `git push origin main:release` builds, tests and publishes `build-<sha12>
   copper costs most over its net's straight way first (the straight way as a track on 45-degree lines
   runs it); the new way is kept where it costs less, its track and each via at `--via`, and where one
   is kept every net is pulled tight and drawn once more (the pass `last`, `src/route/last.rs`;
-  `--skip last` leaves it out; `-v` says how many took a better way). A way that takes up copper the
+  `--skip last` leaves it out; `-v` says how many took a better way). Then the jobs are gone
+  through once more, in that order as it then stands: a job that takes a better way leaves copper
+  behind, room a job asked before it did not have. A job since whose asking no way has been kept
+  is not asked again (the board is as it was, and the search would lay what it laid). Once more
+  and no further: a job that only a way kept in the second going could help is not asked a third
+  time (`-v` says how many were asked again, and how many of those took a better way). A way that
+  takes up copper the
   board came with is not kept. The pours are asked once, after the jobs, each net's pours filled
   once for all its jobs (`lean_on_gone`; `stale_on` in `route/fill.rs`): where the ways kept have
   parted a pour that was whole when the pass began, they all go back and the jobs are asked a second

@@ -280,7 +280,13 @@ every run.
    copper costs most over its net's straight way is asked first (the shortest tree over its pads, each
    stretch as long as a track on 45-degree lines runs it). The new way is kept where it costs less,
    its track and each via at `--via`, and leaves the board as whole as it was; a way that takes up
-   copper the board came with is not kept. Else the job goes back as it was. When the jobs have
+   copper the board came with is not kept. Else the job goes back as it was. A job that takes a
+   better way leaves copper behind, and that is room a job asked before it did not have. So when
+   every job has been asked, the jobs are gone through once more, in that order as it then stands,
+   and each is asked again, but for a job since whose asking no way has been kept: the board is as
+   it was when it was asked, and the search would lay what it laid. Once more and no further: a
+   job that only a way kept in the second going could help is not asked a third time (`-v` says
+   how many were asked again, and how many of those took a better way). When the jobs have
    been asked, the pours are: where the ways kept have parted a pour that was whole when the pass
    began, they all go back and the jobs are asked a second time, each way now asked of the pours
    as it is laid, so the way that parts one is not kept and the others are (`-v` says the jobs

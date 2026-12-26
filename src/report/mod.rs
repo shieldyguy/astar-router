@@ -28,9 +28,13 @@ pub struct Stats {
     pub cuts: u32,
     /// the last lay (`route::last`): the jobs it asked, those it laid a better way, and the track (mm)
     /// and the vias that took off the board (below zero where it put some on); and whether it asked
-    /// its jobs a second time, because the ways kept the first time parted a pour
+    /// its jobs a second time, because the ways kept the first time parted a pour. `last_again`: the
+    /// jobs it asked once more, a way having been kept since each was asked, and those of them it
+    /// laid a better way
     pub last_asked: usize,
     pub last_kept: usize,
+    pub last_again: usize,
+    pub last_again_kept: usize,
     pub last_mm: f64,
     pub last_vias: i64,
     pub last_twice: bool,

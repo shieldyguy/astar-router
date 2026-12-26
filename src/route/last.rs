@@ -5,13 +5,18 @@
 //! nothing searches for it again: it keeps the vias and the side of things it took then. Here it is
 //! asked on the finished board, by the search at weight 1 (whatever `--weight` is), and what it
 //! lays is measured by its track's length and its vias, each via at `--via`.
+//!
+//! A job that takes a better way leaves copper behind, and that is room a job asked before it had
+//! not. So the jobs are gone through twice: every one is asked, and then every one once more, but
+//! for a job since whose asking no way has been kept: on the board as it stood when it was asked
+//! the search lays what it laid then.
 
 use super::Router;
 use crate::passes::{Pass, Step};
 
 pub const PASS: Pass = Pass {
     name: "last",
-    about: "when every net is joined and drawn, each is lifted and routed once more on the board as it stands, touching nothing, the one furthest over its straight way first; its new way is kept where it costs less",
+    about: "when every net is joined and drawn, each is lifted and routed once more on the board as it stands, touching nothing, the one furthest over its straight way first; its new way is kept where it costs less, and a job is asked once more where a way has been kept since it was asked",
     step: Step::Late(Router::lay_last),
 };
 
@@ -127,11 +132,11 @@ impl Router {
         self.open_sides(true);
         // (the jobs that lean on fill which is gone already: the step after the late passes lays them again)
         let stale: Vec<usize> = self.lean_on_gone();
-        let (was, said) = (self.keep(), (self.stats.last_asked, self.stats.last_kept, self.stats.last_mm, self.stats.last_vias));
+        let (was, said) = (self.keep(), (self.stats.last_asked, self.stats.last_kept, self.stats.last_again, self.stats.last_again_kept, self.stats.last_mm, self.stats.last_vias));
         let touched = self.ask_each(None);
         if self.parts_a_pour(&stale) {
             self.put_back(was, &touched);
-            (self.stats.last_asked, self.stats.last_kept, self.stats.last_mm, self.stats.last_vias) = said;
+            (self.stats.last_asked, self.stats.last_kept, self.stats.last_again, self.stats.last_again_kept, self.stats.last_mm, self.stats.last_vias) = said;
             self.stats.last_twice = true;
             self.ask_each(Some(&stale));
         }
@@ -165,24 +170,39 @@ impl Router {
     /// The jobs the last lay asks (`asked_last`), each laid again on the board as it stands
     /// (`lay_again`), one at a time, the one whose copper costs most over its net's straight way first
     /// (`over_straight`): of two nets that want the same room, the one that has gone further round for
-    /// want of it has it. A run out of time stops asking, with the board whole. Gives the jobs whose
-    /// copper it changed.
+    /// want of it has it. Then they are gone through once more, in that order as it then stands: a job
+    /// that takes a better way leaves copper behind, room a job asked before it did not have. A job
+    /// since whose asking no way has been kept is not asked again: the board is as it was when it was
+    /// asked, and the search would lay what it laid. Once more and no further: a job that only a way
+    /// kept in the second going could help is not asked a third time. A run out of time stops asking,
+    /// with the board whole. Gives the jobs whose copper it changed.
     fn ask_each(&mut self, careful: Option<&[usize]>) -> Vec<usize> {
-        // (to the micrometre: the order does not hang on the last bit of a sum)
-        let mut order: Vec<(i64, usize)> = (0..self.jobs.len()).filter(|&j| self.asked_last(j)).map(|j| ((self.over_straight(j) * 1000.0).round() as i64, j)).collect();
-        // (a sort that keeps the jobs' own order among equals)
-        order.sort_by(|a, b| b.0.cmp(&a.0));
         let mut changed: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
-        for (_, j) in order {
-            if self.out_of_time() {
-                break;
-            }
-            self.stats.last_asked += 1;
-            if let Some((mm, vias, touched)) = self.lay_again(j, careful) {
-                self.stats.last_kept += 1;
-                self.stats.last_mm += mm;
-                self.stats.last_vias += vias;
-                changed.extend(touched);
+        // (the ways kept so far, and how many there were when each job was asked)
+        let (mut kept, mut seen) = (0usize, vec![0usize; self.jobs.len()]);
+        for again in [false, true] {
+            // (to the micrometre: the order does not hang on the last bit of a sum)
+            let mut order: Vec<(i64, usize)> = (0..self.jobs.len()).filter(|&j| self.asked_last(j)).map(|j| ((self.over_straight(j) * 1000.0).round() as i64, j)).collect();
+            // (a sort that keeps the jobs' own order among equals)
+            order.sort_by(|a, b| b.0.cmp(&a.0));
+            for (_, j) in order {
+                if self.out_of_time() {
+                    break;
+                }
+                if again && seen[j] == kept {
+                    continue;
+                }
+                let better = self.lay_again(j, careful);
+                let (asked, took) = if again { (&mut self.stats.last_again, &mut self.stats.last_again_kept) } else { (&mut self.stats.last_asked, &mut self.stats.last_kept) };
+                *asked += 1;
+                if let Some((mm, vias, touched)) = better {
+                    kept += 1;
+                    *took += 1;
+                    self.stats.last_mm += mm;
+                    self.stats.last_vias += vias;
+                    changed.extend(touched);
+                }
+                seen[j] = kept;
             }
         }
         changed.into_iter().collect()
@@ -320,11 +340,12 @@ mod tests {
         let (s, w) = (job_of(&r, "S"), job_of(&r, "W"));
         assert!((mm(&r, "S") - 6.0).abs() < 0.01 && mm(&r, "W") > 21.0, "S is straight and W goes round its end: S {:.2} mm, W {:.2} mm", mm(&r, "S"), mm(&r, "W"));
         assert_eq!(r.lift(s), vec![s]);
-        let (asked, kept, round, saved) = (r.stats.last_asked, r.stats.last_kept, mm(&r, "W"), r.stats.last_mm);
+        let (asked, kept, again, round, saved) = (r.stats.last_asked, r.stats.last_kept, r.stats.last_again, mm(&r, "W"), r.stats.last_mm);
         r.lay_each_again();
         assert!((mm(&r, "W") - 20.0).abs() < 0.05, "W is laid straight where S stood: {:.2} mm", mm(&r, "W"));
         assert!(r.jobs[w].done && r.jobs[w].open.is_empty() && !r.clashing(w));
         assert_eq!((r.stats.last_asked, r.stats.last_kept), (asked + 1, kept + 1), "W alone is asked, and takes its better way");
+        assert_eq!(r.stats.last_again, again, "and W, since whose asking no way has been kept, is not asked again");
         assert!((r.stats.last_mm - saved - (round - mm(&r, "W"))).abs() < 1e-6, "and the track it saved is counted: {:.3} mm", r.stats.last_mm - saved);
         assert!(r.jobs[s].objs.is_empty() && !r.jobs[s].done, "S, lifted, is as it was left");
         assert_eq!(r.cfg.weight, Cfg::default().weight, "the search's weight is as it was");
@@ -336,10 +357,11 @@ mod tests {
     fn where_nothing_gains_the_board_is_as_it_was() {
         for (sc, jobs) in [(crossed(), 2), (hopped(), 3)] {
             let mut r = route(sc, &cfg()).unwrap().router;
-            let (before, asked, kept) = (format!("{:?}", sum(&r)), r.stats.last_asked, r.stats.last_kept);
+            let (before, asked, kept, again) = (format!("{:?}", sum(&r)), r.stats.last_asked, r.stats.last_kept, r.stats.last_again);
             r.lay_last();
             assert_eq!(r.stats.last_asked, asked + jobs, "every net is asked");
             assert_eq!(r.stats.last_kept, kept, "none has a better way");
+            assert_eq!(r.stats.last_again, again, "and none is asked again");
             assert_eq!(format!("{:?}", sum(&r)), before);
         }
     }
@@ -432,6 +454,26 @@ mod tests {
         assert_eq!(r.stats.last_asked, 0, "no job is asked");
     }
 
+    /// `gapped` with O, where O has a third pad that the board walls in: the pass does not ask such a
+    /// net. With S gone N takes the gap, and O, round the foot outside where N stood, is pulled tight
+    /// to the foot: where a way is kept every job is drawn once more, asked or not.
+    #[test]
+    fn a_net_that_is_not_asked_is_pulled_tight_where_a_better_way_left_room() {
+        let pads = [pad("S1", "S", 14.4, 1.0), pad("S2", "S", 15.6, 1.0), pad("N1", "N", 13.0, 8.5), pad("N2", "N", 17.0, 8.5), pad("T1", "O", 5.0, 6.0), pad("T2", "O", 25.0, 6.0), pad("T3", "O", 27.0, 2.0)];
+        let walls = [[14.8, 0.0, 15.2, 6.75], [14.8, 7.25, 15.2, 11.0], [25.6, 0.6, 28.4, 1.0], [25.6, 3.0, 28.4, 3.4], [25.6, 0.6, 26.0, 3.4], [28.0, 0.6, 28.4, 3.4]];
+        let mut r = route(board(30.0, 14.0, &[("S", 0.2), ("N", 0.2), ("O", 0.6)], &pads, &walls), &Cfg { slow: vec!["O".to_string()], ..cfg() }).unwrap().router;
+        let (s, n, o) = (job_of(&r, "S"), job_of(&r, "N"), job_of(&r, "O"));
+        let round = (mm(&r, "N"), mm(&r, "O"));
+        assert!(mm(&r, "S") < 14.0 && round.0 > 6.5 && round.1 > 24.0, "S goes through the gap, N and O round the wall's foot: {:.2} mm, {:.2} mm, {:.2} mm", mm(&r, "S"), round.0, round.1);
+        assert!(r.jobs[o].open.len() == 1 && !r.open_for_room() && !r.asked_last(o) && r.asked_last(n), "the board walls O's third pad in: O is not asked, and N is");
+        assert_eq!(r.lift(s), vec![s]);
+        let (kept, again) = (r.stats.last_kept, r.stats.last_again);
+        r.lay_last();
+        assert!(mm(&r, "N") < 6.0 && (r.stats.last_kept, r.stats.last_again) == (kept + 1, again), "N takes the gap, and no job is asked again: {:.2} mm", mm(&r, "N"));
+        assert!(mm(&r, "O") < round.1 - 0.2 && mm(&r, "O") > 24.0, "O is drawn nearer the foot: {:.2} mm for {:.2}", mm(&r, "O"), round.1);
+        assert!(r.jobs[n].done && !r.clashing(n) && !r.clashing(o));
+    }
+
     /// S is laid through the gap; N, and F with a pad each side far above the gap, are named to give
     /// way and go round the wall's foot, F the long way. With S gone both have a shorter way through
     /// the gap: F, further over its straight way, is asked first and has it, though N's job stands
@@ -488,7 +530,7 @@ mod tests {
 
     /// S is laid through the gap and N round the wall's foot; O, too wide for the gap and named to
     /// give way, goes round the foot outside N. With S gone O is asked first and has no better way;
-    /// then N takes the gap. O, which was not asked again, is pulled tight to the foot where N stood.
+    /// then N takes the gap. O, asked again, is laid tight to the foot where N stood.
     #[test]
     fn a_net_that_stepped_aside_for_one_that_took_a_better_way_is_pulled_tight() {
         let mut r = route(gapped("O", 0.6, 10.0, 6.0), &Cfg { slow: vec!["O".to_string()], ..cfg() }).unwrap().router;
@@ -499,7 +541,7 @@ mod tests {
         assert_eq!(r.lift(s), vec![s]);
         let kept = r.stats.last_kept;
         r.lay_last();
-        assert!(mm(&r, "N") < 6.0 && r.stats.last_kept == kept + 1, "N alone takes a better way, through the gap: {:.2} mm", mm(&r, "N"));
+        assert!(mm(&r, "N") < 6.0 && r.stats.last_kept == kept + 1, "of the two N alone takes a better way when first asked, through the gap: {:.2} mm", mm(&r, "N"));
         assert!(mm(&r, "O") < round.1 - 0.2 && mm(&r, "O") > 24.0, "O is drawn nearer the foot: {:.2} mm for {:.2}", mm(&r, "O"), round.1);
         assert!(r.jobs[n].done && r.jobs[o].done && !r.clashing(n) && !r.clashing(o));
     }
@@ -671,5 +713,67 @@ mod tests {
         r.lay_each_again();
         assert!((mm(&r, "X") - 6.0).abs() < 0.05 && r.stats.last_kept == kept + 1 && !r.stats.last_twice, "X is laid straight where Y stood, asked once: {:.2} mm for {:.2}", mm(&r, "X"), round);
         assert!(r.jobs[x].done && !r.clashing(x) && r.pour_stale(g), "and G is left for the step after the pass");
+    }
+
+    /// 30 by 16 mm. A wall at x = 15 from the top edge to y = 12.5, with three gaps: at y = 2.2 one that
+    /// takes a track of 0.6 mm, and at y = 6 and y = 9 two that are too narrow for one. Four nets have
+    /// a pad each side of the wall: V, 0.6 mm, at y = 1.4; W, 0.3 mm, at y = 5; X and S, 0.2 mm, at
+    /// y = 8 and y = 9. Far from them, Z's two pads with a wall between them. Each is laid by hand, as
+    /// a round lays a net, on the board the ones before it left: S through the gap at y = 9, X through
+    /// the one at y = 6 for want of that, W through the one at y = 2.2 for want of that, and V round
+    /// the wall's foot.
+    fn chained() -> Router {
+        let pads = [
+            pad("V1", "V", 12.5, 1.4),
+            pad("V2", "V", 17.5, 1.4),
+            pad("W1", "W", 12.5, 5.0),
+            pad("W2", "W", 17.5, 5.0),
+            pad("X1", "X", 13.0, 8.0),
+            pad("X2", "X", 17.0, 8.0),
+            pad("S1", "S", 13.0, 9.0),
+            pad("S2", "S", 17.0, 9.0),
+            pad("Z1", "Z", 24.0, 3.0),
+            pad("Z2", "Z", 28.0, 3.0),
+        ];
+        let walls = [[14.8, 0.0, 15.2, 1.75], [14.8, 2.65, 15.2, 5.725], [14.8, 6.275, 15.2, 8.75], [14.8, 9.25, 15.2, 12.5], [25.8, 0.0, 26.2, 5.0]];
+        let mut r = route(board(30.0, 16.0, &[("S", 0.2), ("X", 0.2), ("W", 0.3), ("V", 0.6), ("Z", 0.2)], &pads, &walls), &cfg()).unwrap().router;
+        let jobs = ["S", "X", "W", "V"].map(|n| job_of(&r, n));
+        for j in jobs {
+            r.lift(j);
+        }
+        for j in jobs {
+            r.route_job(j);
+        }
+        assert!(r.open_pads() == 0 && (mm(&r, "S") - 4.0).abs() < 0.01, "all joined, S straight through its gap: {:.2} mm", mm(&r, "S"));
+        assert!(mm(&r, "X") > 5.4 && mm(&r, "X") < 6.0 && mm(&r, "W") > 7.3 && mm(&r, "W") < 8.1 && mm(&r, "V") > 25.0, "X and W each through the next gap up, V round the foot: {:.2} mm, {:.2} mm, {:.2} mm", mm(&r, "X"), mm(&r, "W"), mm(&r, "V"));
+        assert!(mm(&r, "Z") > 5.0, "and Z round its own wall: {:.2} mm", mm(&r, "Z"));
+        r
+    }
+
+    /// A job asked again takes the way another has left, and no job is asked a third time. With S
+    /// gone V, furthest over its straight way, is asked first, then W: each has no better way, for the
+    /// gap it wants is taken. Then X takes the gap S left. Gone through once more, V is asked again
+    /// and has no better way; W is asked again and takes the gap X left; X and Z are asked again and
+    /// have none. V is not asked a third time, for the gap W has now left: a pass that began there
+    /// would give it that.
+    #[test]
+    fn a_job_asked_again_takes_the_way_another_has_left() {
+        let mut r = chained();
+        let (s, x, w, v, z) = (job_of(&r, "S"), job_of(&r, "X"), job_of(&r, "W"), job_of(&r, "V"), job_of(&r, "Z"));
+        let round = (mm(&r, "X"), mm(&r, "W"), mm(&r, "V"), mm(&r, "Z"));
+        assert!(r.over_straight(v) > r.over_straight(w) && r.over_straight(w) > r.over_straight(x), "V is further over its straight way than W, and W than X: {:.2} mm, {:.2} mm, {:.2} mm", r.over_straight(v), r.over_straight(w), r.over_straight(x));
+        assert_eq!(r.lift(s), vec![s]);
+        let was = (r.stats.last_asked, r.stats.last_kept, r.stats.last_again, r.stats.last_again_kept);
+        r.lay_each_again();
+        assert!(mm(&r, "X") < 5.0, "X takes the gap S left: {:.2} mm for {:.2}", mm(&r, "X"), round.0);
+        assert!(mm(&r, "W") < 6.0, "W, asked again, takes the gap X left: {:.2} mm for {:.2}", mm(&r, "W"), round.1);
+        assert!((mm(&r, "V") - round.2).abs() < 1e-9 && (mm(&r, "Z") - round.3).abs() < 1e-9, "V and Z are as they were: {:.2} mm, {:.2} mm", mm(&r, "V"), mm(&r, "Z"));
+        assert_eq!((r.stats.last_asked, r.stats.last_kept), (was.0 + 4, was.1 + 1), "each of the four is asked, and X takes a better way");
+        assert_eq!((r.stats.last_again, r.stats.last_again_kept), (was.2 + 4, was.3 + 1), "each is asked again, and W takes a better way");
+        assert!([x, w, v, z].iter().all(|&j| r.jobs[j].done && r.jobs[j].open.is_empty() && !r.clashing(j)));
+        let said = crate::report::plan::lines(&r, "", 0.0, 0.0, true);
+        assert!(said.iter().any(|l| l.starts_with("astar: last: ") && l.contains(" took a better way, and so did 1 of 4 asked again: ")), "the run says how many were asked again: {:?}", said);
+        r.lay_each_again();
+        assert!(mm(&r, "V") < 6.0, "a pass that begins here gives V the gap W left: {:.2} mm for {:.2}", mm(&r, "V"), round.2);
     }
 }
