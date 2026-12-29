@@ -688,3 +688,25 @@ fn a_shut_in_pad_keeps_its_stub_beside_an_open_pad_of_its_net() {
     let r = astar::check::check(&sc, &read, &planes);
     assert!(r.findings.is_empty(), "{:?}", r.findings);
 }
+
+#[test]
+fn an_end_pin_whose_way_out_stands_narrow_keeps_its_stub() {
+    // SIG asks 0.2 mm. Its pin, U.3, is the end one of a row of pins 0.28 mm wide, as wide as the net
+    // and more, and a via of ground stands by the mouth of its way out: the way out is laid at the
+    // narrowest track, and the full width does not start from its end. Off the pin's outer side the
+    // full width fits, and no track of the rounds leaves a pin by its side. Whether the full width
+    // leaves a pad is asked from where that pad's track starts: the pin keeps its pocket, is left by a
+    // stub, and SIG is joined
+    let text = std::fs::read_to_string(fixture("stub_end_pin.json")).unwrap();
+    let sc = Scene::parse(&text).unwrap();
+    let routed = route(sc.clone(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let plan = routed.plan();
+    let t = tracks(&plan);
+    let pin = (5.62, 4.86, 6.42, 5.14);
+    assert!(t.iter().any(|t| t.1 < 0.2 - 1e-9 && t.2.iter().any(|&p| off(p, pin) < 1e-6)), "{:?}", t);
+    let planes = astar::check::scene_planes(&astar::json::parse(&text).unwrap(), &sc);
+    let read = astar::check::plan::Plan::from_json(&astar::json::parse(&plan).unwrap()).unwrap();
+    let r = astar::check::check(&sc, &read, &planes);
+    assert!(r.findings.is_empty(), "{:?}", r.findings);
+}
