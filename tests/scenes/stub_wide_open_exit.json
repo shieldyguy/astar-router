@@ -1,0 +1,67 @@
+{
+ "version": 2,
+ "units": "mm",
+ "source": {
+  "board": "style",
+  "note": "USB-C VBUS geometry: two 0.55x1.10 mm VBUS pads (wider than 0.508 mm VBUS) open out the front (+X) with via room, flanked behind (-X) by 0.70 mm NPTH pegs and adjacent pads; F.Cu straight between them is blocked by inner pins. VBUS must exit at full 0.508 mm width and never squeeze narrow behind the NPTH pegs."
+ },
+ "stack": {
+  "copper": ["F.Cu", "B.Cu"],
+  "planes": []
+ },
+ "outline": [
+  {"line": [0, 0, 16, 0]},
+  {"line": [16, 0, 16, 13]},
+  {"line": [16, 13, 0, 13]},
+  {"line": [0, 13, 0, 0]}
+ ],
+ "rules": {
+  "track": 0.127,
+  "clearance": 0.127,
+  "via": 0.8128,
+  "drill": 0.4064,
+  "edge": 0.3,
+  "floors": {"track": 0.127, "via": 0.6, "drill": 0.3},
+  "hole_clearance": 0.127,
+  "hole_to_hole": 0.25
+ },
+ "nets": [
+  {"name": "VBUS", "width": 0.508, "clearance": 0.1778}
+ ],
+ "holes": [
+  [5.93, 3.51, 0.70],
+  [5.93, 9.29, 0.70]
+ ],
+ "pads": [
+  {
+   "ref": "J1", "num": "A1B12", "at": [7.0, 3.2], "fp": [4.0, 6.4], "size": [1.1, 0.55], "tht": false,
+   "shape": {"poly": [[6.45, 2.925], [7.55, 2.925], [7.55, 3.475], [6.45, 3.475]], "r": 0}
+  },
+  {
+   "ref": "J1", "num": "A4B9", "at": [7.0, 4.0], "fp": [4.0, 6.4], "size": [1.1, 0.55], "tht": false,
+   "shape": {"poly": [[6.45, 3.725], [7.55, 3.725], [7.55, 4.275], [6.45, 4.275]], "r": 0},
+   "net": "VBUS"
+  },
+  {
+   "ref": "J1", "num": "B8", "at": [7.0, 4.65], "fp": [4.0, 6.4], "size": [1.1, 0.30], "tht": false,
+   "shape": {"poly": [[6.45, 4.50], [7.55, 4.50], [7.55, 4.80], [6.45, 4.80]], "r": 0}
+  },
+  {
+   "ref": "J1", "num": "MID", "at": [10.0, 6.4], "fp": [10.0, 6.4], "size": [7.0, 3.0], "tht": false,
+   "shape": {"poly": [[6.5, 4.9], [13.5, 4.9], [13.5, 7.9], [6.5, 7.9]], "r": 0}
+  },
+  {
+   "ref": "J1", "num": "A8", "at": [7.0, 8.15], "fp": [4.0, 6.4], "size": [1.1, 0.30], "tht": false,
+   "shape": {"poly": [[6.45, 8.00], [7.55, 8.00], [7.55, 8.30], [6.45, 8.30]], "r": 0}
+  },
+  {
+   "ref": "J1", "num": "B4A9", "at": [7.0, 8.8], "fp": [4.0, 6.4], "size": [1.1, 0.55], "tht": false,
+   "shape": {"poly": [[6.45, 8.525], [7.55, 8.525], [7.55, 9.075], [6.45, 9.075]], "r": 0},
+   "net": "VBUS"
+  },
+  {
+   "ref": "J1", "num": "B1A12", "at": [7.0, 9.6], "fp": [4.0, 6.4], "size": [1.1, 0.55], "tht": false,
+   "shape": {"poly": [[6.45, 9.325], [7.55, 9.325], [7.55, 9.875], [6.45, 9.875]], "r": 0}
+  }
+ ]
+}
