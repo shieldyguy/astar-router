@@ -281,6 +281,10 @@ pub struct Router {
     pub(crate) front_path: std::cell::RefCell<Option<Vec<u32>>>,
     /// per net: the nodes of its stub pockets, sorted (`stub`); empty for a net that is never narrowed
     pub(crate) stubs: Vec<Vec<u32>>,
+    /// per net: the pockets kept back at pads the full width leaves, each pad's sorted, until a search
+    /// asks for them (`stub::give_back`); and every node that was in one, sorted, for the floods
+    pub(crate) stubs_back: Vec<Vec<Vec<u32>>>,
+    pub(crate) stubs_back_any: Vec<Vec<u32>>,
     /// where nets left open cannot pass at their width (`stub::Pinch`), for the report
     pub pinches: Vec<stub::Pinch>,
     pub stats: Stats,
@@ -1094,6 +1098,8 @@ impl Router {
             reach: None,
             front_path: std::cell::RefCell::new(None),
             stubs: Vec::new(),
+            stubs_back: Vec::new(),
+            stubs_back_any: Vec::new(),
             pinches: Vec::new(),
             stats: Stats { build_s: 0.0, route_s: 0.0, routings: 0, rips: 0, rounds: 0, fences: 0, corners: 0, rounded: 0, search_s: 0.0, lay_s: 0.0, lift_s: 0.0, cut_s: 0.0, cuts: 0, last_asked: 0, last_kept: 0, last_again: 0, last_again_kept: 0, last_mm: 0.0, last_vias: 0, last_twice: false },
             t0,

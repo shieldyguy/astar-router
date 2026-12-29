@@ -149,8 +149,9 @@ every run.
      than `--stub` (2.5 mm) from the pad. A pin between its neighbours and the way out of a pin field
      are pockets; a gap between two other parts is not, however near a pad it lies. A pad as wide as
      its net or wider, and a through-hole pad, has a pocket only where the full width has no way out
-     of it: one the net can leave at its width, further than `--stub`, is left at its width, and the
-     tight board beside it (behind a connector's peg, between it and its neighbours) is no pocket;
+     of it from where its track starts: one the net can leave at its width, further than `--stub`, is
+     left at its width, and the tight board beside it (behind a connector's peg, between it and its
+     neighbours) is no pocket. A net that then finds no way has the pocket all the same;
    - how: the narrow stretch stands on the pad's copper at one end (or on a stub already there) and is
      one stretch: once at its width the net stays at it until it is in the pocket of the pad it ends on;
    - against what: the fixed board only (pads, holes, keep-outs, the edge, copper the board came with).

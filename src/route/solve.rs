@@ -56,8 +56,23 @@ impl Router {
     /// When the search that insists finds no way either, the board is asked whether it leaves one at all
     /// (`walled_in`): `Router::no_way` then says that the pad is shut in by what stays, and not by the
     /// other nets or by the search's own limit.
+    ///
+    /// A net that had stub pockets kept back (`stub::leaves_whole`) and finds no way though it insisted
+    /// gets them back and looks again: first those at the pads it starts from, then the rest. Only what
+    /// stays stops a search that insists, and a pocket is what a net may do beside what stays.
     pub(crate) fn solve(&mut self, ask: &Ask) -> Option<(Vec<(u8, u16, u16)>, bool)> {
-        let got = self.solve_kept(ask);
+        let mut got = self.solve_kept(ask);
+        for at in [Some(&ask.sources[..]), None] {
+            // (a search that stopped at its limit, or kept off a net's copper, says nothing of the
+            // board; and where the flood, which reads the pockets kept back too, finds no way, they
+            // are none)
+            if got.is_some() || !self.ran_dry || !self.shun.is_empty() || self.stubs_back.get(ask.net as usize).map_or(true, |b| b.is_empty()) || self.walled_in(ask) {
+                break;
+            }
+            if self.give_back(ask.net, at) {
+                got = self.solve_kept(ask);
+            }
+        }
         // (the sites marked were this connection's: the fill is another with every piece of copper laid)
         for vi in self.cut_sites.drain(..) {
             self.cut[vi as usize >> 6] &= !(1 << (vi & 63));
@@ -723,6 +738,34 @@ mod tests {
         let mut r = build(false);
         let a = link(&mut r, "L1", "L2");
         assert!(!r.walled_in(&a));
+        r.search.clear_targets();
+    }
+
+    /// A net that finds no way without a pocket kept back gets it back (`solve`, `stub::give_back`).
+    /// The pin of `stub_across` is shut in but for a way out where PWR's 0.5 mm does not fit, and has
+    /// its pocket; PWR's other pad stands open, and its pocket is kept back. The pin's kept back too,
+    /// by hand, as the pocket of a pad read open is: the search that insists runs dry, the flood,
+    /// which reads the pockets kept back, finds the board leaves a way, and the search made again has
+    /// the pin's pocket and leaves the pin by a stub. The open pad's stays back: nothing started there.
+    #[test]
+    fn a_pocket_kept_back_is_given_to_a_net_that_finds_no_way() {
+        let sc = Scene::parse(include_str!("../../tests/scenes/stub_across.json")).unwrap();
+        let mut r = Router::new(sc, Cfg::default()).unwrap();
+        r.find_via_sites();
+        let w = net_of(&r, "PWR") as usize;
+        let (x, y) = r.f.node_near(3.0, 3.0);
+        assert!(r.in_stub(w as u16, r.f.idx(0, y, x)) && r.stubs_back[w].len() == 1, "the pin has its pocket, the open pad's is kept back");
+        let zone = std::mem::take(&mut r.stubs[w]);
+        r.stubs_back_any[w].extend_from_slice(&zone);
+        r.stubs_back_any[w].sort_unstable();
+        r.stubs_back_any[w].dedup();
+        r.stubs_back[w].push(zone.clone());
+        let a = link(&mut r, "U", "B");
+        assert!(r.solve_once(&a).is_none() && r.ran_dry, "at its width alone PWR does not leave the pin");
+        assert!(!r.walled_in(&a), "and the board leaves a way all the same");
+        let (path, _) = r.solve(&a).expect("the way out by the stub");
+        assert!(r.stubs[w] == zone && r.stubs_back[w].len() == 1, "the pin's pocket is PWR's again, and only the pin's");
+        assert!(r.narrow_nodes(w as u16, &path).iter().any(|&n| n), "and the way leaves the pin narrow");
         r.search.clear_targets();
     }
 }

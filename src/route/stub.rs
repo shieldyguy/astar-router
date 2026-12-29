@@ -10,8 +10,9 @@
 //!   is the way out of a fine-pitch pin past its neighbours, and the way out between the pins of a dense
 //!   part. A gap between two other parts is not in it, however near the pad: full width fits between
 //!   the pad and the gap, and that breaks it. A pad no narrower than its net, and a through-hole pad,
-//!   has a pocket only where the full width cannot leave it (`leaves_whole`): a pad the net leaves at
-//!   its width, further than a stub reaches, is left at its width.
+//!   has a pocket only where the full width cannot leave it from where its track starts
+//!   (`leaves_whole`): a pad the net leaves at its width, further than a stub reaches, is left at its
+//!   width. A net that then finds no way has the pocket all the same (`give_back`).
 //! - **How.** A stub is one narrow piece that stands on the net's copper at a pad at one of its ends
 //!   (on the pad, on its way out, on copper the board came with there, or on a stub that already
 //!   stands there): it begins there or it ends there, and it is narrow from there to where its pocket
@@ -94,6 +95,9 @@ impl Router {
     pub(crate) fn find_stubs(&mut self) {
         let f = &self.f;
         let mut zones: Vec<Vec<u32>> = vec![Vec::new(); self.sc.nets.len()];
+        // (the pockets kept back, each pad's apart, and their nodes net by net)
+        let mut back: Vec<Vec<Vec<u32>>> = vec![Vec::new(); self.sc.nets.len()];
+        let mut back_any: Vec<Vec<u32>> = vec![Vec::new(); self.sc.nets.len()];
         let mut seen = vec![0u64; f.cells.len() / 64 + 1];
         // (a narrow piece is drawn three nodes past the last tight one and ends on the node after, four
         // steps: the pocket ends that much short of the reach. Four steps across the grid are longer
@@ -121,9 +125,7 @@ impl Router {
                 let (x0, y0, x1, y1) = pad.shape.bbox();
                 let ((gx0, gy0), (gx1, gy1)) = (f.node_near(x0 - grow, y0 - grow), f.node_near(x1 + grow, y1 + grow));
                 for l in self.pad_layers(p) {
-                    if asked && self.leaves_whole(&h, net, p, l, reach, &mut seen) {
-                        continue;
-                    }
+                    let whole = asked && self.leaves_whole(&h, net, p, l, reach, &mut seen);
                     // from the net's own copper at the pad (the pad, its way out) ...
                     let mut todo: std::collections::VecDeque<(usize, u8)> = std::collections::VecDeque::new();
                     let first = zone.len();
@@ -174,39 +176,75 @@ impl Router {
                     for &i in &zone[first..] {
                         seen[i as usize >> 6] &= !(1 << (i & 63));
                     }
+                    if whole {
+                        let mut z = zone.split_off(first);
+                        z.sort_unstable();
+                        back_any[ni].extend_from_slice(&z);
+                        back[ni].push(z);
+                    }
                 }
             }
             zone.sort_unstable();
             zone.dedup();
+            back_any[ni].sort_unstable();
+            back_any[ni].dedup();
         }
         self.stubs = zones;
+        self.stubs_back = back;
+        self.stubs_back_any = back_any;
     }
 
-    /// Does the net's full width leave this pad on layer l: from the pad's copper, over copper of the
-    /// net that lies on it (a tie, a pad on the pad, copper the board came with) and by steps the full
-    /// width may take beside what stays (`step_fixed`), to further from the pad than a stub reaches?
-    /// Such a pad has no pocket and the net leaves it at its width: with one, the tight board beside
-    /// the pad (behind a connector's peg, between the pad and its neighbours) is a short way round at
-    /// the narrowest track, taken though the pad stands open in front. A pad the full width cannot
-    /// leave (shut in by its neighbours, a part in front of it) keeps its pocket.
+    /// The net's pockets that were kept back come into force: those at the pads these sources stand
+    /// on, or with `None` all of them. True when one did. A search that insists and finds no way
+    /// asks for them (`solve`): `leaves_whole` reads the board more freely than a search goes (a long
+    /// pad is left three ways, a net keeps to its layers, a way is one heading into each node), and a
+    /// pad it called open that no search leaves at the net's width is one the full width does not
+    /// leave. The net then has the stub there that it would have had.
+    pub(crate) fn give_back(&mut self, net: u16, at: Option<&[(u8, u16, u16, u32)]>) -> bool {
+        let f = &self.f;
+        let Some(back) = self.stubs_back.get_mut(net as usize) else { return false };
+        let mut given: Vec<u32> = Vec::new();
+        back.retain(|z| {
+            let here = at.map_or(true, |s| s.iter().any(|&(l, y, x, _)| (l as usize) < f.nl && z.binary_search(&(f.idx(l as usize, y as usize, x as usize) as u32)).is_ok()));
+            if here {
+                given.extend_from_slice(z);
+            }
+            !here
+        });
+        if given.is_empty() {
+            return false;
+        }
+        let zone = &mut self.stubs[net as usize];
+        zone.extend(given);
+        zone.sort_unstable();
+        zone.dedup();
+        true
+    }
+
+    /// Does the net's full width leave this pad on layer l: from where a track of the pad starts at
+    /// that width (`Router::acc`: the pad's nodes round its centre, the outer end of a long pad's
+    /// middle, the end of a way out that leads away from the part and stands at the net's width), by
+    /// steps the full width may take beside what stays (`step_fixed`), to further from the pad than a
+    /// stub reaches? Such a pad has no pocket and the net leaves it at its width: with one, the tight
+    /// board beside the pad (behind a connector's peg, between the pad and its neighbours) is a short
+    /// way round at the narrowest track, taken though the pad stands open in front. A pad the full
+    /// width cannot leave (shut in by its neighbours, a part in front of it) keeps its pocket. So does
+    /// a pin whose way out stands narrower than its net: its track starts at that way's end, the
+    /// search runs nothing through the pin's copper (`Costs::fenced`), and the walk does not either,
+    /// though the full width would fit off the pin's side.
     fn leaves_whole(&self, h: &Held, net: u16, p: usize, l: usize, reach: f64, seen: &mut [u64]) -> bool {
         let f = &self.f;
         let pad = &self.sc.pads[p];
-        let own = |i: usize| f.cells[i].sn1 == net && f.cells[i].sd1 == 0;
-        let (x0, y0, x1, y1) = pad.shape.bbox();
-        let ((gx0, gy0), (gx1, gy1)) = (f.node_near(x0, y0), f.node_near(x1, y1));
         // (the last node come to is gone on from first: a pad that stands open is left in a line of
         // steps, and one that is shut in is walked whole either way)
         let mut todo: Vec<usize> = Vec::new();
         let mut marks: Vec<usize> = Vec::new();
-        for y in gy0.max(1)..=gy1.min(f.h - 2) {
-            for x in gx0.max(1)..=gx1.min(f.w - 2) {
-                let i = f.idx(l, y, x);
-                if own(i) && pad.shape.dist(f.wx(x), f.wy(y)) <= 0.0 {
-                    seen[i >> 6] |= 1 << (i & 63);
-                    todo.push(i);
-                    marks.push(i);
-                }
+        for a in self.acc[p].iter().filter(|a| if a.via.is_some() || a.mid.is_some() { a.wide && self.faces_out(p, a) } else { true }) {
+            let i = f.idx(l, a.y as usize, a.x as usize);
+            if seen[i >> 6] & (1 << (i & 63)) == 0 {
+                seen[i >> 6] |= 1 << (i & 63);
+                todo.push(i);
+                marks.push(i);
             }
         }
         let mut out = false;
@@ -219,7 +257,7 @@ impl Router {
                     continue;
                 }
                 let n = f.idx(l, ny, nx);
-                if seen[n >> 6] & (1 << (n & 63)) != 0 || !(own(n) || self.step_fixed(h, net, l, (x, y), (nx, ny)) == Some(false)) {
+                if seen[n >> 6] & (1 << (n & 63)) != 0 || self.costs.in_fenced(n) || self.step_fixed(h, net, l, (x, y), (nx, ny)) != Some(false) {
                     continue;
                 }
                 if pad.shape.dist(f.wx(nx), f.wy(ny)) > reach {
@@ -243,7 +281,8 @@ impl Router {
     #[inline]
     pub(crate) fn may_stand(&self, net: u16, wide: bool, t_low: Dist, t_low_nom: Dist, n: usize) -> bool {
         let sd = self.sroom(n, net);
-        sd >= t_low && (!wide || sd >= t_low_nom || self.in_stub(net, n))
+        // (a pocket kept back is the net's as soon as a search asks for it: `give_back`)
+        sd >= t_low && (!wide || sd >= t_low_nom || self.in_stub(net, n) || self.stubs_back_any.get(net as usize).map_or(false, |z| z.binary_search(&(n as u32)).is_ok()))
     }
 
     /// Is the node in one of the net's stub pockets?
