@@ -107,13 +107,66 @@ impl Router {
                 continue;
             }
             let (t_low, t_nom) = (self.t_low(net), self.t_nom(net));
+            let h = self.held(net);
+            let w_nom = self.sc.nets[ni].width;
             let zone = &mut zones[ni];
             let own = |i: usize| f.cells[i].sn1 == net && f.cells[i].sd1 == 0;
+            let mut full_marks: Vec<usize> = Vec::new();
             for &p in &self.sc.nets[ni].pads {
                 let pad = &self.sc.pads[p];
+                let thin = !pad.tht && self.pad_width(p) < w_nom - 1e-9;
                 let (x0, y0, x1, y1) = pad.shape.bbox();
                 let ((gx0, gy0), (gx1, gy1)) = (f.node_near(x0 - grow, y0 - grow), f.node_near(x1 + grow, y1 + grow));
                 for l in self.pad_layers(p) {
+                    // A pad at least as wide as the net (or THT) only needs a narrow stub pocket when
+                    // full-width copper cannot escape past the stub's reach over fixed obstacles (e.g.
+                    // boxed-in pins). If full width leaves the pad cleanly into open board, do not open
+                    // a narrow back-door pocket beside adjacent holes or pads.
+                    if !thin {
+                        let mut full_todo: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+                        full_marks.clear();
+                        for y in gy0.max(1)..=gy1.min(f.h - 2) {
+                            for x in gx0.max(1)..=gx1.min(f.w - 2) {
+                                let i = f.idx(l, y, x);
+                                if own(i) && seen[i >> 6] & (1 << (i & 63)) == 0 && pad.shape.dist(f.wx(x), f.wy(y)) <= reach {
+                                    seen[i >> 6] |= 1 << (i & 63);
+                                    full_todo.push_back(i);
+                                    full_marks.push(i);
+                                }
+                            }
+                        }
+                        let mut escaped = false;
+                        'escape: while let Some(i) = full_todo.pop_front() {
+                            let k = i % (f.w * f.h);
+                            let (x, y) = (k % f.w, k / f.w);
+                            for nd in 0..8 {
+                                let (nx, ny) = ((x as i32 + DX[nd]) as usize, (y as i32 + DY[nd]) as usize);
+                                if nx < 1 || ny < 1 || nx + 1 >= f.w || ny + 1 >= f.h {
+                                    continue;
+                                }
+                                let n = f.idx(l, ny, nx);
+                                if seen[n >> 6] & (1 << (n & 63)) != 0 {
+                                    continue;
+                                }
+                                if !own(n) && self.step_fixed(&h, net, l, (x, y), (nx, ny)) != Some(false) {
+                                    continue;
+                                }
+                                if pad.shape.dist(f.wx(nx), f.wy(ny)) > reach {
+                                    escaped = true;
+                                    break 'escape;
+                                }
+                                seen[n >> 6] |= 1 << (n & 63);
+                                full_todo.push_back(n);
+                                full_marks.push(n);
+                            }
+                        }
+                        for &i in &full_marks {
+                            seen[i >> 6] &= !(1 << (i & 63));
+                        }
+                        if escaped {
+                            continue;
+                        }
+                    }
                     // from the net's own copper at the pad (the pad, its way out) ...
                     let mut todo: std::collections::VecDeque<(usize, u8)> = std::collections::VecDeque::new();
                     let first = zone.len();
@@ -257,8 +310,9 @@ impl Router {
             ok &= step.is_some();
             if step == Some(false) {
                 let pocket = self.in_stub(net, at(b));
-                if (state == OUT || state == IN) && !base && pocket {
-                    // (the stub goes on at its width as far as its pocket does)
+                if (state == OUT && !base && pocket) || (state == IN && ((!base && pocket) || (base && own(b)))) {
+                    // (the stub goes on at its width as far as its pocket does, and all the way into
+                    // the pad it ends on rather than widening again inside that pad)
                 } else {
                     ok &= state != IN || base;
                     if base && pocket {
