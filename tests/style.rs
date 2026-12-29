@@ -669,3 +669,22 @@ fn a_wide_pad_with_open_exit_does_not_narrow_behind_a_hole() {
     assert!(r.findings.is_empty(), "{:?}", r.findings);
 }
 
+#[test]
+fn a_shut_in_pad_keeps_its_stub_beside_an_open_pad_of_its_net() {
+    // stub_across's pin, shut in but for a way out 0.66 mm wide where PWR's 0.5 mm does not fit, with a
+    // second pad of PWR 0.7 mm from it outside the walls, in the open. Whether the full width leaves a
+    // pad is asked of that pad's own copper, not of its net's copper beside it: the pin keeps its
+    // pocket, is left by its stub, and every pad of the net is joined
+    let text = std::fs::read_to_string(fixture("stub_shut_beside_open.json")).unwrap();
+    let sc = Scene::parse(&text).unwrap();
+    let routed = route(sc.clone(), &Cfg::default()).unwrap();
+    assert!(routed.open_nets().is_empty());
+    let plan = routed.plan();
+    let t = tracks(&plan);
+    let pin = (2.75, 2.75, 3.25, 3.25);
+    assert!(t.iter().any(|t| t.1 < 0.5 - 1e-9 && t.2.iter().any(|&p| off(p, pin) < 1e-6)), "{:?}", t);
+    let planes = astar::check::scene_planes(&astar::json::parse(&text).unwrap(), &sc);
+    let read = astar::check::plan::Plan::from_json(&astar::json::parse(&plan).unwrap()).unwrap();
+    let r = astar::check::check(&sc, &read, &planes);
+    assert!(r.findings.is_empty(), "{:?}", r.findings);
+}
